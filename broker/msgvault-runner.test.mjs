@@ -693,23 +693,33 @@ test('an attachment works when the token is owned by the broker itself', async (
  * `draft_disabled` was handed back verbatim, and agents filled the silence
  * themselves: "the mail tool keeps rejecting new drafts with draft_disabled;
  * only you can re-enable drafts." Four separate sessions in the archive end
- * that way. There is no such switch — msgvault composes a new email only
- * into an IMAP source and the configured mailbox is a Gmail one — so the
- * owner was repeatedly asked to flip something that does not exist.
+ * that way, and the owner was repeatedly asked to flip something nobody had
+ * located.
+ *
+ * THE EXPLANATION ITSELF WAS WRONG ONCE, so this test now pins the part that
+ * was checked against the binary rather than the part that sounded right.
+ * v1 said the only fix was an IMAP source added with an app password — which
+ * was the COMPOSE failure generalised to every draft verb, never verified.
+ * msgvault 0.22.0 carries a Gmail-API draft subsystem and names IMAP only for
+ * compose and forward, so the text must NOT send the owner after a password.
  */
 test('draft_disabled is explained, not just repeated', () => {
   const out = explainRefusal('msgvault.draft-compose', 'draft_disabled');
   // The ground truth survives: this is still what the tool said.
   assert.match(out, /draft_disabled/);
   // …and what it MEANS is attached to it.
-  assert.match(out, /IMAP source/);
-  assert.match(out, /Gmail/);
+  assert.match(out, /config\.toml/);
+  assert.match(out, /source_id and enabled=true/);
   // The sentence that stops the next agent wasting his time.
   assert.match(out, /no "drafts" switch/);
-  assert.match(out, /do not ask the owner to re-enable/i);
-  // What would actually change the answer.
-  assert.match(out, /IMAP source/);
-  assert.match(out, /app password/);
+  assert.match(out, /DO NOT ask the owner to/);
+  // The grant is explicitly cleared: he granted drafts, and this is not that.
+  assert.match(out, /not the grant/);
+  // THE CORRECTION, pinned: no agent may send him after an app password again,
+  // and compose-vs-reply is kept straight.
+  assert.doesNotMatch(out, /app password/i);
+  assert.match(out, /draft-compose needs IMAP/);
+  assert.match(out, /draft-reply is the one worth retrying/);
 });
 
 test('a refusal that already says what to do is left alone', () => {

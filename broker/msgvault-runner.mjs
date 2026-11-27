@@ -42,6 +42,13 @@ import { assertProtectedPath } from './protected-path.mjs';
  * asked four times to flip a switch that does not exist. So the verbatim text
  * is kept — it is still the ground truth — and what it MEANS is added after
  * it, including the one thing that would change the answer.
+ *
+ * CORRECTED 2026-11-27 (second time): the explanation said the only fix was an
+ * IMAP source added with an app password. That was inherited from the compose
+ * failure and never checked against the binary. The binary disagrees — Gmail
+ * drafts go through the Gmail API, and only compose/forward name IMAP — so the
+ * text now names the per-source draft selector in msgvault's config, which is
+ * what is actually missing, and says plainly which half is still unverified.
  */
 export function explainRefusal(action, detail) {
   if (!/draft_disabled/i.test(detail)) return detail;
@@ -54,13 +61,23 @@ export function explainRefusal(action, detail) {
     'that replies still work — they do not, and that claim cost the owner several',
     'sessions of being told to retry something that could never have worked.',
     '',
-    'There is no "drafts" switch. DO NOT ask the owner to re-enable drafts; the',
-    'thing agents have asked him for four times does not exist.',
+    'There is no "drafts" switch in the AGENT path. DO NOT ask the owner to',
+    'retry, re-approve, or re-grant anything: his Google grant already carries',
+    'gmail.modify/gmail.compose, and a grant refusal has its own distinct text',
+    '("source N or sender is not in grant ..."), so this is not the grant.',
     '',
-    'What is actually missing: msgvault writes drafts into an IMAP source and',
-    'this archive has none — its mailbox is a Gmail (API) source. Only the owner',
-    'can add one (the archive CLI add-imap verb, run as the service account,',
-    'with an app password). Until then no verb here creates a draft: offer to',
+    'WHERE IT ACTUALLY COMES FROM, read out of the installed binary (0.22.0):',
+    'msgvault gates drafts per SOURCE in its own config.toml — a selector list',
+    'with a source_id and enabled=true, one list each for imap, gmail and',
+    'beeper. No enabled selector for this source, no drafts. It is config, not',
+    'a credential, and not IMAP: there is a whole Gmail-API draft subsystem in',
+    'the binary (a gmail_drafts table, a *gmail.Draft constructor) and the only',
+    'verbs that name an IMAP requirement are draft-compose and draft-forward.',
+    'So draft-reply is the one worth retrying once the selector exists;',
+    'draft-compose needs IMAP no matter what.',
+    '',
+    'Only the owner can read or edit that config (it is mode-locked to the',
+    'service account). Until then no verb here creates a draft: offer to',
     'write the text into the chat so it can be pasted instead.',
   ].join('\n');
 }
