@@ -309,6 +309,75 @@ describe('durable tasks e2e (isolated instance, fake runner)', { timeout: 30_000
     expect(runner.sends()).toHaveLength(0);
   });
 
+  /**
+   * THE AUTOPILOT'S GUESS DIES WHEN HE SPEAKS — ON THE REAL PATH.
+   *
+   * `settleAutopilotTasks` had unit tests from the day it was written and had
+   * never once run: `noteHumanForTasks` asked `openFor` first and returned
+   * early on a hit, so the one case it existed for — an OPEN autopilot task,
+   * the Kalshi case — could not reach it. A unit test that calls the store
+   * method directly passes whether or not anybody calls it, which is exactly
+   * how this shipped green.
+   */
+  it('retires an OPEN autopilot task when a human speaks, on the real path', async () => {
+    const { tabId, paneId } = await agentTab();
+    const runner = await connectRunner(paneId, 'sid-task-auto-open');
+    const { task } = await declare(tabId);
+    // What the gate writes: an inference about him, not the chat's own plan.
+    db.prepare("UPDATE tasks SET origin = 'autopilot' WHERE id = ?").run(task.id);
+
+    await api(`/api/agent-sessions/${paneId}/send`, {
+      method: 'POST',
+      body: JSON.stringify({ text: 'actually, different question entirely' }),
+    });
+    await until('the human message to reach the runner', () => runner.sends().length === 1);
+
+    // Retired, not merely budget-reset — so the next turn-done hands back
+    // nothing and the chat answers HIM instead of the old guess.
+    expect(db.prepare('SELECT state FROM tasks WHERE id = ?').get(task.id)).toEqual({
+      state: 'done',
+    });
+    runner.endTurn();
+    await settle(600);
+    expect(runner.sends()).toHaveLength(1);
+  });
+
+  /**
+   * AND A BLOCKED ONE IS A DEAD INFERENCE, NOT A PENDING QUESTION.
+   *
+   * Measured in the muxpad chat itself: the gate opened an autopilot task
+   * telling the agent to restart the server, the agent judged that the
+   * owner's call and blocked on his approval, and he then said "TLDR" about
+   * something else. `settleAutopilotTasks` matched `open` only, so the
+   * blocked row survived and `reopenLatestBlocked` revived it and reset its
+   * budget — handing back an instruction to deploy as though he had approved
+   * it. He had not.
+   */
+  it('retires a BLOCKED autopilot task rather than reading any remark as approval', async () => {
+    const { tabId, paneId } = await agentTab();
+    const runner = await connectRunner(paneId, 'sid-task-auto-blocked');
+    const { task } = await declare(tabId);
+    db.prepare("UPDATE tasks SET origin = 'autopilot' WHERE id = ?").run(task.id);
+    await api(`/api/tabs/${tabId}/tasks/${task.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ state: 'blocked', evidence: 'only he can approve a deploy' }),
+    });
+
+    await api(`/api/agent-sessions/${paneId}/send`, {
+      method: 'POST',
+      body: JSON.stringify({ text: 'TLDR' }),
+    });
+    await until('the human message to reach the runner', () => runner.sends().length === 1);
+
+    expect(db.prepare('SELECT state FROM tasks WHERE id = ?').get(task.id)).toEqual({
+      state: 'done',
+    });
+    // …and nothing comes back on the next turn-done.
+    runner.endTurn();
+    await settle(600);
+    expect(runner.sends()).toHaveLength(1);
+  });
+
   it('a human message resets the budget, so engaging buys more rope', async () => {
     const { tabId, paneId } = await agentTab();
     const runner = await connectRunner(paneId, 'sid-task-reset');

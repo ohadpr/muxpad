@@ -207,12 +207,28 @@ export class TaskStore {
    *
    * An AGENT-declared task is untouched: that is the chat's own plan, and a
    * passing remark from the owner is not a reason to abandon it.
+   *
+   * ── AND 'blocked' COUNTS, WHICH COST A WHOLE EXCHANGE TO LEARN ──────────
+   * This matched `state = 'open'` only, and the omission inverted the rule.
+   * The gate opened an autopilot task telling a chat to restart the server;
+   * the chat judged that the owner's call and BLOCKED on his approval. He
+   * then said "TLDR", about something else — and because a blocked row was
+   * not retired here, `reopenLatestBlocked` on the very next line in
+   * `noteHumanForTasks` revived it and reset its budget, handing the agent
+   * back an instruction to deploy as though he had approved it. He had not.
+   *
+   * Two rules on the same human message, disagreeing: one said his words
+   * retire the autopilot's guess, the other said his words answer the
+   * blocked question. The principle settles it and does not care which state
+   * the guess is sitting in — so both are retired, and the reopen that runs
+   * next finds nothing. A blocked AGENT task still comes back, because that
+   * one really is the chat's own question to him.
    */
   settleAutopilotTasks(tabId: string): number {
     return this.db
       .prepare(
         `UPDATE tasks SET state = 'done', evidence = ?, updated_at = ?, closed_at = ?
-          WHERE tab_id = ? AND state = 'open' AND origin = 'autopilot'`,
+          WHERE tab_id = ? AND state IN ('open', 'blocked') AND origin = 'autopilot'`,
       )
       .run('superseded: the owner spoke for himself', this.now(), this.now(), tabId).changes;
   }

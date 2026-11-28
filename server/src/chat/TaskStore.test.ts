@@ -215,6 +215,47 @@ describe('when the owner speaks', () => {
     expect(tasks.get(other.id)?.state).toBe('open');
   });
 
+  /**
+   * A BLOCKED AUTOPILOT TASK IS A DEAD INFERENCE, NOT A PENDING QUESTION.
+   *
+   * Measured in this very chat. The gate opened an autopilot task telling the
+   * agent to restart the server; the agent judged that the owner's call and
+   * BLOCKED on his approval. He then said "TLDR" — about something else
+   * entirely — and the task came straight back as attempt 1 of 6, as though
+   * he had approved the restart. He had not.
+   *
+   * Two rules were contradicting each other on the same human message:
+   * `settleAutopilotTasks` matched `state = 'open'` only, so the blocked row
+   * survived retirement, and `reopenLatestBlocked` on the very next line
+   * revived it and reset its budget. The retirement has to cover both states,
+   * because the principle does not care which one the guess is sitting in:
+   * the owner's words retire the autopilot's guess ABOUT him.
+   *
+   * An AGENT-declared blocked task still reopens — that is the chat's own
+   * plan, stopped to ask him, and his reply plausibly answers it.
+   */
+  it('retires a BLOCKED autopilot task instead of leaving it to be reopened', () => {
+    const auto = tasks.create('tab1', { request: 'restart the server', origin: 'autopilot' });
+    tasks.block(auto.id, 'only Ohad can approve a deploy');
+    expect(tasks.get(auto.id)?.state).toBe('blocked');
+
+    expect(tasks.settleAutopilotTasks('tab1')).toBe(1);
+    expect(tasks.get(auto.id)?.state).toBe('done');
+
+    // …so the reopen that runs on the same message finds nothing to revive.
+    expect(tasks.reopenLatestBlocked('tab1')).toBe(false);
+    expect(tasks.get(auto.id)?.state).toBe('done');
+  });
+
+  it('still lets the CHAT’s own blocked task come back when he answers', () => {
+    const mine = tasks.create('tab1', { request: 'ship the sidebar fix' });
+    tasks.block(mine.id, 'which of the two orderings do you want?');
+    tasks.settleAutopilotTasks('tab1');
+    expect(tasks.get(mine.id)?.state).toBe('blocked');
+    expect(tasks.reopenLatestBlocked('tab1')).toBe(true);
+    expect(tasks.get(mine.id)?.state).toBe('open');
+  });
+
   it('defaults to the agent, so nothing written before this is retired by it', () => {
     const legacy = tasks.create('tab1', { request: 'from before the column existed' });
     expect(legacy.origin).toBe('agent');

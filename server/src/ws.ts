@@ -1843,18 +1843,28 @@ export function attachWsServer(deps: {
    */
   const noteHumanForTasks = (tabId: string, text: string): void => {
     if (!isHumanMessage(text)) return;
-    const open = tasks.openFor(tabId);
-    if (open) {
-      tasks.resetBudget(tabId);
-      return;
-    }
     // THE OWNER'S WORDS RETIRE THE AUTOPILOT'S GUESS ABOUT THEM. An
     // autopilot task is an inference written when a chat tried to yield; the
     // moment he says something himself there is no inference left to serve.
     // See TaskStore.settleAutopilotTasks for the chat this came from.
+    //
+    // FIRST, before anything asks what is open — and it was last, behind an
+    // early return that made it unreachable in the only case it was written
+    // for. An OPEN autopilot task meant `openFor` found a row, the budget
+    // was reset, and the function returned without ever retiring anything.
+    // So the fix for the Kalshi chat ("the anti yield is driving the agent
+    // crazy stupid") shipped tested and never once ran on the real path: its
+    // unit tests called the store method directly, which passes whether or
+    // not anybody calls it.
     const retired = tasks.settleAutopilotTasks(tabId);
     if (retired > 0)
       console.log(`[task] ${tabId}: retired ${retired} autopilot task(s) — he spoke`);
+    // What is left open is the chat's OWN plan. He engaged, so its budget
+    // starts over — that is what engaging buys.
+    if (tasks.openFor(tabId)) {
+      tasks.resetBudget(tabId);
+      return;
+    }
     // Only the chat's MOST RECENT task may come back — see
     // TaskStore.reopenLatestBlocked for what reopening an older one did.
     if (tasks.reopenLatestBlocked(tabId)) tasks.resetBudget(tabId);
