@@ -81,6 +81,41 @@ describe('the anti-yield gate on the turn bus', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  /**
+   * THE @Home ARTIFACT. The gate prodded a chat whose only readable history
+   * was machine-authored, so `pair.ask` was empty and
+   * `request: pair.ask || verdict.message` filled it with the gate's OWN
+   * message. The hand-back then told the chat:
+   *
+   *   The request: Do not skip Monday 30 November …
+   *   Your own next step was: Do not skip Monday 30 November …
+   *
+   * Both halves the autopilot's words, presented as the owner's request and
+   * as the chat's own plan. The gate's licence is inferring HIS goal; with
+   * nothing of his to read there is no goal, so it hands back instead.
+   */
+  it('will not prod when nothing of the owner is readable', async () => {
+    vi.spyOn(lastMessage, 'recentChatEvents').mockReturnValue([
+      // Everything here is machine-authored — a prod and a task hand-back —
+      // which `isOwner` rejects, so there is no ask.
+      { kind: 'user', text: '[muxpad autopilot] keep the 7:00 routine active' },
+      { kind: 'assistant', text: 'nothing changed, it runs Monday' },
+    ] as never);
+    await turnDone(make());
+    expect(sent).toHaveLength(0);
+    expect(new TaskStore(db).openFor(tabId)).toBeNull();
+  });
+
+  it('never records its own message as the owner request', async () => {
+    // The positive half: when there IS an ask, the task carries his words and
+    // the gate's message stays in next_step where it belongs.
+    await turnDone(make());
+    const task = new TaskStore(db).openFor(tabId);
+    expect(task?.request).toBe('make it shorter');
+    expect(task?.request).not.toBe('run the suite');
+    expect(task?.next_step).toBe('run the suite');
+  });
+
   it('prods a chat that yielded with nothing recorded, and writes the task', async () => {
     await turnDone(make());
     expect(sent).toHaveLength(1);

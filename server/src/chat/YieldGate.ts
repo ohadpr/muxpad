@@ -127,6 +127,27 @@ export class YieldGate {
     // Nothing the owner said, nothing the chat said: there is no yield here
     // to have an opinion about.
     if (!pair.ask && !pair.closing) return;
+    // ─── NO ASK, NO INFERENCE ────────────────────────────────────────────
+    //
+    // The gate's entire licence is inferring HIS goal — `yieldPrompt` asks
+    // "what is Ohad's goal here, what would he answer". With no message of
+    // his to read, there is no goal to infer and the gate would be writing
+    // its own brief and then calling it his.
+    //
+    // The artifact that shows it, from the @Home chat: the hand-back read
+    //   The request: Do not skip Monday 30 November …
+    //   Your own next step was: Do not skip Monday 30 November …
+    // Both halves are the autopilot's own words, presented to the chat as
+    // the owner's request and as the chat's own plan. Neither was true, and
+    // `request: pair.ask || verdict.message` is the line that did it.
+    //
+    // Failing closed here costs a false negative when his message has
+    // scrolled out of the event window — the chat just hands back, which is
+    // this module's default and the cheap direction.
+    if (!pair.ask) {
+      this.log(`[yield] ${tabId}: handed over — nothing of his to infer a goal from`);
+      return;
+    }
     // A CHAT THAT IS ASKING HIM SOMETHING IS ALREADY YIELDING TO HIM, and
     // deliberately. Checked here rather than left to the model, because the
     // model got it wrong on exactly this case and the cost was a chat driven
@@ -166,7 +187,9 @@ export class YieldGate {
       // The task the agent should have written. Everything downstream — the
       // budget, the progress rule, the chat's own task UI — works from here.
       const task = tasks.create(tabId, {
-        request: pair.ask || verdict.message,
+        // Not `pair.ask || verdict.message`: an empty ask returned above, so
+        // the request is always HIS words, never the gate's own.
+        request: pair.ask,
         next_step: verdict.message,
         // Marked as the gate's INFERENCE, not the chat's plan, so the owner
         // speaking retires it — see TaskStore.settleAutopilotTasks.
