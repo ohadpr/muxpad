@@ -47,6 +47,7 @@ const ctx = (over: Partial<Parameters<typeof hardStop>[0]> = {}) => ({
   turnFailed: false,
   task: null,
   spawned: false,
+  background: 0,
   ...over,
 });
 

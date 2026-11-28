@@ -129,7 +129,14 @@ describe('durable tasks e2e (isolated instance, fake runner)', { timeout: 30_000
       sock,
       sends: () => received.filter((f) => f.t === 'send') as Array<{ text: string }>,
       startTurn: () => sock.send(JSON.stringify({ t: 'turn-start' })),
-      endTurn: (ok = true) => sock.send(JSON.stringify({ t: 'turn-done', ok })),
+      endTurn: (ok = true, background?: number) =>
+        sock.send(
+          JSON.stringify({
+            t: 'turn-done',
+            ok,
+            ...(background === undefined ? {} : { background }),
+          }),
+        ),
       question: (qid: string) =>
         sock.send(JSON.stringify({ t: 'question', qid, questions: [{ question: 'which?' }] })),
     };
@@ -208,6 +215,59 @@ describe('durable tasks e2e (isolated instance, fake runner)', { timeout: 30_000
     runner.endTurn();
     await until('the continuation after real progress', () => runner.sends().length === 2);
     expect(runner.sends()[1]?.text).toContain('attempt="2"');
+  });
+
+  /**
+   * THE KALSHI LOOP, LIVE — and the reason this is an e2e and not a unit test.
+   *
+   * `shouldContinue` learned to stop on a live background count, but the count
+   * reaches it only if the turn-done frame's `background` is actually passed
+   * in at the call site — and for the whole life of the gate it was not. The
+   * number was read three hundred lines earlier to decorate `agent_turn` and
+   * then dropped. A unit test on the pure function passes either way, which
+   * is exactly how this shipped: Kalshi armed a wait on a sub-chat and got
+   * its task handed back three times, each turn able to say only "still
+   * running".
+   */
+  it('does not hand a task back while the chat has live background work', async () => {
+    const { tabId, paneId } = await agentTab();
+    const runner = await connectRunner(paneId, 'sid-task-bg');
+    await declare(tabId);
+
+    // The chat started something that outlives the turn — a sub-chat, a
+    // backgrounded command — and the frame says so.
+    runner.startTurn();
+    await settle();
+    runner.endTurn(true, 1);
+    await settle(600);
+    expect(runner.sends()).toHaveLength(0);
+    // The attempt is NOT spent either: nothing was tried, so nothing is owed.
+    expect((await read(tabId)).open?.continuations).toBe(0);
+
+    // That work lands, the count drops, and the task comes back as normal.
+    runner.startTurn();
+    await settle();
+    runner.endTurn(true, 0);
+    await until('the continuation once background work drained', () => runner.sends().length === 1);
+    expect(runner.sends()[0]?.text).toContain('attempt="1"');
+  });
+
+  it('does not hand a task back whose own next step says it is waiting', async () => {
+    // The count is authoritative but not exhaustive: Kalshi's wait was armed
+    // on ANOTHER pane, so this connection's background count was zero and the
+    // only evidence was the chat's own words.
+    const { tabId, paneId } = await agentTab();
+    const runner = await connectRunner(paneId, 'sid-task-parked');
+    await declare(tabId, {
+      next_step: 'Investing chat still working on the brief; background wait (b3b12mw8h) armed',
+    });
+
+    runner.startTurn();
+    await settle();
+    runner.endTurn();
+    await settle(600);
+    expect(runner.sends()).toHaveLength(0);
+    expect((await read(tabId)).open?.continuations).toBe(0);
   });
 
   it('does not continue a task the chat marked done', async () => {

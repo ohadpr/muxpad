@@ -32,7 +32,94 @@ const ctx = (over: Partial<ContinueContext> = {}): ContinueContext => ({
   blocked: false,
   stopped: false,
   turnFailed: false,
+  background: 0,
   ...over,
+});
+
+/**
+ * THE KALSHI LOOP — the failure that put this block here.
+ *
+ * Kalshi sent a brief to a sub-chat (@Investing), armed a background wait on
+ * it, and said so. muxpad then handed its task back THREE TIMES while that
+ * wait was still running. The transcript is three prods and three versions of
+ * "still waiting", and what the owner saw in the chat was a wall of autopilot
+ * messages with no result in it: "the anti yield is really fucking up".
+ *
+ * TWO HOLES, and they compound:
+ *
+ * 1. `background` was not in this context at all, so the one authoritative
+ *    signal that the chat was waiting on live work could not be consulted —
+ *    even though the call site had it in hand (`frame.background`) and the
+ *    yield gate was already skipping on it.
+ *
+ * 2. THE ANTI-LOOP REWARDS SAYING "STILL WAITING". A continuation is earned by
+ *    recording progress, and the hand-back message says so in capitals — so a
+ *    well-behaved chat writes `task next "wait still armed"`, `updated_at`
+ *    moves, `movedSince` passes, and it buys the next prod with the very act
+ *    of reporting that nothing happened. Movement in the ROW is not movement
+ *    in the WORLD, and the row alone cannot tell them apart.
+ *
+ * `reportsWorkInFlight` already existed for exactly this — its doc names three
+ * other tasks that spent the whole budget of six this way. It was wired into
+ * the yield gate and never into the path that actually hands tasks back.
+ */
+describe('a chat that is waiting on work it already started', () => {
+  it('does not continue while harness-tracked background work is live', () => {
+    expect(shouldContinue(task(), ctx({ background: 1 }))).toEqual({
+      continue: false,
+      why: 'background work is still running',
+    });
+  });
+
+  it('continues once that background work has drained', () => {
+    expect(shouldContinue(task(), ctx({ background: 0 })).continue).toBe(true);
+  });
+
+  it('outranks the recorded-progress check, so "still waiting" buys nothing', () => {
+    // The exact Kalshi shape: the budget untouched, the row freshly moved by a
+    // next_step that reports no progress at all. Before this rule that read as
+    // earned progress and bought continuation 2, then 3.
+    const waiting = task({
+      continuations: 1,
+      continued_from: 2_000,
+      updated_at: 3_000,
+      next_step: 'Investing chat still working on the brief; background wait (b3b12mw8h) armed',
+    });
+    expect(shouldContinue(waiting, ctx({ background: 1 })).continue).toBe(false);
+  });
+
+  it('stops on a next step that reports work in flight even with no live count', () => {
+    // The count is authoritative but not exhaustive: a wait armed on another
+    // PANE is not this connection's background work, and Kalshi's was exactly
+    // that. The chat's own words are the fallback signal.
+    const parked = task({
+      next_step: 'Investing is still working; background wait b3b12mw8h still armed',
+    });
+    expect(shouldContinue(parked, ctx())).toEqual({
+      continue: false,
+      why: 'the recorded next step is waiting on work already running',
+    });
+  });
+
+  it('stops on a progress ratio, which is the shape that spent three budgets', () => {
+    const grinding = task({ next_step: '2300/7200 cached answers validated' });
+    expect(shouldContinue(grinding, ctx()).continue).toBe(false);
+  });
+
+  it('still continues a next step that names an action the agent must take', () => {
+    // The rule must not swallow ordinary work. "Run X" is a step; "X is
+    // running" is a wait.
+    expect(
+      shouldContinue(task({ next_step: 'run the migration against a copy' }), ctx()).continue,
+    ).toBe(true);
+    expect(shouldContinue(task({ next_step: 'price the IBIT option chain' }), ctx()).continue).toBe(
+      true,
+    );
+  });
+
+  it('treats a null next step as no signal rather than as a wait', () => {
+    expect(shouldContinue(task({ next_step: null }), ctx()).continue).toBe(true);
+  });
 });
 
 describe('when muxpad hands a task back', () => {

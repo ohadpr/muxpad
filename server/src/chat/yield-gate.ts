@@ -200,8 +200,19 @@ export function ownerAskedAQuestion(ask: string): boolean {
  */
 const WORK_IN_FLIGHT = new RegExp(
   [
-    '\\b(in progress|still running|waiting for (it|the|that)|pid \\d+|started at',
+    '\\b(in progress|still (running|working|waiting|going)|pid \\d+|started at',
     '|under ?way|will report when|once it finishes|when it completes)\\b',
+    // WAITING FOR *WHAT*, widened — and the narrowness cost three turns.
+    // This was `waiting for (it|the|that)`, which is the shape an agent uses
+    // about a job and NOT the shape it uses about a sub-chat: Kalshi wrote
+    // "Investing chat still working on the brief" and "waiting on
+    // @Investing", neither of which matched. `for|on` and any object.
+    '|\\bwaiting (for|on)\\b',
+    // AN ARMED WAIT IS A WAIT. The literal Kalshi next steps were "background
+    // wait (b3b12mw8h) armed" and "background wait b3b12mw8h still armed" —
+    // a job id between the noun and the adjective, so the two words need to
+    // be allowed to drift apart.
+    '|\\bwait\\b[^.\\n]{0,40}?\\barmed\\b',
     // A progress RATIO, with whatever words the chat put between it and the
     // verb: "2300/7200 cached answers validated" is the real shape, not
     // "2300/7200 validated".

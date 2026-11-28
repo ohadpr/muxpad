@@ -1,4 +1,5 @@
 import type { Task } from './TaskStore.js';
+import { reportsWorkInFlight } from './yield-gate.js';
 
 /**
  * SHOULD muxpad HAND THIS TASK BACK? — the whole autonomy decision, as one
@@ -38,6 +39,18 @@ export interface ContinueContext {
    *  a bill attached. The auth-heal and respawn paths own recovery; this does
    *  not compete with them. */
   turnFailed: boolean;
+  /**
+   * HOW MUCH WORK THIS CHAT STARTED THAT OUTLIVES THE TURN — background
+   * commands, `run_in_background` subagents, armed waits the harness tracks.
+   *
+   * Nonzero means the next thing that moves is NOT the agent. The harness
+   * re-invokes it when that work lands, so a continuation sent now buys a
+   * turn whose only possible content is "still running" — which is precisely
+   * what Kalshi produced three times over. The call site has had this number
+   * in hand since the gate shipped (`frame.background` on the turn-done
+   * frame); it simply was not passed in.
+   */
+  background: number;
 }
 
 export type ContinueDecision =
@@ -60,6 +73,25 @@ export function shouldContinue(task: Task | null, ctx: ContinueContext): Continu
   if (ctx.queued > 0) return { continue: false, why: 'work is already queued' };
   if (task.continuations >= CONTINUATION_LIMIT)
     return { continue: false, why: `continuation budget spent (${CONTINUATION_LIMIT})` };
+  // ─── IT IS NOT STUCK, IT IS COOKING ──────────────────────────────────────
+  //
+  // Both of these sit ABOVE the anti-loop on purpose, because the anti-loop
+  // cannot see this and is actively fooled by it. A continuation is earned by
+  // recording progress; the hand-back message says so in capitals. So a chat
+  // waiting on something it already started writes `task next "wait still
+  // armed"`, `updated_at` moves, `movedSince` passes — and the act of
+  // honestly reporting that nothing happened buys the next prod. Movement in
+  // the ROW is not movement in the WORLD.
+  //
+  // The count is authoritative where it applies. The chat's own words are the
+  // fallback, because a wait armed on ANOTHER pane — a sub-chat's report, the
+  // Kalshi case — is not this connection's background work and shows up as
+  // zero. `reportsWorkInFlight` was written for this and wired only into the
+  // yield gate; its own doc names three tasks that spent the entire budget of
+  // six being prodded while a long job ran normally.
+  if (ctx.background > 0) return { continue: false, why: 'background work is still running' };
+  if (task.next_step && reportsWorkInFlight(task.next_step))
+    return { continue: false, why: 'the recorded next step is waiting on work already running' };
   // ─── THE ANTI-LOOP, AND THE REASON THIS IS SAFE TO SHIP ──────────────────
   //
   // A continuation is earned by RECORDING PROGRESS. `continued_from` is the

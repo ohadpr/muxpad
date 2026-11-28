@@ -2835,6 +2835,14 @@ export function attachWsServer(deps: {
               blocked: askedSomething,
               stopped: conn.stoppedThisTurn,
               turnFailed: frame.ok === false,
+              // THE SAME NUMBER THE DONE FRAME ALREADY CARRIES. It was read
+              // three hundred lines up to decorate `agent_turn` and never
+              // consulted here, so a chat parked on a background subagent got
+              // its task handed back anyway — three times, in Kalshi's case,
+              // each turn able to say only "still running". `conn` is the
+              // fallback for a frame that omitted the field.
+              background:
+                typeof frame.background === 'number' ? frame.background : conn.backgroundLive,
             });
             // Turn finished → feed the next queued message. This is the loop
             // that drains a batch with no browser open: turn-done → drain →

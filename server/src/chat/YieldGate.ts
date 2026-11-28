@@ -115,6 +115,9 @@ export class YieldGate {
       blocked: false,
       stopped: false,
       turnFailed: false,
+      // Honest zero, not a stub: the subscriber above RETURNS on a nonzero
+      // background count, so a chat with live work never reaches this call.
+      background: 0,
     });
     if (stop || open) return;
 
