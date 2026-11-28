@@ -167,21 +167,104 @@ export function asksTheOwner(closing: string): boolean {
 const ASKING_VERBS =
   /^(fix|add|make|build|run|change|do|write|update|remove|delete|move|rename|implement|refactor|ship|push|commit|try|go|continue|carry on|finish|check|look|find|get|send|draft|set|turn|put|give)\b/i;
 /** Short, information-shaped openers that carry no question mark at all. */
-const STATUS_ASK =
-  /^(status|tldr|tl;dr|update|progress|summary|recap|where are we|how('s| is) it going|all good|any news|state of play|what('s| is) (the )?(status|state|latest))\b/i;
+/**
+ * English question word order: an auxiliary followed by its SUBJECT. An
+ * imperative never has one, which is what separates "do we keep this?" from
+ * "do the migration".
+ */
+const AUX_INVERSION =
+  /^(do|does|did|is|are|was|were|should|shall|can|could|would|will|have|has|had|am)\s+(i|we|you|u|it|they|he|she|this|that|these|those|there|my|our|your)\b/i;
+/**
+ * A TAG QUESTION APPENDED TO A BRIEF IS NOT AN ENQUIRY.
+ *
+ * "…two paragraphs of context… does that make sense?" is him checking he was
+ * understood, not asking for an answer instead of the work. A 400-character
+ * length cutoff used to stand in for this and cost 28% of his real questions;
+ * naming the construction costs none of them.
+ */
+/**
+ * Matched at the sentence TAIL, which is where a tag question lives. Anchored
+ * at the head it did the opposite of its job twice over: it missed the brief
+ * it was written for (the tag is at the end, the sentence starts with
+ * context) and it vetoed 45 of his real questions that merely OPEN with one
+ * of these words — "ok so do we need the migration?" is an enquiry.
+ */
+const CONFIRMATORY =
+  /\b(does (that|this) make sense|makes? sense|sounds? good|sounds? right|fair enough|right|correct|agreed|ok|okay|clear)\s*\?$/i;
+/** A wh-opener short enough that the whole message is the question. */
+const BARE_WH = /^(what|whats|what's|which|who|whos|who's|why|how|hows|how's)\b/i;
+const STATUS_ASK = new RegExp(
+  [
+    // Unambiguous: nothing else in English opens this way.
+    "^(tldr|tl;dr|where are we|how('s| is) it going|all good|any news",
+    "|state of play|what('s| is) (the )?(status|state|latest))\\b",
+    // AMBIGUOUS, AND THE OVERFIT THE CORPUS CAUGHT. `update`, `status`,
+    // `progress`, `summary` and `recap` are all equally imperative openers:
+    // "update the broker and then run the installer" was reading as a request
+    // for a status report, which hands the gate over on a plain instruction.
+    // A following DETERMINER means the word has an object and is therefore a
+    // verb — "update the broker", "recap that thread". Without one it is him
+    // asking — "status", "update me", "summary of the day".
+    '|^(status|update|progress|summary|recap)\\b(?!\\s+(the|a|an|my|our|your|this|that|these|those|all|both|every|each)\\b)',
+  ].join(''),
+  'i',
+);
 
 export function ownerAskedAQuestion(ask: string): boolean {
   const text = ask.trim();
   if (!text) return false;
   if (STATUS_ASK.test(text)) return true;
-  // Long messages are briefs, whatever punctuation they end on.
-  if (text.length > 400) return false;
-  // "Can you fix the bar?" is a request wearing a question mark. The politeness
-  // comes off before the verb is read, or every polite instruction reads as an
-  // enquiry — which would be the gate's old failure in reverse.
-  const bare = text.replace(/^\s*(please\s+)?(can|could|would|will)\s+(you|u)\s+/i, '');
-  if (ASKING_VERBS.test(bare)) return false;
-  return text.endsWith('?');
+  // ── A QUESTION ANYWHERE, NOT ONLY AT THE END ─────────────────────────────
+  //
+  // This was `text.endsWith('?')` behind a 400-character brief cutoff, and
+  // measured against 959 interrogative messages of his it missed 268 — 28%.
+  // The cause was structural rather than a missing word: he routinely pairs a
+  // question with an instruction or appends an attachment path, so the
+  // question is simply not the last thing in the message. Every one of these
+  // was read as "he asked nothing", which is what lets the gate prod over a
+  // question he actually asked:
+  //
+  //   "who's using the server? check stats for the last 7 days."
+  //   "Are the US markets open right now? If yes: run the card script."
+  //   "Is this the drain hole? /Users/…/attachments/d0c19b18.jpg"
+  //
+  // So each SENTENCE is judged, and one genuine enquiry anywhere is enough.
+  // The brief cutoff goes with it: a long brief that ends in a real question
+  // is still a question, and length was only ever a proxy for "no question
+  // here" — which the per-sentence test answers directly.
+  // ── A SHORT WH-QUESTION WITH NO QUESTION MARK ──────────────────────────
+  // "What's new on slack", "WHICH ONE TO PICK", "Why patio AP off", "How's
+  // today" — he drops the mark constantly, and each of these is unambiguous.
+  // Kept SHORT and kept to {what, which, who, why, how} on purpose: `when`
+  // and `where` open circumstantial clauses, and "when hovering over the
+  // lights there's always an empty white box" is a BUG REPORT, not a
+  // question. Length is the guard against a long narrative that merely
+  // opens with one of these.
+  if (text.length <= 80 && BARE_WH.test(text)) return true;
+  for (const piece of text.split(/(?<=\?)\s+|(?<=[.!])\s+|\n+/)) {
+    const sentence = piece.trim();
+    if (!sentence.endsWith('?')) continue;
+    if (CONFIRMATORY.test(sentence)) continue;
+    // "Can you fix the bar?" is a request wearing a question mark. The
+    // politeness comes off before the verb is read, or every polite
+    // instruction reads as an enquiry — the gate's old failure in reverse.
+    const bare = sentence.replace(/^\s*(please\s+)?(can|could|would|will)\s+(you|u)\s+/i, '');
+    // …EXCEPT WHEN IT OFFERS A CHOICE. "Would you do shelf or rack mounted?"
+    // strips to "do shelf or rack mounted?", whose first word is in
+    // ASKING_VERBS, so a plain choice between two options read as an order to
+    // build both. An "X or Y?" is him asking, whatever verb follows.
+    if (/\bor\b/i.test(bare)) return true;
+    // ── AUXILIARY INVERSION IS A QUESTION, NOT AN ORDER ──────────────────
+    // "do we keep the per-workspace settings then?", "do i need to upgrade
+    // tailscale?", "do u have full context?" — all real, all his, and all
+    // read as imperatives because `do` heads ASKING_VERBS. An auxiliary
+    // followed by a SUBJECT is English question word order; an imperative
+    // never has a subject. That distinction is the whole rule.
+    if (AUX_INVERSION.test(bare)) return true;
+    if (ASKING_VERBS.test(bare)) continue;
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -200,23 +283,33 @@ export function ownerAskedAQuestion(ask: string): boolean {
  */
 const WORK_IN_FLIGHT = new RegExp(
   [
-    '\\b(in progress|still (running|working|waiting|going)|pid \\d+|started at',
-    '|under ?way|will report when|once it finishes|when it completes)\\b',
-    // WAITING FOR *WHAT*, widened — and the narrowness cost three turns.
-    // This was `waiting for (it|the|that)`, which is the shape an agent uses
-    // about a job and NOT the shape it uses about a sub-chat: Kalshi wrote
-    // "Investing chat still working on the brief" and "waiting on
-    // @Investing", neither of which matched. `for|on` and any object.
-    '|\\bwaiting (for|on)\\b',
-    // AN ARMED WAIT IS A WAIT. The literal Kalshi next steps were "background
-    // wait (b3b12mw8h) armed" and "background wait b3b12mw8h still armed" —
-    // a job id between the noun and the adjective, so the two words need to
-    // be allowed to drift apart.
-    '|\\bwait\\b[^.\\n]{0,40}?\\barmed\\b',
-    // A progress RATIO, with whatever words the chat put between it and the
-    // verb: "2300/7200 cached answers validated" is the real shape, not
-    // "2300/7200 validated".
-    '|\\b\\d+\\s*/\\s*\\d+\\b[^.\\n]{0,40}?\\b(done|validated|processed|complete|remaining)\\b',
+    // ── (A) SOMETHING IS RUNNING RIGHT NOW ───────────────────────────────
+    '\\b(is|are) running\\b|\\brunning in (the )?background\\b',
+    '|in[_\\s-]progress\\b|\\bin progress\\b|\\bstill (running|working|waiting|going)\\b',
+    '|\\bunder ?way\\b|\\bpid \\d+',
+    // ── (B) SOMETHING ELSE WILL WAKE THE AGENT ───────────────────────────
+    // The clearest statement that the next mover is not the agent.
+    '|\\bwake[sd]? me\\b|\\bre-?invokes? me\\b|\\bwill report when\\b',
+    '|\\bnothing to do until\\b',
+    // ── (C) AN EXPLICIT WAIT — BUT NOT A SUBORDINATE "BEFORE" CLAUSE ─────
+    // "Before waiting on the part number, look up the seal" is an ACTION
+    // that mentions a wait, and it was the one false positive the corpus
+    // found. The lookbehind is what separates the two.
+    '|(?<!before )\\bwait(s|ing)? (for|on)\\b',
+    // ── (D) A SCHEDULE OR WATCHER IS ARMED ───────────────────────────────
+    // Any job noun may sit between the handle and the adjective: "background
+    // wait (b3b12mw8h) armed", "halfday-close cron armed for 10:11 PT".
+    '|\\b(wait|cron|watcher|timer|job)\\b[^.\\n]{0,40}?\\barmed\\b',
+    // ── (E) DEFERRED UNTIL A JOB ENDS ────────────────────────────────────
+    // "When the current batch finishes, check …". Note this deliberately
+    // does NOT fire on "after the midnight restart" or "before handing
+    // back": it needs a COMPLETION verb, not merely a time reference.
+    '|\\b(once|when|after) [^.\\n]{0,60}?\\b(finishes|finished|completes|completed|exits)\\b',
+    // ── (F) A PROGRESS RATIO ─────────────────────────────────────────────
+    // Thousands separators allowed ("9/600,225"), and the verb may sit a
+    // few words off: "2300/7200 cached answers validated".
+    '|\\b[\\d,]+\\s*/\\s*[\\d,]+\\b[^.\\n]{0,40}?',
+    '\\b(done|validated|processed|complete|remaining|reviewed|published)\\b',
   ].join(''),
   'i',
 );
