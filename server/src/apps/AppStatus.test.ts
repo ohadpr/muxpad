@@ -5,10 +5,55 @@ import { PaneStore } from '../store/PaneStore.js';
 import { TabStore } from '../store/TabStore.js';
 import { WorkspaceStore } from '../store/WorkspaceStore.js';
 import { openDb } from '../store/db.js';
+import { classifyStatus } from '../url-health.js';
 import { APP_STARTUP_GRACE_MS, createAppStatusProbe, deriveAppState } from './AppStatus.js';
 
 const OK: UrlHealth = { alive: true, status: 200, reason: 'ok', elapsedMs: 3 };
 const GATEWAY: UrlHealth = { alive: false, status: 502, reason: 'gateway', elapsedMs: 3 };
+
+/**
+ * THE FOUR-DAY TUNNEL OUTAGE, AS ONE ASSERTION.
+ *
+ * The `tunnel` app took a SIGTERM on 2026-11-27T09:43:31Z and `muxpad serve`
+ * stopped, correctly — SIGTERM is a deliberate stop, not a crash. What should
+ * have brought it back is AppHeal, which acts on `unreachable`. It never
+ * fired, and `muxpad app list` showed `running` beside a tunnel with no
+ * process, because Cloudflare answers 530 for a tunnel with no connector and
+ * `classifyStatus` sorted 530 into `>= 500 → alive`.
+ *
+ * So this walks the WHOLE chain the outage walked — a real Cloudflare status
+ * through the real classifier into the real state table — rather than trusting
+ * either end alone. A unit test on `classifyStatus` passes while the state
+ * table disagrees, and a unit test on `deriveAppState` passes while the
+ * classifier lies to it.
+ */
+describe('a dead Cloudflare tunnel, end to end through the status chain', () => {
+  const base = {
+    enabled: true,
+    gaveUp: false,
+    pty: true as boolean | null,
+    withinStartupGrace: false,
+  };
+
+  it('reports unreachable for a 530, which is what arms the healer', () => {
+    const health: UrlHealth = { ...classifyStatus(530), status: 530, elapsedMs: 42 };
+    expect(health.alive).toBe(false);
+    expect(deriveAppState({ ...base, health })).toBe('unreachable');
+  });
+
+  it('…and the live pty does not rescue it', () => {
+    // The pane SURVIVED the outage: the command exited to a shell prompt, so
+    // `pty` stayed true the whole time. Liveness of the pty is not liveness of
+    // the app, and this is the case that proves the state table knows it.
+    const health: UrlHealth = { ...classifyStatus(530), status: 530, elapsedMs: 42 };
+    expect(deriveAppState({ ...base, pty: true, health })).toBe('unreachable');
+  });
+
+  it('still reports running once the tunnel answers for real', () => {
+    const health: UrlHealth = { ...classifyStatus(200), status: 200, elapsedMs: 7 };
+    expect(deriveAppState({ ...base, health })).toBe('running');
+  });
+});
 
 describe('deriveAppState', () => {
   const base = {

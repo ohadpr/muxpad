@@ -41,6 +41,30 @@ export function classifyStatus(status: number): { alive: boolean; reason: UrlHea
   if (status === 502 || status === 503 || status === 504) {
     return { alive: false, reason: 'gateway' };
   }
+  // ── AND CLOUDFLARE DOES NOT SAY 502. IT SAYS 530. ──────────────────────
+  //
+  // Same sentence as above — the edge could not get a valid response from the
+  // origin — in Cloudflare's own numbers, and leaving them out cost a
+  // four-day silent outage. The `tunnel` app took a SIGTERM on 11-27 and its
+  // supervisor stopped, correctly: SIGTERM is a deliberate stop, not a crash.
+  // AppHeal is what should have brought it back, and it acts on
+  // `unreachable` — but 530 landed in `>= 500 → alive`, so the state read
+  // `running`, the healer cleared its strikes on every sweep, and `app list`
+  // showed green beside a tunnel with no process. Every published link
+  // returned 530 until a human looked.
+  //
+  // 521 down, 522 timed out, 523 unreachable, 524 timeout, 525/526 TLS to the
+  // origin failed, 527 railgun, 530 Argo Tunnel (error 1033 — the one in the
+  // outage). None is reachable through a normal origin stack, and none is an
+  // IANA code, so claiming them costs no real app its liveness.
+  //
+  // 520 IS DELIBERATELY ABSENT: it means the origin answered with something
+  // unexpected, which means something is behind the tunnel. That is the same
+  // distinction 500-vs-502 draws above, and it is the one this file exists
+  // for — so it gets the same answer.
+  if ((status >= 521 && status <= 527) || status === 530) {
+    return { alive: false, reason: 'gateway' };
+  }
   // The app answered — badly, but it answered. Its own error page beats our
   // "the server may have stopped", which would be a lie.
   if (status >= 500) return { alive: true, reason: 'server_error' };

@@ -23,6 +23,39 @@ describe('classifyStatus — a proxy answering for a backend that is gone', () =
     }
   });
 
+  /**
+   * …AND CLOUDFLARE DOES NOT ANSWER 502. It answers 530.
+   *
+   * The intent above was right and the status code was wrong, and it cost four
+   * days of outage. Measured 2026-11-29: every published link returned
+   *
+   *     HTTP 530   (Cloudflare error 1033, "Argo Tunnel error")
+   *
+   * after the `tunnel` app took a SIGTERM on 2026-11-27T09:43:31Z and the
+   * supervisor stopped — correctly, since SIGTERM is a deliberate stop. What
+   * should have recovered it is AppHeal, which acts on `unreachable`; but 530
+   * fell through to `status >= 500 → alive: true, 'server_error'`, so
+   * `deriveAppState` reported `running`, the healer cleared its strikes every
+   * sweep, and `muxpad app list` showed a green `running` next to a tunnel
+   * with no process behind it. One missing status code is the whole bug, and
+   * it disabled the two mechanisms built to catch exactly this.
+   *
+   * Cloudflare's origin-side family is 52x plus 530, all of them the edge
+   * saying it could not get a valid response from the origin — the same
+   * sentence as 502. 520 is deliberately NOT here: it means the origin
+   * answered with something unexpected, so something IS behind the tunnel.
+   */
+  it('treats the Cloudflare origin-unreachable family as DEAD', () => {
+    // 530/1033 is the one in the outage; 521-527 are its siblings.
+    for (const s of [521, 522, 523, 524, 525, 526, 527, 530]) {
+      expect(classifyStatus(s), `status ${s}`).toEqual({ alive: false, reason: 'gateway' });
+    }
+  });
+
+  it('but 520 stays alive — the origin answered, just badly', () => {
+    expect(classifyStatus(520)).toEqual({ alive: true, reason: 'server_error' });
+  });
+
   it('but an app answering badly is still alive — its own error beats our notice', () => {
     // The distinction the whole file exists for: 500 is the app, 502 is a proxy
     // saying the app is gone. Collapsing them either hides a real outage or
