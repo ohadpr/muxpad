@@ -2209,6 +2209,10 @@ export function attachWsServer(deps: {
               phase: 'done',
               sid: prev.sid,
               backend: prev.backend,
+              // The bcast two lines up says `ok: false`; the bus said nothing,
+              // so the anti-yield gate prodded a chat whose runner had just
+              // been displaced. See AgentTurnEventSchema.failed.
+              failed: true,
             });
           }
           // The dead runner's half-streamed sentence is not the successor's.
@@ -2300,7 +2304,11 @@ export function attachWsServer(deps: {
          * retirement settle is armed from and a turn ending is not the same as
          * the work ending (see AgentTurnEventSchema.background).
          */
-        const emitTurn = (phase: 'start' | 'done' | 'fatal', background?: number) =>
+        const emitTurn = (
+          phase: 'start' | 'done' | 'fatal',
+          background?: number,
+          failed?: boolean,
+        ) =>
           deps.events.emit({
             type: 'agent_turn',
             pane_id: paneId,
@@ -2312,6 +2320,8 @@ export function attachWsServer(deps: {
             // bus — see the field's note in shared/types. Carried on `done`
             // only: a start has nothing to have been stopped yet.
             ...(phase === 'done' && conn.stoppedThisTurn ? { stopped: true } : {}),
+            // …and neither is a crash. Same reason, same `done`-only rule.
+            ...(phase === 'done' && failed ? { failed: true } : {}),
           });
         ws.on('message', (data) => {
           // A displaced socket can still deliver in-flight frames during the
@@ -2640,7 +2650,11 @@ export function attachWsServer(deps: {
             });
             // `done` regardless of ok — the turn ENDED (an errored turn is
             // still a finished wait); a dying runner reports `fatal` below.
-            emitTurn('done', typeof frame.background === 'number' ? frame.background : undefined);
+            emitTurn(
+              'done',
+              typeof frame.background === 'number' ? frame.background : undefined,
+              frame.ok === false,
+            );
             // Living sidebar: a finished turn is the single most meaningful
             // "something happened here" signal, so it bypasses the throttle.
             activity.touchPane(paneId, { force: true });

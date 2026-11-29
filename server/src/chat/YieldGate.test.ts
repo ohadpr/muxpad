@@ -116,6 +116,67 @@ describe('the anti-yield gate on the turn bus', () => {
     expect(task?.next_step).toBe('run the suite');
   });
 
+  /**
+   * A TURN THAT ERRORED IS NOT A YIELD.
+   *
+   * `task-continue` has refused to continue a failed turn since it was
+   * written, and says why: "a crashed turn is not evidence of progress, and
+   * re-sending into a broken runner is a loop with a bill attached". The gate
+   * has no such guard, and cannot have one — the `agent_turn` schema carries
+   * `stopped` and `background` but NOTHING about failure, so a turn that ended
+   * `ok: false` reaches the bus indistinguishable from a clean hand-over.
+   *
+   * The sharpest case is a runner REPLACED mid-turn (ws.ts, the 4001 displace
+   * path). That code knows the turn died — it broadcasts `turn-done ok:false,
+   * error: 'agent replaced by a newer runner'` — and then emits a bare `done`
+   * on the bus. So the gate pays for a model call and prods a chat whose
+   * runner has just been torn down, into a socket that is gone.
+   */
+  it('does not prod a turn that ended in failure', async () => {
+    await turnDone(make(), { failed: true });
+    expect(sent).toHaveLength(0);
+    expect(new TaskStore(db).openFor(tabId)).toBeNull();
+  });
+
+  /**
+   * TOCTOU: THE CHAT MAY DECLARE ITS OWN TASK WHILE THE GATE IS THINKING.
+   *
+   * `consider` reads `openFor` at the top, hands over if anything is open —
+   * "a declared task is task-continue.ts's business" — and then AWAITS a model
+   * call that takes seconds. The check is stale by the time it creates. If the
+   * agent ran `muxpad task new` in that window, the gate's `create` lands a
+   * SECOND open row.
+   *
+   * What that costs is the opposite of what `origin` was added for. `openFor`
+   * returns the newest, which is the autopilot's, so the chat's OWN plan is
+   * orphaned: never handed back, never closed, invisible. The gate's guess
+   * does not merely coexist with his agent's plan, it replaces it — and the
+   * one-open-task invariant, which the HTTP route upholds by superseding the
+   * prior row, is quietly broken from the side.
+   */
+  it('does not create a second open task if one appeared while it was thinking', async () => {
+    const tasks = new TaskStore(db);
+    const gate = make({
+      decide: async (prompt) => {
+        prompts.push(prompt);
+        // The agent declares its own task mid-decision, exactly as the CLI
+        // would, while the gate is parked on the model.
+        tasks.create(tabId, { request: 'the plan the chat chose for itself' });
+        return decided;
+      },
+    });
+    await turnDone(gate);
+
+    const open = db
+      .prepare("SELECT id, origin, request FROM tasks WHERE tab_id = ? AND state = 'open'")
+      .all(tabId) as { origin: string; request: string }[];
+    expect(open).toHaveLength(1);
+    expect(open[0]?.origin).toBe('agent');
+    expect(open[0]?.request).toBe('the plan the chat chose for itself');
+    // …and no prod went out, because the chat is no longer yielding.
+    expect(sent).toHaveLength(0);
+  });
+
   it('prods a chat that yielded with nothing recorded, and writes the task', async () => {
     await turnDone(make());
     expect(sent).toHaveLength(1);

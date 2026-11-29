@@ -842,6 +842,26 @@ export const AgentTurnEventSchema = z.object({
    */
   stopped: z.boolean().optional(),
   /**
+   * Did this turn END IN FAILURE? `done` only.
+   *
+   * Here for the same reason `stopped` is, and it was the sharper omission.
+   * A turn can end three ways — cleanly, halted by a human, or broken — and
+   * the bus could express only the first two, so a subscriber had to treat a
+   * crash as a hand-over. `task-continue` has refused to continue a failed
+   * turn since it was written ("re-sending into a broken runner is a loop
+   * with a bill attached") because it reads the FRAME and can see `ok`; the
+   * anti-yield gate reads the bus and could not.
+   *
+   * The case that proves it: a runner displaced mid-turn (ws.ts's 4001 path)
+   * broadcasts `turn-done ok:false, error:'agent replaced by a newer runner'`
+   * and then emitted a bare `done` here — so the gate paid for a model call
+   * and prodded a chat whose runner had just been torn down.
+   *
+   * NOT the same as `phase: 'fatal'`, which is the RUNNER dying. This is a
+   * turn that ran and failed inside a runner that is still there.
+   */
+  failed: z.boolean().optional(),
+  /**
    * How many BACKGROUND COMMANDS this pane still has running, on a `done`.
    *
    * A turn ending is not the same as the work ending. The model can background

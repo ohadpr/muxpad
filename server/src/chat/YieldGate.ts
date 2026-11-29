@@ -78,6 +78,12 @@ export class YieldGate {
       if (e.type !== 'agent_turn' || e.phase !== 'done') return;
       // Stop means stop. It is not advice.
       if (e.stopped) return;
+      // A TURN THAT ERRORED IS NOT A YIELD. Nothing was handed over; something
+      // broke. `task-continue` has always refused these — "a crashed turn is
+      // not evidence of progress, and re-sending into a broken runner is a
+      // loop with a bill attached" — and the gate could not see it until the
+      // bus carried it. See AgentTurnEventSchema.failed.
+      if (e.failed) return;
       // A turn that backgrounded work has not yielded: that work will start
       // another turn on its own, and prodding now races it.
       if (typeof e.background === 'number' && e.background > 0) return;
@@ -182,6 +188,24 @@ export class YieldGate {
       // sending it costs a turn to learn nothing.
       if (prodAddsNothing(pair.ask, verdict.message)) {
         this.log(`[yield] ${tabId}: handed over — the prod only restated the request`);
+        return;
+      }
+      // ─── THE CHECK AT THE TOP IS NOW SECONDS OLD ──────────────────────
+      //
+      // `openFor` was read before `decide`, and `decide` is a model call. If
+      // the chat declared its own task in that window — `muxpad task new`,
+      // which is exactly what an agent does when it decides to keep going —
+      // then creating here lands a SECOND open row, and `openFor` returns the
+      // newest, so the chat's OWN plan is orphaned: never handed back, never
+      // closed, invisible. The gate's guess would replace his agent's plan
+      // instead of deferring to it, which is the inversion `origin` exists to
+      // prevent. The HTTP route keeps the one-open-task invariant by
+      // superseding the prior row; this would have broken it from the side.
+      //
+      // Re-read and hand over. `inFlight` does not help: it serialises the
+      // GATE against itself, not against the agent.
+      if (tasks.openFor(tabId)) {
+        this.log(`[yield] ${tabId}: handed over — the chat declared its own task meanwhile`);
         return;
       }
       // The task the agent should have written. Everything downstream — the
