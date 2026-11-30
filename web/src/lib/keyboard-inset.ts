@@ -121,6 +121,23 @@ export function keyboardInset(opts: {
 export function correctedInset(opts: {
   /** What {@link keyboardInset} computed. */
   base: number;
+  /**
+   * The lift ALREADY APPLIED when `composerBottom` was measured.
+   *
+   * Load-bearing, and its absence was a bug. `.chat-composer-wrap` is
+   * `bottom: var(--chat-keyboard-inset)`, so where the composer is already
+   * reflects the lift in force — and the old correction added
+   * `composerBottom - visibleBottom` on top of `base`, which is the same lift
+   * counted twice. From rest with a 336px keyboard that returns 672: a double
+   * lift, the composer floating a keyboard's height too high with an empty
+   * band beneath it.
+   *
+   * It only ever looked right because `apply` runs every frame for
+   * KEYBOARD_TRACK_MS after a focus change: the next frame measured the
+   * overshoot and settled back. Outside that window a lone `visualViewport`
+   * event runs it ONCE and the overshoot stuck — "not working consistently".
+   */
+  currentInset: number;
   /** `.chat-composer-wrap`'s bottom, in layout-viewport coordinates. */
   composerBottom: number;
   /** `vv.offsetTop + vv.height` — the bottom of what the user can see. */
@@ -128,8 +145,13 @@ export function correctedInset(opts: {
   editableFocused: boolean;
 }): number {
   if (!opts.editableFocused) return opts.base;
-  const shortfall = Math.round(opts.composerBottom - opts.visibleBottom);
-  return shortfall > 1 ? opts.base + shortfall : opts.base;
+  // Where the composer would sit with NO lift at all. Independent of the lift
+  // in force, which is what makes one call enough.
+  const naturalBottom = opts.composerBottom + opts.currentInset;
+  const required = Math.round(naturalBottom - opts.visibleBottom);
+  // Never LOWER the composer below what the arithmetic asked for: `base` owns
+  // the keyboard, this only ever rescues a lift that came up short.
+  return required > opts.base + 1 ? required : opts.base;
 }
 
 /**
@@ -226,6 +248,9 @@ export function trackKeyboardInset(pane: HTMLElement, deps: TrackKeyboardInsetDe
   // loop and from a touch, and an unchanged inline style should not be a style
   // recalculation on either.
   let last: string | null = null;
+  // The numeric twin of `last`: correctedInset needs the lift that was in
+  // force when it measures, not the string we wrote.
+  let applied = 0;
   const apply = () => {
     const editableFocused = raisesSoftKeyboard(getActive());
     const base = keyboardInset({
@@ -240,6 +265,7 @@ export function trackKeyboardInset(pane: HTMLElement, deps: TrackKeyboardInsetDe
       composer
         ? correctedInset({
             base,
+            currentInset: applied,
             composerBottom: composer.getBoundingClientRect().bottom,
             visibleBottom: vv.offsetTop + vv.height,
             editableFocused,
@@ -248,6 +274,7 @@ export function trackKeyboardInset(pane: HTMLElement, deps: TrackKeyboardInsetDe
     }px`;
     if (next === last) return;
     last = next;
+    applied = Number.parseFloat(next) || 0;
     pane.style.setProperty('--chat-keyboard-inset', next);
   };
 

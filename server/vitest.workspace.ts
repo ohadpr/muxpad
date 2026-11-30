@@ -80,8 +80,20 @@ export default defineWorkspace([
       // inlined away.
       // These spawn processes and wait on real IO; the 10s default is sized
       // for pure units and is itself a source of false failures here.
-      testTimeout: 60_000,
-      hookTimeout: 60_000,
+      // MEASURED AGAINST THE SLOWEST FILE, NOT GUESSED. 60s was 4.7% of
+      // headroom away from the truth: `subagent-stall-reap` spends 57.2s of it
+      // on an otherwise idle machine, because it waits on real sweep intervals
+      // with real processes. So it passed alone and failed in a full run, and
+      // two consecutive full runs each died on a DIFFERENT load-sensitive file
+      // (push-warm-focus at its own 20s, then this one) — a suite reporting one
+      // phantom failure per run cannot gate anything, which is the whole
+      // argument this file opens with.
+      //
+      // 180s is three times the slowest observed test. It does not make a
+      // hanging test cheap to find — the file is named in the failure either
+      // way — it stops a BUSY machine from being reported as a broken one.
+      testTimeout: 180_000,
+      hookTimeout: 180_000,
     },
   },
 ]);

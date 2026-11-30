@@ -1870,6 +1870,51 @@ export function attachWsServer(deps: {
     if (tasks.reopenLatestBlocked(tabId)) tasks.resetBudget(tabId);
   };
 
+  /**
+   * HAND THE TASK BACK, IF THE RULE SAYS SO — the two lines both callers need.
+   *
+   * Called from turn-done, and from the moment BACKGROUND WORK DRAINS. The
+   * second one is the gap: a task declined because `background > 0` was never
+   * looked at again, because the background frame only emits on the bus and
+   * no turn-done follows when a command finishes without starting a turn —
+   * the exact case that frame handler's own comment documents. So a chat that
+   * correctly deferred to its own running job had its task stranded until a
+   * human spoke.
+   *
+   * This is not new autonomy: `shouldContinue` is unchanged and still owns
+   * every guard, including the budget and the progress rule. It only makes
+   * the existing decision reachable at the instant its blocking condition
+   * clears, which is where the comment above already says the settle belongs.
+   */
+  const handBackTask = (
+    paneId: string,
+    ctx: {
+      queued: number;
+      blocked: boolean;
+      stopped: boolean;
+      turnFailed: boolean;
+      background: number;
+    },
+  ): void => {
+    const openTask = tasks.openFor(panes.getById(paneId)?.tab_id ?? '');
+    const carryOn = shouldContinue(openTask, ctx);
+    if (!carryOn.continue || !openTask) return;
+    const text = renderTaskContinuation(
+      { id: openTask.id, attempt: carryOn.attempt, limit: carryOn.limit },
+      openTask,
+    );
+    // Stamp FIRST. A send that is relayed and then fails to record its own
+    // attempt is an unbounded loop — the budget would never move and
+    // `continued_from` would stay null, so every call would hand the same task
+    // back forever. Spending the attempt before the send costs one at most.
+    tasks.noteContinuation(openTask.id);
+    const out = submitSend(paneId, text);
+    if (out.status === 'rejected')
+      console.warn(
+        `[task] pane ${paneId}: continuation ${carryOn.attempt} refused — ${out.reason}`,
+      );
+  };
+
   // Submit a user message. Idle + connected + nothing already waiting → start
   // the turn now. Otherwise persist to the queue (the drain loop feeds it when
   // the agent frees up / the runner returns). Only runner-owned agent panes
@@ -2648,6 +2693,35 @@ export function attachWsServer(deps: {
               ok: frame.ok !== false,
               ...(frame.error ? { error: frame.error } : {}),
             });
+            // ─── THE DONE FRAME'S COUNT IS AUTHORITATIVE, SO WRITE IT BACK ──
+            //
+            // `conn.backgroundLive` was written in exactly two places: zeroed
+            // when a runner registers, and set by a `background` frame. And
+            // the runner "only speaks when the number CHANGES" — so a `live:
+            // 0` that never arrives (the command was killed, the frame was
+            // dropped, the task was stopped from outside) leaves the count
+            // stuck above zero FOREVER, and `getStatus` reads
+            // `backgroundCounts > 0` as `working`. The result is a chat whose
+            // row says it is doing something with nothing to show, until the
+            // runner happens to respawn.
+            //
+            // Unlike the subagent roster, which has a reaper, tombstones and a
+            // changedAt to decay against, background counts had no
+            // reconciliation of any kind. They do not need a reaper: every
+            // turn-done already carries a fresh count, and a count that can
+            // only be refreshed by a change is exactly the thing that should
+            // be re-read from an authoritative frame. A timeout would be
+            // WRONG here — with no keepalive there is nothing to distinguish
+            // a genuinely long job from a lost completion, and a 17-minute
+            // test run is a normal thing to be waiting on.
+            if (typeof frame.background === 'number') {
+              conn.backgroundLive = frame.background;
+              // The done frame carries the COUNT only, so the list can just be
+              // emptied when the count is zero — a `background` frame is the
+              // only thing that can repopulate it, and it always will.
+              if (frame.background === 0) conn.backgroundCommands = [];
+              deps.cache.setBackgroundCount(paneId, frame.background);
+            }
             // `done` regardless of ok — the turn ENDED (an errored turn is
             // still a finished wait); a dying runner reports `fatal` below.
             emitTurn(
@@ -3047,7 +3121,19 @@ export function attachWsServer(deps: {
               live: frame.live,
               commands: conn.backgroundCommands,
             });
-            if (frame.live === 0 && !conn.turnActive) emitTurn('done', 0);
+            if (frame.live === 0 && !conn.turnActive) {
+              emitTurn('done', 0);
+              // …and the task that deferred to this work gets its turn back.
+              // See handBackTask: no turn-done is coming, so this is the only
+              // place that can notice the block cleared.
+              handBackTask(paneId, {
+                queued: queue.count(paneId),
+                blocked: conn.pendingQuestions.size > 0,
+                stopped: conn.stoppedThisTurn,
+                turnFailed: false,
+                background: 0,
+              });
+            }
           } else if (frame.t === 'subagent') {
             if (!frame.progress || typeof frame.progress.toolUseId !== 'string') return;
             if (frame.progress.done) {

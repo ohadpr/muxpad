@@ -375,11 +375,76 @@ describe('trackKeyboardInset holds the composer up, then puts it back', () => {
  * and iOS is an engine none of this can be exercised against from a desktop.
  */
 describe('correcting the lift by where the composer actually is', () => {
-  const base = { base: 100, composerBottom: 700, visibleBottom: 700, editableFocused: true };
+  const base = {
+    base: 100,
+    currentInset: 100,
+    composerBottom: 700,
+    visibleBottom: 700,
+    editableFocused: true,
+  };
 
   it('adds exactly the shortfall when the composer is still under the keyboard', () => {
     // The lift said 100; the composer's bottom is 40px below what you can see.
     expect(correctedInset({ ...base, composerBottom: 740 })).toBe(140);
+  });
+
+  /**
+   * ONE CALL MUST BE RIGHT, because very often only one call happens.
+   *
+   * Reported as "the scroll of the mobile composer into view isn't working
+   * consistently", and the inconsistency is exactly that: `apply` runs every
+   * frame for KEYBOARD_TRACK_MS after a focus change, but outside that window
+   * a lone `visualViewport` resize/scroll runs it ONCE.
+   *
+   * The correction measured `composerBottom - visibleBottom` and added it to
+   * `base` — but the composer's position ALREADY reflects the inset in force
+   * (`bottom: var(--chat-keyboard-inset)`), so the shortfall and the base are
+   * the same lift counted twice. At 844 tall with a 336px keyboard, one call
+   * from rest returns 672: a double lift, the composer floating a keyboard's
+   * height above where it belongs with an empty band under it. Inside the rAF
+   * loop the next frame measures the overshoot and settles back to 336, which
+   * is why this only ever showed up as "sometimes".
+   *
+   * The required inset does not depend on the current one: it is
+   * naturalBottom - visibleBottom, and naturalBottom is composerBottom plus
+   * whatever lift is already applied.
+   */
+  it('is idempotent from rest — one call lands on the right lift, not double', () => {
+    // 844-tall pane, 336px keyboard: the visible band ends at 508, and with no
+    // lift yet the composer sits on the layout bottom at 844.
+    const once = correctedInset({
+      base: 336,
+      currentInset: 0,
+      composerBottom: 844,
+      visibleBottom: 508,
+      editableFocused: true,
+    });
+    expect(once).toBe(336);
+
+    // …and measuring again with that lift in force does not move it.
+    expect(
+      correctedInset({
+        base: 336,
+        currentInset: once,
+        composerBottom: 844 - once,
+        visibleBottom: 508,
+        editableFocused: true,
+      }),
+    ).toBe(336);
+  });
+
+  it('still rescues a base that genuinely came up short', () => {
+    // The case the correction was written for: the arithmetic under-lifted, so
+    // the composer is below the fold even though a lift was applied.
+    expect(
+      correctedInset({
+        base: 200,
+        currentInset: 200,
+        composerBottom: 644,
+        visibleBottom: 508,
+        editableFocused: true,
+      }),
+    ).toBe(336);
   });
 
   it('converges — once corrected, the next measurement adds nothing', () => {

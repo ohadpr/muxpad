@@ -44,6 +44,9 @@ describe('durable tasks e2e (isolated instance, fake runner)', { timeout: 30_000
   let port: number;
   let tmp: string;
   let db: Database.Database;
+  let cacheRef: PtydCache;
+  // The rail's own read, not a reimplementation of it.
+  const statusOf = (paneId: string) => cacheRef.getStatus(paneId, false);
   let ptyd: SpawnedPtyd;
   let wsServer: ReturnType<typeof attachWsServer>;
   let wsId: string;
@@ -58,6 +61,7 @@ describe('durable tasks e2e (isolated instance, fake runner)', { timeout: 30_000
     ptyd = await spawnPtyd();
     process.env.MUXPAD_PTYD_SOCKET = ptyd.socketPath;
     const cache = new PtydCache();
+    cacheRef = cache;
     cache.attach(ptyd.client);
     const app = createApp({ db, ptyd: ptyd.client, cache, dataDir: tmp, events, agentBridge });
     server = serve({ fetch: app.fetch, port: 0, hostname: '127.0.0.1' });
@@ -129,6 +133,8 @@ describe('durable tasks e2e (isolated instance, fake runner)', { timeout: 30_000
       sock,
       sends: () => received.filter((f) => f.t === 'send') as Array<{ text: string }>,
       startTurn: () => sock.send(JSON.stringify({ t: 'turn-start' })),
+      background: (live: number) =>
+        sock.send(JSON.stringify({ t: 'background', live, commands: [] })),
       endTurn: (ok = true, background?: number) =>
         sock.send(
           JSON.stringify({
@@ -250,6 +256,76 @@ describe('durable tasks e2e (isolated instance, fake runner)', { timeout: 30_000
     runner.endTurn(true, 0);
     await until('the continuation once background work drained', () => runner.sends().length === 1);
     expect(runner.sends()[0]?.text).toContain('attempt="1"');
+  });
+
+  /**
+   * …AND IT COMES BACK WHEN THAT WORK DRAINS.
+   *
+   * The other half of the background guard, and the half that was missing: a
+   * task correctly declined for `background > 0` was never looked at again,
+   * because a command that finishes WITHOUT starting a new turn produces no
+   * turn-done. So deferring to your own running job stranded the task until a
+   * human spoke — the guard turned a prod into a dead end.
+   *
+   * An e2e because the only thing that can notice is the background frame
+   * handler, and nothing about that is visible to a unit test on
+   * `shouldContinue`, which is unchanged and still owns every guard.
+   */
+  /**
+   * A LOST `live: 0` MUST NOT LEAVE THE ROW SAYING "WORKING" FOREVER.
+   *
+   * Reported as "indicator shows this chat is doing something but I don't see
+   * any work". `conn.backgroundLive` was written in two places only — zeroed
+   * on register, set by a `background` frame — and the runner "only speaks
+   * when the number CHANGES", so a completion that never arrives (the command
+   * was killed, the frame was dropped, the task was stopped from outside)
+   * pinned the count above zero. `getStatus` reads `backgroundCounts > 0` as
+   * `working`, so the row claimed live work with nothing behind it until the
+   * runner happened to respawn.
+   *
+   * Every turn-done already carries a fresh count. Reading it back is the
+   * whole fix, and it is the right shape: a NUMBER that only updates on change
+   * is exactly what has to be re-read from an authoritative frame. A timeout
+   * would be wrong — with no keepalive, nothing separates a 17-minute test run
+   * from a lost completion.
+   */
+  it('reconciles a stale background count from the next turn-done', async () => {
+    const { paneId } = await agentTab();
+    const runner = await connectRunner(paneId, 'sid-task-phantom');
+
+    // A command is announced and then its completion NEVER arrives.
+    runner.startTurn();
+    runner.background(2);
+    await settle();
+    runner.endTurn(true, 2);
+    await settle(400);
+    expect(statusOf(paneId)).toBe('working');
+
+    // The next turn ends carrying the truth, and the row lets go.
+    runner.startTurn();
+    await settle();
+    runner.endTurn(true, 0);
+    await until('the phantom count to clear', () => statusOf(paneId) !== 'working');
+    expect(statusOf(paneId)).not.toBe('working');
+  });
+
+  it('hands the task back at the moment background work drains', async () => {
+    const { tabId, paneId } = await agentTab();
+    const runner = await connectRunner(paneId, 'sid-task-drain');
+    await declare(tabId);
+
+    // A turn ends with work still running: correctly no continuation.
+    runner.startTurn();
+    await settle();
+    runner.endTurn(true, 1);
+    await settle(600);
+    expect(runner.sends()).toHaveLength(0);
+
+    // The command finishes. No turn-done follows — this frame is all there is.
+    runner.background(0);
+    await until('the continuation once the work drained', () => runner.sends().length === 1);
+    expect(runner.sends()[0]?.text).toContain('<muxpad-task');
+    expect((await read(tabId)).open?.continuations).toBe(1);
   });
 
   it('does not hand a task back whose own next step says it is waiting', async () => {
