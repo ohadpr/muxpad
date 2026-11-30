@@ -581,14 +581,23 @@ export const api = {
       },
     ),
 
-  rebasePane: (id: string) =>
+  /**
+   * Rebase a pane. `agentMode` makes it the STRONG mode switch: the fresh
+   * session boots under that mode's overlay as a system prompt, which a live
+   * PATCH cannot do — and the pane is unchanged, so its crons, tasks, name and
+   * drawer come with it. See the route's `agent_mode`.
+   */
+  rebasePane: (id: string, agentMode?: 'chat' | 'agent') =>
     req<{
       ok: boolean;
       /** Which rebase it managed — they are different acts (see RebaseMode). */
       mode?: 'transcript' | 'keep' | 'fresh';
       /** Why the transcript rebase was not the one used, when `auto` tried. */
       fallback?: string;
-    }>(`/api/panes/${id}/rebase`, { method: 'POST' }),
+    }>(`/api/panes/${id}/rebase`, {
+      method: 'POST',
+      ...(agentMode ? { body: JSON.stringify({ agent_mode: agentMode }) } : {}),
+    }),
 
   /**
    * Ask the SERVER whether this pane's web-face URL is actually serving.

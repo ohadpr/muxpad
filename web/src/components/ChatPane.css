@@ -4043,3 +4043,50 @@
   color: var(--fg-dim);
   text-transform: uppercase;
 }
+
+/* ─── WHICH MODE TO COME BACK AS ───────────────────────────────────────────
+   Only an agent-mode chat is asked, and only here: a mode switch is strong
+   only on a respawn, and a rebase is the one respawn this chat gets. Two
+   options, each with the consequence written under it — the choice is not
+   obvious from its name, and the thing people need to know is that the
+   conversation, the crons and the tasks survive either way. */
+.chat-rebase-menu {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 6px);
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 248px;
+  max-width: 320px;
+  padding: 4px;
+  border: 1px solid var(--chat-border-strong);
+  border-radius: 10px;
+  background: var(--chat-panel);
+  box-shadow: 0 10px 24px -12px rgb(0 0 0 / 0.55);
+}
+.chat-rebase-opt {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--chat-fg);
+  text-align: left;
+  cursor: pointer;
+}
+.chat-rebase-opt:hover {
+  background: color-mix(in srgb, var(--chat-accent) 12%, var(--chat-panel));
+}
+.chat-rebase-opt-label {
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+.chat-rebase-opt-desc {
+  color: var(--chat-dim);
+  font-size: 0.75rem;
+  line-height: 1.35;
+}

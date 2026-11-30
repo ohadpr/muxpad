@@ -798,8 +798,74 @@ export function panesScopedRoutes(deps: {
     const workspaceId = tabs.getWorkspaceId(p.tab_id);
     // BEST AVAILABLE unless the caller explicitly asks otherwise. The button
     // sends no mode at all — see RebaseMode; `fresh` is API/CLI only.
-    const body = (await c.req.json().catch(() => ({}))) as { mode?: unknown; from_pane?: unknown };
+    const body = (await c.req.json().catch(() => ({}))) as {
+      mode?: unknown;
+      agent_mode?: unknown;
+      from_pane?: unknown;
+    };
     const mode = body?.mode === 'fresh' ? 'fresh' : body?.mode === 'keep' ? 'keep' : 'auto';
+    // ─── A REBASE IS THE RESPAWN A MODE SWITCH IS NOT ALLOWED TO DO ────────
+    //
+    // `agent_mode`, NOT `mode`: this route already has a `mode` and it means
+    // something else entirely (RebaseMode — auto|fresh|keep). Two different
+    // "mode"s in one body is how someone eventually passes the wrong one.
+    //
+    // PATCH /panes/:id {mode} deliberately does not respawn — that would kill
+    // the conversation, background subagents and wakeups, "far too violent for
+    // a toggle" — so it persists the mode for the next boot and hands the live
+    // session a one-off <muxpad-mode> note, which a long chat can drift from.
+    // A rebase IS that next boot. Setting the mode here means the fresh
+    // session reads the contract as a SYSTEM PROMPT rather than as a note, and
+    // the transcript rebase hands it the real turns, so the switch costs no
+    // context and no identity: same pane, so the same crons, tasks, name and
+    // drawer, which is the whole reason this beats starting a new chat.
+    //
+    // Persisted BEFORE runRebase on purpose: the respawn above re-reads
+    // `startup_cmd` from the row, so the overlay rides in with no extra wiring.
+    let revertMode: (() => void) | null = null;
+    const asked = body?.agent_mode;
+    if (asked !== undefined) {
+      if (asked !== 'chat' && asked !== 'agent') {
+        return c.json(
+          { error: { code: 'bad_request', message: "agent_mode must be 'chat' or 'agent'" } },
+          400,
+        );
+      }
+      // `modeForBackend` resolves chat -> agent for codex/cursor, which have no
+      // overlay to carry. Refusing loudly beats silently rebasing into the
+      // mode you did not ask for.
+      // Derived the same way the PATCH route derives it, from the startup
+      // command, defaulting to claude.
+      const backend = p.startup_cmd?.match(/--backend (claude|codex|cursor)/)?.[1] ?? 'claude';
+      const resolved = modeForBackend(asked, backend);
+      if (resolved !== asked) {
+        return c.json(
+          {
+            error: {
+              code: 'bad_request',
+              message: `this chat's backend has no Chat mode — it stays an agent`,
+            },
+          },
+          400,
+        );
+      }
+      if (resolved !== p.mode) {
+        panes.setMode(id, resolved);
+        const nextCmd = applyModeToStartupCmd(p.startup_cmd, resolved);
+        if (nextCmd !== p.startup_cmd) panes.setStartupCmd(id, nextCmd);
+        // …and REMEMBER HOW TO PUT IT BACK. The write has to land before
+        // runRebase, because the respawn reads `startup_cmd` from the row —
+        // but a rebase refuses for several ordinary reasons (a turn in
+        // flight, a queued message, a sub-chat still working), and leaving
+        // the mode switched after a refusal would hand the pane a new
+        // contract on some later, unrelated respawn, for a switch that
+        // visibly did not happen.
+        revertMode = () => {
+          panes.setMode(id, p.mode);
+          if (nextCmd !== p.startup_cmd) panes.setStartupCmd(id, p.startup_cmd);
+        };
+      }
+    }
     // WHO ASKED, when a pane asked about itself — see `askedBy`. The CLI sends
     // its own MUXPAD_PANE_ID here. Not authenticated, and it does not need to
     // be: the only thing it buys is permission to end YOUR OWN turn, which is
@@ -841,6 +907,7 @@ export function panesScopedRoutes(deps: {
       askedBy,
     );
     if (!result.ok) {
+      revertMode?.();
       const status =
         result.code === 'not_found'
           ? 404

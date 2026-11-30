@@ -4217,7 +4217,7 @@ agent_subcommand_usage() {
   case "$1" in
     new) echo 'usage: muxpad agent new [--workspace=<id>] [--cwd=<dir>] [--name=<tab name>] [--model=<model>] [--mode=chat|agent] [--backend=claude|codex|cursor|pick] [--detached] "first message"' ;;
     list) echo 'usage: muxpad agent list' ;;
-    rebase) echo 'usage: muxpad agent rebase [<paneId>]   — same chat, fresh context, current instructions' ;;
+    rebase) echo 'usage: muxpad agent rebase [<paneId>] [--mode=chat|agent]   — same chat, fresh context, current instructions' ;;
     respawn) echo 'usage: muxpad agent respawn <paneId> | --all [--backend=<id>]' ;;
     send) echo 'usage: muxpad agent send <paneId> "message"' ;;
     stop) echo 'usage: muxpad agent stop <paneId>' ;;
@@ -4241,7 +4241,23 @@ cmd_agent_rebase() {
   # it is typed, never automatic.
   require_api_url
   require_jq
-  local pane="${1:-${MUXPAD_PANE_ID:-}}"
+  reset_flags mode
+  parse_flags mode -- "$@"
+  # ── AND THE MODE CAN CHANGE ON THE WAY THROUGH ───────────────────────────
+  #
+  # A rebase is the respawn a `mode` PATCH is not allowed to do: that endpoint
+  # refuses to respawn (it would kill the conversation, background subagents
+  # and wakeups) so it persists the mode and hands the live session a one-off
+  # note, which a long chat can drift from. Rebasing with --mode boots the new
+  # session under the real system-prompt overlay instead — and because the PANE
+  # is the same one, its crons, its tasks, its name and its drawer all stay put.
+  local agent_mode=''
+  case "${FLAG_mode:-}" in
+    '') ;;
+    chat|agent) agent_mode="$FLAG_mode" ;;
+    *) echo "muxpad: --mode must be 'chat' or 'agent' (got '$FLAG_mode')" >&2; exit 1 ;;
+  esac
+  local pane="${POSITIONAL[0]:-${MUXPAD_PANE_ID:-}}"
   if [ -z "$pane" ]; then
     echo 'usage: muxpad agent rebase <paneId>   (defaults to this chat)' >&2
     exit 1
@@ -4252,9 +4268,15 @@ cmd_agent_rebase() {
   # turn in flight is not a reason to refuse: the turn in flight is this
   # command, and ending it is the act being asked for.
   local body='{}'
+  local parts=''
   if [ -n "${MUXPAD_PANE_ID:-}" ]; then
-    body="{\"from_pane\":$(json_string "$MUXPAD_PANE_ID")}"
+    parts="\"from_pane\":$(json_string "$MUXPAD_PANE_ID")"
   fi
+  if [ -n "$agent_mode" ]; then
+    [ -n "$parts" ] && parts="$parts,"
+    parts="$parts\"agent_mode\":$(json_string "$agent_mode")"
+  fi
+  [ -n "$parts" ] && body="{$parts}"
   out="$(http_request POST "/api/panes/$pane/rebase" "$body" 2>/dev/null)" || true
   if [ -z "$out" ]; then
     echo 'muxpad: no answer from the server' >&2

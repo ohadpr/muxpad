@@ -1153,6 +1153,113 @@ describe('panes routes', () => {
   });
 });
 
+/**
+ * REBASING AN AGENT INTO A CHAT — the strong mode switch.
+ *
+ * PATCH /panes/:id {mode} deliberately does NOT respawn: that would kill the
+ * conversation, background subagents and wakeups, "far too violent for a
+ * toggle". So it persists the mode for the next boot and hands the live
+ * session a one-off <muxpad-mode> note, which a long chat can drift from.
+ *
+ * A rebase IS that next boot. Doing both in one act is what makes the switch
+ * land as a SYSTEM PROMPT instead of a note — and because a rebase keeps the
+ * same PANE, the crons that target it, the tasks on its tab, its name and its
+ * drawer all come with it. That is the whole reason this beats opening a new
+ * chat in the other mode.
+ */
+describe('POST /api/panes/:id/rebase — agent_mode', () => {
+  let test: TestApp;
+  let db: ReturnType<typeof openDb>;
+  let tmp: string;
+  let paneId: string;
+
+  const agentPane = (startup: string) => {
+    const ws = new WorkspaceStore(db).create({ name: 'W' });
+    const tab = new TabStore(db).create({ name: 'T', workspace_id: ws.id, layout: '' });
+    return new PaneStore(db).create({ tab_id: tab.id, startup_cmd: startup, face: 'chat' }).id;
+  };
+
+  const rebase = (body: unknown) =>
+    test.app.request(`/api/panes/${paneId}/rebase`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+
+  beforeEach(async () => {
+    tmp = mkdtempSync(join(tmpdir(), 'muxpad-rebase-mode-'));
+    db = openDb(':memory:');
+    // A bridge, because the route refuses before anything else without one.
+    test = await createTestApp({
+      db,
+      dataDir: tmp,
+      agentBridge: {
+        submitSend: () => ({ status: 'sent' as const }),
+        turnActive: () => false,
+        backgroundLive: () => 0,
+      } as never,
+    });
+    paneId = agentPane('muxpad agent --backend claude');
+  });
+  afterEach(() => {
+    db.close();
+    rmSync(tmp, { recursive: true, force: true });
+  });
+
+  it('refuses a value that is not a mode', async () => {
+    const r = await rebase({ agent_mode: 'deep' });
+    expect(r.status).toBe(400);
+    // Untouched: `agent` is what a pane with no recorded mode reads as.
+    expect(new PaneStore(db).getById(paneId)?.mode).toBe('agent');
+  });
+
+  it('refuses Chat mode on a backend that has no overlay to carry', async () => {
+    paneId = agentPane('muxpad agent --backend codex');
+    const r = await rebase({ agent_mode: 'chat' });
+    expect(r.status).toBe(400);
+    expect((await r.json()).error.message).toMatch(/no Chat mode/);
+  });
+
+  it('switches the mode and rewrites the startup command on success', async () => {
+    const r = await rebase({ agent_mode: 'chat' });
+    expect(r.ok).toBe(true);
+    const after = new PaneStore(db).getById(paneId);
+    expect(after?.mode).toBe('chat');
+    // The overlay has to be in the command, because that is what the respawn
+    // reads — the row alone would not reach the new session.
+    expect(after?.startup_cmd).toMatch(/--mode[= ]chat/);
+  });
+
+  it('leaves the mode ALONE when the rebase refuses', async () => {
+    // A turn in flight is one of the ordinary refusals. The switch must not be
+    // left behind: a mode persisted here would reach the pane on some later,
+    // unrelated respawn, for a switch that visibly did not happen.
+    test = await createTestApp({
+      db,
+      dataDir: tmp,
+      agentBridge: {
+        submitSend: () => ({ status: 'sent' as const }),
+        turnActive: () => true,
+        backgroundLive: () => 0,
+      } as never,
+    });
+    const before = new PaneStore(db).getById(paneId);
+    const r = await rebase({ agent_mode: 'chat' });
+    expect(r.ok).toBe(false);
+    const after = new PaneStore(db).getById(paneId);
+    expect(after?.mode).toBe(before?.mode);
+    expect(after?.startup_cmd).toBe(before?.startup_cmd);
+  });
+
+  it('is a no-op without agent_mode, so the button keeps its old behaviour', async () => {
+    const before = new PaneStore(db).getById(paneId);
+    await rebase({});
+    const after = new PaneStore(db).getById(paneId);
+    expect(after?.mode ?? null).toBe(before?.mode ?? null);
+    expect(after?.startup_cmd).toBe(before?.startup_cmd);
+  });
+});
+
 describe('flat pane enumeration (GET /api/panes)', () => {
   let test: TestApp;
   let tmp: string;

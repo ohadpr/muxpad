@@ -33,8 +33,13 @@ describe('the older-build cell IS the button', () => {
     // It used to be a label that opened a panel that held the control:
     // three steps to one act. "i need a single rebase button… i only see
     // 'older build' label which i thought we dropped."
+    // A CHAT-mode pane still acts on the first press. An AGENT-mode one is
+    // asked which mode to come back as, because a rebase is the only respawn
+    // it gets and a mode switch is strong only on a respawn — so the question
+    // belongs here or nowhere. Either way there is no panel in between.
     expect(cell()).toMatch(/onRebase\?\.\(\)/);
-    expect(PANE).toMatch(/api\s*\.rebasePane\(paneId\)/);
+    expect(cell()).toContain("mode === 'agent' ? setRebaseMenu");
+    expect(PANE).toMatch(/api\s*\.rebasePane\(paneId, agentMode\)/);
     // …and the panel is gone, not merely bypassed.
     expect(SRC).not.toContain("panel === 'stale'");
   });
@@ -95,8 +100,13 @@ describe('the older-build cell IS the button', () => {
     // REQUEST: no body, no mode, the server picks.
     const body = call.slice(call.indexOf('{', call.indexOf('/rebase')));
     expect(body).toContain("method: 'POST'");
-    expect(body).not.toMatch(/\bbody\b/);
-    expect(body).not.toMatch(/\bmode\b/);
+    // The REBASE STRATEGY is still never pinned — `auto` is the server's to
+    // choose, which is how the button got the transcript rebase for free. What
+    // the request may now carry is `agent_mode`, which is a different question
+    // (which MODE to come back as) and is only present when the caller picked
+    // one. So: no `mode` key, and no body unless an agent_mode was given.
+    expect(body).not.toMatch(/\bmode:/);
+    expect(body).toMatch(/agentMode \? \{ body:/);
     // `fresh` summarises the history out of the window. It answers a
     // different question and must not be reachable by pressing this — again
     // in the REQUEST: the response type names `fresh` as one of the modes the

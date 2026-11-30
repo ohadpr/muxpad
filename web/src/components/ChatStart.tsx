@@ -787,7 +787,9 @@ export function SessionBar({
   /** This pane has work that a rebase would kill — a sub-chat still running,
    *  or a background subagent. The cell is inert and says why. */
   rebaseBlocked?: boolean;
-  onRebase?: (() => void) | undefined;
+  /** Rebase this chat. With an `agentMode`, the fresh session boots in THAT
+   *  mode — the strong switch; see the rebase route's `agent_mode`. */
+  onRebase?: ((agentMode?: AgentMode) => void) | undefined;
   /**
    * THE MACHINE THIS CHAT RUNS ON, when it is not this one.
    *
@@ -948,6 +950,9 @@ export function SessionBar({
         </button>
       </div>
     ) : null;
+
+  // Which mode to come back as — only an agent-mode pane is asked.
+  const [rebaseMenu, setRebaseMenu] = useState(false);
 
   return (
     <div className="chat-status-bar" ref={wrapRef}>
@@ -1141,8 +1146,16 @@ export function SessionBar({
             // pressing it does it. The diagnosis survives as the title —
             // the question "why is this here" is asked once, the action is
             // taken every time.
-            onClick={() => onRebase?.()}
+            // ── AN AGENT GETS ASKED WHICH MODE TO COME BACK AS ──────────
+            // A rebase is the only respawn this chat ever gets, and a mode
+            // switch is only strong on a respawn (the PATCH route cannot
+            // rewrite a live system prompt). So the one moment a switch
+            // actually works is this button — offering it anywhere else would
+            // be offering the weak version. A chat-mode pane has nothing to
+            // choose, so it still acts on the first press.
+            onClick={() => (mode === 'agent' ? setRebaseMenu((v) => !v) : onRebase?.())}
             disabled={rebasing || rebaseBlocked}
+            aria-expanded={mode === 'agent' ? rebaseMenu : undefined}
             title={
               rebaseBlocked
                 ? 'This chat has work running — a sub-chat or a background agent. A rebase ' +
@@ -1156,6 +1169,37 @@ export function SessionBar({
             <SvgStaleGlyph />
             <span className="chat-status-seg-label">{rebasing ? 'rebasing…' : 'rebase'}</span>
           </button>
+          {mode === 'agent' && rebaseMenu && !rebasing && !rebaseBlocked ? (
+            <div className="chat-rebase-menu" data-testid="chat-rebase-menu">
+              <button
+                type="button"
+                className="chat-rebase-opt"
+                onClick={() => {
+                  setRebaseMenu(false);
+                  onRebase?.('agent');
+                }}
+              >
+                <span className="chat-rebase-opt-label">Keep as an agent</span>
+                <span className="chat-rebase-opt-desc">
+                  Same conversation, today’s instructions.
+                </span>
+              </button>
+              <button
+                type="button"
+                className="chat-rebase-opt"
+                onClick={() => {
+                  setRebaseMenu(false);
+                  onRebase?.('chat');
+                }}
+              >
+                <span className="chat-rebase-opt-label">Switch to Chat mode</span>
+                <span className="chat-rebase-opt-desc">
+                  Keeps this conversation, its crons and its tasks — the new session boots under the
+                  Chat contract.
+                </span>
+              </button>
+            </div>
+          ) : null}
         </div>
       ) : null}
 

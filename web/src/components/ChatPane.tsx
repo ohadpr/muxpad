@@ -3160,46 +3160,49 @@ export const ChatPane = memo(function ChatPane({
    */
   const [rebasing, setRebasing] = useState(false);
   const rebaseBlocked = runningSubs > 0 || backgroundLive > 0;
-  const rebase = useCallback(() => {
-    if (rebasing || rebaseBlocked) return;
-    setRebasing(true);
-    api
-      .rebasePane(paneId)
-      .then((r) => {
-        // The new runner's hello re-renders this pane from the rebased
-        // session. Nothing to do here but let go of the lock.
-        //
-        // …AND SAY WHICH REBASE IT WAS. `auto` promises the best available
-        // and there are two, so a flat "Rebased" is a claim the server did
-        // not always make: a chat on another machine gets its PROCESS
-        // replaced (today's instructions, history intact) but not its
-        // transcript rewritten, because that file is on the other host. The
-        // CLI has reported this since the beginning; the button said nothing,
-        // which is how a partial result reads as a complete one.
-        setNotice({
-          text: r?.fallback
-            ? `Restarted on today’s instructions — ${r.fallback}.`
-            : 'Rebased — this chat is running on today’s instructions.',
-          tone: 'info',
-        });
-      })
-      .catch((e: unknown) => {
-        // NOT NOW IS NOT A FAILURE. The server refuses a rebase while a turn
-        // is in flight, messages are queued, or a sub-chat is still working —
-        // each of those would be lost inside the rebase, and each clears on its
-        // own in a moment. Its sentence already says which one it is and what
-        // to do, so it is shown as it is, as a warning rather than an error.
-        if (e instanceof ApiError && e.code === 'busy') {
-          setNotice({ text: `Not yet — ${e.message}.`, tone: 'info' });
-          return;
-        }
-        setNotice({
-          text: `Rebase failed, nothing was changed: ${e instanceof Error ? e.message : 'unknown'}`,
-          tone: 'danger',
-        });
-      })
-      .finally(() => setRebasing(false));
-  }, [paneId, rebasing, rebaseBlocked]);
+  const rebase = useCallback(
+    (agentMode?: AgentMode) => {
+      if (rebasing || rebaseBlocked) return;
+      setRebasing(true);
+      api
+        .rebasePane(paneId, agentMode)
+        .then((r) => {
+          // The new runner's hello re-renders this pane from the rebased
+          // session. Nothing to do here but let go of the lock.
+          //
+          // …AND SAY WHICH REBASE IT WAS. `auto` promises the best available
+          // and there are two, so a flat "Rebased" is a claim the server did
+          // not always make: a chat on another machine gets its PROCESS
+          // replaced (today's instructions, history intact) but not its
+          // transcript rewritten, because that file is on the other host. The
+          // CLI has reported this since the beginning; the button said nothing,
+          // which is how a partial result reads as a complete one.
+          setNotice({
+            text: r?.fallback
+              ? `Restarted on today’s instructions — ${r.fallback}.`
+              : 'Rebased — this chat is running on today’s instructions.',
+            tone: 'info',
+          });
+        })
+        .catch((e: unknown) => {
+          // NOT NOW IS NOT A FAILURE. The server refuses a rebase while a turn
+          // is in flight, messages are queued, or a sub-chat is still working —
+          // each of those would be lost inside the rebase, and each clears on its
+          // own in a moment. Its sentence already says which one it is and what
+          // to do, so it is shown as it is, as a warning rather than an error.
+          if (e instanceof ApiError && e.code === 'busy') {
+            setNotice({ text: `Not yet — ${e.message}.`, tone: 'info' });
+            return;
+          }
+          setNotice({
+            text: `Rebase failed, nothing was changed: ${e instanceof Error ? e.message : 'unknown'}`,
+            tone: 'danger',
+          });
+        })
+        .finally(() => setRebasing(false));
+    },
+    [paneId, rebasing, rebaseBlocked],
+  );
 
   const canSend = canSendDraft(input, chips) && !rebasing;
   /**
