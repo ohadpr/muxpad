@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type MuxpadEvent, ONE_THING_PER_TAB, ROW_NOT_FOUND } from '@muxpad/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { TaskStore } from '../chat/TaskStore.js';
 import { EventBus } from '../events.js';
 import { PaneStore } from '../store/PaneStore.js';
 import { TabStore } from '../store/TabStore.js';
@@ -1249,6 +1250,43 @@ describe('POST /api/panes/:id/rebase — agent_mode', () => {
     const after = new PaneStore(db).getById(paneId);
     expect(after?.mode).toBe(before?.mode);
     expect(after?.startup_cmd).toBe(before?.startup_cmd);
+  });
+
+  /**
+   * THE CLAIM THIS FEATURE IS SOLD ON, pinned.
+   *
+   * The reason rebasing beats opening a new chat in the other mode is that the
+   * PANE is the same one — a rebase makes a new SESSION, not a new pane. So
+   * everything keyed to the pane or its tab stays attached and there is
+   * nothing to migrate by hand. For one chat here that is twelve live crons.
+   *
+   * If a future change ever made a rebase mint a new pane, every one of those
+   * would silently point at a chat nobody reads, and the symptom would be
+   * invisible until a cron fired into the dark. So it is asserted, not assumed.
+   */
+  it('keeps the pane, so its crons and its tab’s tasks stay attached', async () => {
+    const before = new PaneStore(db).getById(paneId);
+    const tabId = before?.tab_id ?? '';
+    db.prepare(
+      `INSERT INTO crons (id, name, schedule, tz, prompt, target_kind, target_pane,
+         next_due_at, created_at) VALUES (?,?,?,?,?,?,?,?,?)`,
+    ).run('c1', 'market-open', '0 7 * * 1-5', 'UTC', 'check', 'chat', paneId, 0, Date.now());
+    const task = new TaskStore(db).create(tabId, { request: 'the standing order' });
+
+    const r = await rebase({ agent_mode: 'chat' });
+    expect(r.ok).toBe(true);
+
+    const after = new PaneStore(db).getById(paneId);
+    // Same pane, same tab — the identity everything else hangs off.
+    expect(after?.id).toBe(before?.id);
+    expect(after?.tab_id).toBe(tabId);
+    // …so the cron still points at a chat that exists, and in the new mode.
+    expect(db.prepare('SELECT target_pane FROM crons WHERE id = ?').get('c1')).toEqual({
+      target_pane: paneId,
+    });
+    expect(after?.mode).toBe('chat');
+    // …and the task is still the tab's.
+    expect(new TaskStore(db).openFor(tabId)?.id).toBe(task.id);
   });
 
   it('is a no-op without agent_mode, so the button keeps its old behaviour', async () => {
