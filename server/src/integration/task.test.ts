@@ -218,14 +218,14 @@ describe('durable tasks e2e (isolated instance, fake runner)', { timeout: 30_000
   });
 
   /**
-   * THE KALSHI LOOP, LIVE — and the reason this is an e2e and not a unit test.
+   * THE SUB-CHAT WAIT LOOP, LIVE — and the reason this is an e2e and not a unit test.
    *
    * `shouldContinue` learned to stop on a live background count, but the count
    * reaches it only if the turn-done frame's `background` is actually passed
    * in at the call site — and for the whole life of the gate it was not. The
    * number was read three hundred lines earlier to decorate `agent_turn` and
    * then dropped. A unit test on the pure function passes either way, which
-   * is exactly how this shipped: Kalshi armed a wait on a sub-chat and got
+   * is exactly how this shipped: that chat armed a wait on a sub-chat and got
    * its task handed back three times, each turn able to say only "still
    * running".
    */
@@ -253,7 +253,7 @@ describe('durable tasks e2e (isolated instance, fake runner)', { timeout: 30_000
   });
 
   it('does not hand a task back whose own next step says it is waiting', async () => {
-    // The count is authoritative but not exhaustive: Kalshi's wait was armed
+    // The count is authoritative but not exhaustive: that chat's wait was armed
     // on ANOTHER pane, so this connection's background count was zero and the
     // only evidence was the chat's own words.
     const { tabId, paneId } = await agentTab();
@@ -315,7 +315,7 @@ describe('durable tasks e2e (isolated instance, fake runner)', { timeout: 30_000
    * `settleAutopilotTasks` had unit tests from the day it was written and had
    * never once run: `noteHumanForTasks` asked `openFor` first and returned
    * early on a hit, so the one case it existed for — an OPEN autopilot task,
-   * the Kalshi case — could not reach it. A unit test that calls the store
+   * the that chat case — could not reach it. A unit test that calls the store
    * method directly passes whether or not anybody calls it, which is exactly
    * how this shipped green.
    */

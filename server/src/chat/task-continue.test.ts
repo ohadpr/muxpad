@@ -37,9 +37,9 @@ const ctx = (over: Partial<ContinueContext> = {}): ContinueContext => ({
 });
 
 /**
- * THE KALSHI LOOP — the failure that put this block here.
+ * THE SUB-CHAT WAIT LOOP — the failure that put this block here.
  *
- * Kalshi sent a brief to a sub-chat (@Investing), armed a background wait on
+ * That chat sent a brief to a sub-chat (@Investing), armed a background wait on
  * it, and said so. muxpad then handed its task back THREE TIMES while that
  * wait was still running. The transcript is three prods and three versions of
  * "still waiting", and what the owner saw in the chat was a wall of autopilot
@@ -76,7 +76,7 @@ describe('a chat that is waiting on work it already started', () => {
   });
 
   it('outranks the recorded-progress check, so "still waiting" buys nothing', () => {
-    // The exact Kalshi shape: the budget untouched, the row freshly moved by a
+    // The exact shape: the budget untouched, the row freshly moved by a
     // next_step that reports no progress at all. Before this rule that read as
     // earned progress and bought continuation 2, then 3.
     const waiting = task({
@@ -90,7 +90,7 @@ describe('a chat that is waiting on work it already started', () => {
 
   it('stops on a next step that reports work in flight even with no live count', () => {
     // The count is authoritative but not exhaustive: a wait armed on another
-    // PANE is not this connection's background work, and Kalshi's was exactly
+    // PANE is not this connection's background work, and that one's was exactly
     // that. The chat's own words are the fallback signal.
     const parked = task({
       next_step: 'Investing is still working; background wait b3b12mw8h still armed',

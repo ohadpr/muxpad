@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { createServer } from 'node:http';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -122,7 +122,10 @@ test('an isolated broker runs nothing until a human decides, per capability', as
       session: b.session,
     });
     assert.equal(out.state, 'complete');
-    assert.deepEqual(b.ran.map((r) => r.who), ['msgvault']);
+    assert.deepEqual(
+      b.ran.map((r) => r.who),
+      ['msgvault'],
+    );
 
     // TWO INDEPENDENT REASONS A SLACK CALL CANNOT RIDE THIS, both asserted.
     // Grant matching needs the action list AND the scope to agree, so each

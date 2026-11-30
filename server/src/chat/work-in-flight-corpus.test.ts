@@ -8,7 +8,7 @@ import { reportsWorkInFlight } from './yield-gate.js';
  * waiting on something already running", and a regex over free prose is the
  * easiest thing in this codebase to overfit. The first version was: it was
  * widened twice from single transcripts — once from three stalled idea-engine
- * tasks, once from the Kalshi chat — and each widening encoded the exact
+ * tasks, once from a trading chat — and each widening encoded the exact
  * words those chats happened to use.
  *
  * Measured against the 55 next steps actually recorded on this machine, that

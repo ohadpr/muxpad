@@ -186,7 +186,7 @@ describe('the continuation budget', () => {
 /**
  * THE OWNER'S WORDS RETIRE THE AUTOPILOT'S GUESS ABOUT THEM.
  *
- * From the Kalshi chat: the gate opened a reconciliation task, the chat did
+ * From a trading chat: the gate opened a reconciliation task, the chat did
  * it, the owner then said something else entirely — a standing rule about
  * liquidating positions — and the chat answered that. The old task was handed
  * straight back on the next turn, dragging it into restating an answer it had
@@ -236,7 +236,7 @@ describe('when the owner speaks', () => {
    */
   it('retires a BLOCKED autopilot task instead of leaving it to be reopened', () => {
     const auto = tasks.create('tab1', { request: 'restart the server', origin: 'autopilot' });
-    tasks.block(auto.id, 'only Ohad can approve a deploy');
+    tasks.block(auto.id, 'only the owner can approve a deploy');
     expect(tasks.get(auto.id)?.state).toBe('blocked');
 
     expect(tasks.settleAutopilotTasks('tab1')).toBe(1);

@@ -5,7 +5,7 @@
  * ORDINARY send road on purpose — same durable queue, same drain, same Stop
  * button — which means they arrive in the transcript as user messages, in the
  * place the owner's own words appear. That is right for the agent and wrong
- * for the reader: "I would like to see these Ohad agentic messages in the
+ * for the reader: "I would like to see these autopilot messages in the
  * chat labeled with some color so I can follow what happened."
  *
  * So the bubble is split: a chip saying who spoke, and the instruction under

@@ -214,7 +214,7 @@ test('but an agent still may not choose the mailbox', () => {
   // `--account`, `--source-id` and `--from` change WHICH IDENTITY sends, and
   // the gate refuses all three whatever help says. That is deliberate, and it
   // is also why a misdirected draft cannot be steered from here — see the
-  // report on the OceanWP draft.
+  // report on a named draft.
   const help = () => '--account string\n--source-id int\n--from string\n--json';
   for (const f of ['--account=me@x.com', '--source-id=3', '--from=me@x.com']) {
     const r = reviewArgv(['draft-reply', '--json', f, '--', '1'], help);

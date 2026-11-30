@@ -102,7 +102,11 @@ function fixture() {
   };
 }
 const pending = (f) =>
-  f.broker.create({ origin: 'local', action: 'slack.post', payload: { ref: 'C123', text: 'Exact immutable text' } });
+  f.broker.create({
+    origin: 'local',
+    action: 'slack.post',
+    payload: { ref: 'C123', text: 'Exact immutable text' },
+  });
 const approve = (f, r, session) =>
   f.broker.decideSession(r.id, r.fingerprint, 'approve', {
     duration: '10m',

@@ -612,7 +612,7 @@ test('a created draft says which mailbox it was saved in', async () => {
           );
         return done(
           null,
-          JSON.stringify({ id: 338938, from: [{ email: 'me@example.com', name: 'Ohad' }] }),
+          JSON.stringify({ id: 338938, from: [{ email: 'me@example.com', name: 'Owner' }] }),
           '',
         );
       },

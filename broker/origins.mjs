@@ -65,7 +65,13 @@ const NAME = /^[a-z0-9][a-z0-9-]{0,30}[a-z0-9]$/;
  *  broker will act on is in here, so a proof for one action cannot be
  *  replayed onto another. */
 export function proofMessage({ origin, action, payload, ts, nonce }) {
-  return JSON.stringify([String(origin), String(action), stable(payload), Number(ts), String(nonce)]);
+  return JSON.stringify([
+    String(origin),
+    String(action),
+    stable(payload),
+    Number(ts),
+    String(nonce),
+  ]);
 }
 
 /** Key order must not change the bytes, or an honest relay breaks the proof. */
@@ -103,7 +109,11 @@ export class Origins {
   #io;
   #dir;
   #now;
-  constructor({ dir = ORIGINS_DIR, now = Date.now, io = { readFileSync, assertProtectedPath } } = {}) {
+  constructor({
+    dir = ORIGINS_DIR,
+    now = Date.now,
+    io = { readFileSync, assertProtectedPath },
+  } = {}) {
     this.#dir = dir;
     this.#now = now;
     this.#io = io;

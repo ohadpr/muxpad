@@ -33,7 +33,7 @@
  *
  * ── WHAT IT ASKS ITSELF ──────────────────────────────────────────────────
  *
- * Not "is this report any good". The question is his: "what is Ohad's goal
+ * Not "is this report any good". The question is his: "what is the owner's goal
  * here, and would he consider this done — or what would he answer this with,
  * or what follow-up clarification, proof, scale or capability would he ask
  * for?" That framing is the product, so it lives in `yieldPrompt` where a
@@ -66,7 +66,7 @@ export type YieldVerdict =
  *
  * Every word the owner has ever typed is archived, and that archive is the
  * only record of what he actually wants — it is what a future version of this
- * gate learns "what would Ohad answer" FROM. A machine that writes in his
+ * gate learns "what would the owner answer" FROM. A machine that writes in his
  * voice poisons its own training data, quietly and irreversibly, and nothing
  * downstream could ever tell the two apart again.
  */
@@ -151,7 +151,7 @@ export function asksTheOwner(closing: string): boolean {
  *
  * From the gate's first day of real use, two of its prods:
  *
- *   he said "Status"            → prod: "Confirm erdos-cpu is stopped, then
+ *   he said "Status"            → prod: "Confirm the worker box is stopped, then
  *                                 dry-run card.py against the $30k…"
  *   he said "All good? You      → prod: "Add the model-release watchers for
  *   doing a good job hunting…"    the SDK repos, Hugging Face uploads…"
@@ -386,10 +386,10 @@ export function prodAddsNothing(ask: string, message: string): boolean {
 export function yieldPrompt(input: { ask: string; closing: string }): string {
   return [
     'You are the autopilot of a developer cockpit. A chat is about to hand control',
-    'back to its owner, Ohad. Decide whether it should.',
+    'back to its owner. Decide whether it should.',
     '',
     'Ask yourself, in this order:',
-    "  1. What is Ohad's GOAL here — not the literal words, the outcome he wants?",
+    "  1. What is the owner's GOAL here — not the literal words, the outcome he wants?",
     '  2. Would he consider that goal DONE?',
     '  3. If the chat is asking him something, what would HE answer? Answer it',
     '     yourself when the answer is knowable — from the repo, from what he has',
@@ -413,7 +413,7 @@ export function yieldPrompt(input: { ask: string; closing: string }): string {
     '',
     'Otherwise PROD: write the next instruction, in the imperative, to the agent.',
     'Say what to do and why he would want it. One or two sentences. Never speak as',
-    'Ohad and never invent an opinion of his you cannot point at.',
+    'the owner and never invent an opinion of his you cannot point at.',
     '',
     'THE SMALLEST NEXT STEP, not an audit. A prod is one move — the thing that',
     'would have made his ask answered. Asking for a full reconciliation when one',
@@ -426,7 +426,7 @@ export function yieldPrompt(input: { ask: string; closing: string }): string {
     '  {"verdict":"prod","message":"...","why":"..."}',
     '"why" is one short clause, for a human reading the log.',
     '',
-    '--- What Ohad last said ---',
+    '--- What the owner last said ---',
     input.ask.slice(0, 4000) || '(nothing — the chat began on its own)',
     '',
     '--- How the chat is ending ---',
@@ -478,7 +478,7 @@ export function renderYieldProd(
   budget: { attempt: number; limit: number },
 ): string {
   return [
-    `[${YIELD_SPEAKER} autopilot — not Ohad, and he has not seen this turn]`,
+    `[${YIELD_SPEAKER} autopilot — not the owner, and he has not seen this turn]`,
     '',
     verdict.message,
     '',
@@ -499,11 +499,11 @@ export function renderYieldProd(
     // the anti yield request. I want the actual final result." The prod is
     // machinery he never read, so a reply addressed to IT buries the thing he
     // asked for under an answer to a question he never asked.
-    'Your closing message is what Ohad will see, and he has not read this one.',
+    'Your closing message is what the owner will see, and he has not read this one.',
     'So answer HIS last request in it — lead with the result, not with a reply to',
     'this prod. Do not recap what the autopilot told you to do.',
     '',
-    'If this genuinely needs Ohad — it is irreversible, it costs money, it reaches',
+    'If this genuinely needs the owner — it is irreversible, it costs money, it reaches',
     'another person, or it is his taste with no precedent — say so in one line and',
     'stop. That reaches him. Do not argue with this message; either carry on or',
     'name the thing only he can settle.',

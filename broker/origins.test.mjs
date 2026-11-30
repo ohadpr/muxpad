@@ -15,7 +15,10 @@ const KEY = 'k'.repeat(48);
 const at = (t) => () => t;
 const io = (keys) => ({
   readFileSync: (path) => {
-    const name = String(path).split('/').pop().replace(/\.key$/, '');
+    const name = String(path)
+      .split('/')
+      .pop()
+      .replace(/\.key$/, '');
     if (!(name in keys)) throw Object.assign(new Error('missing'), { code: 'ENOENT' });
     return keys[name];
   },
@@ -23,7 +26,11 @@ const io = (keys) => ({
 });
 const make = (keys = { trayo: KEY }, now = at(1_000_000)) =>
   new Origins({ dir: '/x', now, io: io(keys) });
-const proof = (fields, key = KEY) => ({ ts: fields.ts, nonce: fields.nonce, sig: sign(key, fields) });
+const proof = (fields, key = KEY) => ({
+  ts: fields.ts,
+  nonce: fields.nonce,
+  sig: sign(key, fields),
+});
 const req = (over = {}) => ({
   origin: 'trayo',
   action: 'slack.post',
@@ -171,7 +178,10 @@ test('a key installed after the broker started is picked up without a restart', 
 
   keys.trayo = KEY;
   // Still inside the cached minute, the absence stands…
-  assert.equal(o.verify({ ...f, nonce: 'a'.repeat(24), proof: proof({ ...f, nonce: 'a'.repeat(24) }) }), false);
+  assert.equal(
+    o.verify({ ...f, nonce: 'a'.repeat(24), proof: proof({ ...f, nonce: 'a'.repeat(24) }) }),
+    false,
+  );
   // …and after it, the install takes effect on its own.
   now += 61_000;
   const g = req({ ts: now, nonce: 'b'.repeat(24) });

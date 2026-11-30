@@ -115,7 +115,11 @@ function fixture(config = {}) {
   };
 }
 const request = (f) =>
-  f.broker.create({ origin: 'local', action: 'slack.post', payload: { ref: 'C123', text: 'Hello' } });
+  f.broker.create({
+    origin: 'local',
+    action: 'slack.post',
+    payload: { ref: 'C123', text: 'Hello' },
+  });
 test('a real signed, user-verified assertion executes the exact displayed payload once', async () => {
   const f = fixture();
   const r = await request(f);
@@ -188,16 +192,32 @@ test('reject decision, expiry and failed persistence never execute Slack', async
 });
 test('reads need approval by default and policy blocks out-of-scope requests', async () => {
   const f = fixture({ channels: ['C123'] });
-  const r = await f.broker.create({ origin: 'local', action: 'slack.read', payload: { ref: 'C123' } });
+  const r = await f.broker.create({
+    origin: 'local',
+    action: 'slack.read',
+    payload: { ref: 'C123' },
+  });
   assert.equal(r.state, 'pending');
   assert.equal(f.calls.length, 0);
   await assert.rejects(
-    f.broker.create({ origin: 'local', action: 'slack.post', payload: { ref: 'C456', text: 'no' } }),
+    f.broker.create({
+      origin: 'local',
+      action: 'slack.post',
+      payload: { ref: 'C456', text: 'no' },
+    }),
   );
-  await assert.rejects(f.broker.create({ origin: 'local', action: 'slack.search', payload: { query: 'all' } }));
-  await assert.rejects(f.broker.create({ origin: 'local', action: 'arbitrary.fetch', payload: {} }));
   await assert.rejects(
-    f.broker.create({ origin: 'local', action: 'slack.post', payload: { ref: '#mutable-name', text: 'no' } }),
+    f.broker.create({ origin: 'local', action: 'slack.search', payload: { query: 'all' } }),
+  );
+  await assert.rejects(
+    f.broker.create({ origin: 'local', action: 'arbitrary.fetch', payload: {} }),
+  );
+  await assert.rejects(
+    f.broker.create({
+      origin: 'local',
+      action: 'slack.post',
+      payload: { ref: '#mutable-name', text: 'no' },
+    }),
   );
 });
 test('root policy can explicitly auto-allow reads but never writes', async () => {

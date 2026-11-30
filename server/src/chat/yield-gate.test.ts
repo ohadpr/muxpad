@@ -183,7 +183,7 @@ describe('reading the verdict', () => {
 describe('whose voice it speaks in', () => {
   it('is muxpad, and not the owner', () => {
     // Not a label choice. Every word he has ever typed is archived, and that
-    // archive is what a later version of this learns "what would Ohad answer"
+    // archive is what a later version of this learns "what would the owner answer"
     // from. A machine writing in his voice poisons its own training data.
     expect(YIELD_SPEAKER).toBe('muxpad');
     expect(YIELD_SPEAKER.toLowerCase()).not.toContain('ohad');
@@ -193,7 +193,7 @@ describe('whose voice it speaks in', () => {
 /**
  * THE AGENT IS TOLD. The alternative — a prod that reads like an ordinary
  * instruction — buys more compliance and creates the failure that matters: an
- * agent that believes Ohad asked for something, works a day on it, and tells
+ * agent that believes the owner asked for something, works a day on it, and tells
  * him so afterwards.
  */
 describe('the prod, as the agent receives it', () => {
@@ -204,7 +204,7 @@ describe('the prod, as the agent receives it', () => {
 
   it('says who is speaking, and that he has not seen this', () => {
     expect(prod).toContain(`[${YIELD_SPEAKER} autopilot`);
-    expect(prod).toMatch(/not Ohad/);
+    expect(prod).toMatch(/not the owner/);
     expect(prod).toMatch(/has not seen this turn/);
   });
 
@@ -385,7 +385,7 @@ describe('what he sees when he comes back', () => {
   );
 
   it('tells the agent to answer HIM, not the prod', () => {
-    expect(prod).toMatch(/Your closing message is what Ohad will see/);
+    expect(prod).toMatch(/Your closing message is what the owner will see/);
     expect(prod).toMatch(/he has not read this one/);
     expect(prod).toMatch(/lead with the result/);
     expect(prod).toMatch(/Do not recap what the autopilot told you to do/);
@@ -470,7 +470,7 @@ describe('a prod has to add something', () => {
 });
 
 /**
- * "The anti yield is driving the agent crazy stupid." From the Kalshi chat:
+ * "The anti yield is driving the agent crazy stupid." From a trading chat:
  * one unexplained $40 produced a prod demanding the account's open-order
  * collateral, the full fills-and-fees history, and confirmation of four
  * orders. It did find a real error — so the rigour was not wrong — but a prod

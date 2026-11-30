@@ -28,12 +28,18 @@ test('the promise it prints names the origin it is actually scoped to', () => {
   // "Full Slack access for 1 day" was true of every agent everywhere. It is
   // now scoped, and the sentence has to say so or it is describing the old
   // grant.
-  const describe = JS.slice(JS.indexOf('function describeDuration'), JS.indexOf("$('duration').onchange"));
+  const describe = JS.slice(
+    JS.indexOf('function describeDuration'),
+    JS.indexOf("$('duration').onchange"),
+  );
   assert.match(describe, /for chats on \$\{current\.origin/);
 });
 
 test('it describes a read-only grant as read-only, and says what is NOT covered', () => {
-  const describe = JS.slice(JS.indexOf('function describeDuration'), JS.indexOf("$('duration').onchange"));
+  const describe = JS.slice(
+    JS.indexOf('function describeDuration'),
+    JS.indexOf("$('duration').onchange"),
+  );
   assert.match(describe, /Reading only/);
   // The half that matters: naming the verbs the grant does not include.
   assert.match(describe, /Sending, editing, deleting, reacting and uploading are NOT covered/);

@@ -251,7 +251,7 @@ describe('the anti-yield gate on the turn bus', () => {
   });
 
   it.each([
-    ['a question he asked', 'Status', 'erdos-cpu is stopped; the card is at $30,100.'],
+    ['a question he asked', 'Status', 'the worker box is stopped; the budget card is unchanged.'],
     [
       'work that is already running',
       'build it',
@@ -259,7 +259,7 @@ describe('the anti-yield gate on the turn bus', () => {
     ],
   ])('hands over without paying for a model call: %s', async (_n, ask, closing) => {
     // Both of these were real prods on the gate's first day: "Status" became
-    // "Confirm erdos-cpu is stopped, then dry-run card.py", and three long
+    // "Confirm the worker box is stopped, then dry-run the budget script", and three long
     // jobs were nagged six times each while they were simply cooking.
     vi.spyOn(lastMessage, 'recentChatEvents').mockReturnValue([
       { kind: 'user', text: ask },

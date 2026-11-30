@@ -46,7 +46,7 @@ export interface ContinueContext {
    * Nonzero means the next thing that moves is NOT the agent. The harness
    * re-invokes it when that work lands, so a continuation sent now buys a
    * turn whose only possible content is "still running" — which is precisely
-   * what Kalshi produced three times over. The call site has had this number
+   * what that chat produced three times over. The call site has had this number
    * in hand since the gate shipped (`frame.background` on the turn-done
    * frame); it simply was not passed in.
    */
@@ -85,7 +85,7 @@ export function shouldContinue(task: Task | null, ctx: ContinueContext): Continu
   //
   // The count is authoritative where it applies. The chat's own words are the
   // fallback, because a wait armed on ANOTHER pane — a sub-chat's report, the
-  // Kalshi case — is not this connection's background work and shows up as
+  // that case — is not this connection's background work and shows up as
   // zero. `reportsWorkInFlight` was written for this and wired only into the
   // yield gate; its own doc names three tasks that spent the entire budget of
   // six being prodded while a long job ran normally.

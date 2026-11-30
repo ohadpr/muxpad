@@ -199,7 +199,7 @@ export class TaskStore {
    * chat tried to yield. The moment he says something himself, the inference
    * is superseded by the real thing — whether or not the two are related.
    *
-   * The Kalshi chat is why: the gate opened a reconciliation task, the chat
+   * A trading chat is why: the gate opened a reconciliation task, the chat
    * did it, the owner then said something else entirely (a standing rule
    * about liquidating positions), the chat answered THAT — and the old task
    * was handed straight back, dragging it into restating an answer it had

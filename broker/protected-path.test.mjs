@@ -44,24 +44,20 @@ test(
   },
 );
 
-test(
-  'a DEFAULT ACL on an ancestor is rejected too',
-  { skip: process.platform !== 'linux' },
-  () => {
-    // It grants on files created later rather than on this one, so nothing is
-    // leaking yet — but a protected tree that hands out entries by default is
-    // not protected, and the next file written there would be readable.
-    const dir = mkdtempSync(join(tmpdir(), 'broker-acl-'));
-    const file = join(dir, 'protected');
-    try {
-      writeFileSync(file, 'test only', { mode: 0o600 });
-      execFileSync('/usr/bin/setfacl', ['-d', '-m', `u:${userInfo().username}:rw`, dir]);
-      assert.throws(() => assertProtectedPath(file, [0, process.getuid()], { mode: 0o600 }), /ACL/);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  },
-);
+test('a DEFAULT ACL on an ancestor is rejected too', { skip: process.platform !== 'linux' }, () => {
+  // It grants on files created later rather than on this one, so nothing is
+  // leaking yet — but a protected tree that hands out entries by default is
+  // not protected, and the next file written there would be readable.
+  const dir = mkdtempSync(join(tmpdir(), 'broker-acl-'));
+  const file = join(dir, 'protected');
+  try {
+    writeFileSync(file, 'test only', { mode: 0o600 });
+    execFileSync('/usr/bin/setfacl', ['-d', '-m', `u:${userInfo().username}:rw`, dir]);
+    assert.throws(() => assertProtectedPath(file, [0, process.getuid()], { mode: 0o600 }), /ACL/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test('an unsupported platform refuses rather than skipping the check', () => {
   // The bug this guards against is the one the old code had by construction on

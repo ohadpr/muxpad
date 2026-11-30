@@ -2,18 +2,18 @@ import { describe, expect, it } from 'vitest';
 import { AUTOPILOT_MARK, splitAutopilot } from './autopilot-note';
 
 /**
- * "I would like to see these Ohad agentic messages in the chat labeled with
+ * "I would like to see these the owner agentic messages in the chat labeled with
  * some color so I can follow what happened."
  *
  * The prods travel the ordinary send road, so they land in the log where the
  * owner's own words land. This is what tells the two apart.
  */
 describe('spotting the autopilot in the log', () => {
-  const prod = `${AUTOPILOT_MARK} — not Ohad, and he has not seen this turn]\n\nRun the suite.\n\nWhy: no proof yet.`;
+  const prod = `${AUTOPILOT_MARK} — not the owner, and he has not seen this turn]\n\nRun the suite.\n\nWhy: no proof yet.`;
 
   it('splits the chip from the instruction', () => {
     const note = splitAutopilot(prod);
-    expect(note?.label).toBe('muxpad autopilot — not Ohad, and he has not seen this turn');
+    expect(note?.label).toBe('muxpad autopilot — not the owner, and he has not seen this turn');
     expect(note?.body.startsWith('Run the suite.')).toBe(true);
   });
 

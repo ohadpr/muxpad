@@ -34,7 +34,10 @@ const DELEGATED = [
 
 function run(args) {
   try {
-    return { ok: true, out: execFileSync(BINARY, args, { encoding: 'utf8', timeout: 20_000, stdio: 'pipe' }) };
+    return {
+      ok: true,
+      out: execFileSync(BINARY, args, { encoding: 'utf8', timeout: 20_000, stdio: 'pipe' }),
+    };
   } catch (e) {
     return { ok: false, out: String(e.stderr || e.stdout || e.message) };
   }

@@ -39,8 +39,8 @@ import { HumanSessions, SESSION_COOKIE } from './human-session.mjs';
 const secret = 'a-long-random-test-only-pairing-secret-12345';
 
 function fixture({ timedGrants } = {}) {
-  let now = 1000;
-  let elapsed = 0;
+  const now = 1000;
+  const elapsed = 0;
   const state = {};
   const calls = [];
   const config = {

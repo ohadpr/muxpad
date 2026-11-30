@@ -51,7 +51,10 @@ test('every failure refuses — absent included', () => {
   assert.match(loadPolicy('/x', io('{"allow": {}}')).problem, /must be true or false/);
   // A real boolean still works, both ways.
   assert.equal(loadPolicy('/x', io('{"enforce": false, "allow": {}}')).problem, undefined);
-  assert.equal(policyAllows(loadPolicy('/x', io('{"enforce": false, "allow": {}}')), 'slack', 'x').ok, true);
+  assert.equal(
+    policyAllows(loadPolicy('/x', io('{"enforce": false, "allow": {}}')), 'slack', 'x').ok,
+    true,
+  );
 });
 
 test('it enforces exactly what the file says', () => {
@@ -84,7 +87,9 @@ test('the allow map cannot be reached through Object’s own properties', () => 
 test('malformed entries are dropped rather than half-trusted', () => {
   const p = loadPolicy(
     '/x',
-    io('{"enforce": true, "allow": {"slack": "trayo", "msgvault": [], "ok": ["local", 7, "../x"]}}'),
+    io(
+      '{"enforce": true, "allow": {"slack": "trayo", "msgvault": [], "ok": ["local", 7, "../x"]}}',
+    ),
   );
   assert.equal(policyAllows(p, 'slack', 'trayo').ok, false, 'a string is not a machine list');
   assert.equal(policyAllows(p, 'msgvault', 'local').ok, false, 'an empty list allows nobody');

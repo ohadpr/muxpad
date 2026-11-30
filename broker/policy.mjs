@@ -87,7 +87,9 @@ export function loadPolicy(path = POLICY_PATH, io = { readFileSync, assertProtec
   if (src && typeof src === 'object' && !Array.isArray(src))
     for (const [k, v] of Object.entries(src))
       if (/^[a-z][a-z0-9_-]{0,31}$/.test(k) && Array.isArray(v)) {
-        const machines = v.filter((m) => typeof m === 'string' && /^[a-z0-9][a-z0-9_-]{0,31}$/.test(m));
+        const machines = v.filter(
+          (m) => typeof m === 'string' && /^[a-z0-9][a-z0-9_-]{0,31}$/.test(m),
+        );
         if (machines.length) allow[k] = machines;
       }
   return { enforce: parsed.enforce, allow };

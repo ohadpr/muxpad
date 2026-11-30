@@ -136,7 +136,7 @@ export class YieldGate {
     // ─── NO ASK, NO INFERENCE ────────────────────────────────────────────
     //
     // The gate's entire licence is inferring HIS goal — `yieldPrompt` asks
-    // "what is Ohad's goal here, what would he answer". With no message of
+    // "what is the owner's goal here, what would he answer". With no message of
     // his to read, there is no goal to infer and the gate would be writing
     // its own brief and then calling it his.
     //

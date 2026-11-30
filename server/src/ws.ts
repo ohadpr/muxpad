@@ -1852,7 +1852,7 @@ export function attachWsServer(deps: {
     // early return that made it unreachable in the only case it was written
     // for. An OPEN autopilot task meant `openFor` found a row, the budget
     // was reset, and the function returned without ever retiring anything.
-    // So the fix for the Kalshi chat ("the anti yield is driving the agent
+    // So the fix for the that chat chat ("the anti yield is driving the agent
     // crazy stupid") shipped tested and never once ran on the real path: its
     // unit tests called the store method directly, which passes whether or
     // not anybody calls it.
@@ -2862,7 +2862,7 @@ export function attachWsServer(deps: {
               // THE SAME NUMBER THE DONE FRAME ALREADY CARRIES. It was read
               // three hundred lines up to decorate `agent_turn` and never
               // consulted here, so a chat parked on a background subagent got
-              // its task handed back anyway — three times, in Kalshi's case,
+              // its task handed back anyway — three times, in that chat's case,
               // each turn able to say only "still running". `conn` is the
               // fallback for a frame that omitted the field.
               background:
