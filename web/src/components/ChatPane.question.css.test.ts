@@ -20,10 +20,19 @@ import { describe, expect, it } from 'vitest';
  * whether the next person puts the height back by habit.
  */
 const css = readFileSync(join(import.meta.dirname, 'ChatPane.css'), 'utf8');
+/**
+ * The rule for EXACTLY this selector.
+ *
+ * Anchored at the start of a line, which it was not: a bare
+ * `.chat-question-option` also matches inside
+ * `.chat-question-options.-flowing .chat-question-option`, so adding any
+ * descendant rule silently re-pointed these assertions at the wrong block and
+ * failed them while the declarations they check were still there.
+ */
 const rule = (selector: string) =>
-  new RegExp(`${selector.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\$&')}\\s*\\{([^}]*)\\}`).exec(
-    css,
-  )?.[1] ?? '';
+  new RegExp(
+    `(?:^|\\n)\\s*${selector.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\$&')}\\s*\\{([^}]*)\\}`,
+  ).exec(css)?.[1] ?? '';
 
 describe('the ask_user card’s density', () => {
   it('runs the description INLINE after its label', () => {
@@ -64,5 +73,59 @@ describe('the ask_user card’s density', () => {
     expect(rule('.chat-question')).toContain('gap: 10px');
     expect(rule('.chat-question-options')).toContain('gap: 4px');
     expect(rule('.chat-question-option')).toContain('padding: 5px 10px');
+  });
+});
+
+/**
+ * …AND THE SECOND PASS: "redesign it to take up less space and be more
+ * readable."
+ *
+ * The first pass made each option one line. This one stops spending a whole
+ * ROW on an option that is four characters long — "Yes / No" cost two rows the
+ * width of the card — without touching the rule that pass established: an
+ * option with a description keeps its own row, and nothing is ever hidden.
+ */
+describe('the second density pass', () => {
+  it('flows short, undescribed choices along a wrapping row', () => {
+    const flow = rule('.chat-question-options.-flowing');
+    expect(flow).toContain('flex-direction: row');
+    expect(flow).toContain('flex-wrap: wrap');
+  });
+
+  it('leaves the DEFAULT a column, so a described option still gets its row', () => {
+    // The narrow condition is the whole safety argument: see `flowing` in
+    // ChatTranscript.tsx. If this ever becomes row-by-default, a long label
+    // and its description start competing for width.
+    expect(rule('.chat-question-options')).toContain('flex-direction: column');
+  });
+
+  it('still hides nothing to earn the space', () => {
+    const flowOpt = rule('.chat-question-options.-flowing .chat-question-option');
+    for (const banned of ['line-clamp', 'text-overflow', 'overflow: hidden']) {
+      expect(flowOpt).not.toContain(banned);
+    }
+  });
+
+  it('demotes the category label instead of filling it', () => {
+    // A filled pill beside the question was the loudest thing in the card.
+    const tag = rule('.chat-question-tag');
+    expect(tag).toContain('background: none');
+    expect(tag).not.toContain('border-radius: 999px');
+  });
+
+  it('sets the question larger than the option labels, because it leads', () => {
+    const size = (r: string) => Number(/font-size:\s*([\d.]+)rem/.exec(r)?.[1]);
+    expect(size(rule('.chat-question-text'))).toBeGreaterThan(
+      size(rule('.chat-question-option-label')),
+    );
+    // …and larger than the label above it.
+    expect(size(rule('.chat-question-text'))).toBeGreaterThan(size(rule('.chat-question-tag')));
+  });
+
+  it('keeps the label INLINE, because stacking it cost a line per question', () => {
+    // Measured both ways on a described two-option card: inline 157px,
+    // stacked 177px. The fill was the readability problem, not the position.
+    expect(rule('.chat-question-head')).toContain('align-items: baseline');
+    expect(rule('.chat-question-head')).not.toContain('flex-direction: column');
   });
 });

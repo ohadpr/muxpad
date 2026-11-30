@@ -1432,6 +1432,28 @@ export function RosterSpinner() {
  * multi-question forms collect selections and submit once every question has
  * an answer. "Other…" opens a free-text input per question.
  */
+/**
+ * CAN THIS QUESTION'S CHOICES SIT ON A LINE TOGETHER?
+ *
+ * The card was a column of full-width rows whatever it held, so "Yes / No"
+ * cost two rows and a four-way pick cost four — plus "Other…" in every card.
+ * A set of SHORT, undescribed labels is a set of chips, and chips wrap.
+ *
+ * The condition is deliberately narrow, because the density pass this builds
+ * on has one rule that must not bend: never hide option text (see
+ * ChatPane.question.css.test.ts). So a described option keeps its own row,
+ * where the label and its description share a line and wrap together, and a
+ * long label keeps its row too rather than being squeezed into a chip. This
+ * only ever collapses the case where collapsing costs nothing.
+ */
+const FLOWING_LABEL_MAX = 24;
+function flowing(q: AgentQuestion): boolean {
+  return (
+    q.options.length > 1 &&
+    q.options.every((o) => !o.description && o.label.length <= FLOWING_LABEL_MAX)
+  );
+}
+
 export function QuestionCard({
   pending,
   onAnswer,
@@ -1524,7 +1546,7 @@ export function QuestionCard({
               <span className="chat-question-tag">{q.header}</span>
               <span className="chat-question-text">{q.question}</span>
             </div>
-            <div className="chat-question-options">
+            <div className={`chat-question-options${flowing(q) ? ' -flowing' : ''}`}>
               {q.options.map((o) => {
                 const on = (sel[i] ?? []).includes(o.label);
                 return (

@@ -515,7 +515,10 @@ export function useBackToList(): () => void {
     listIndex.current = trackListEntry(listIndex.current, pathname, index);
   }, [pathname, index]);
   return useCallback(() => {
-    const plan = backToList(listIndex.current, index);
+    // `history.length` counts this entry too, so the entries behind it are
+    // one fewer. See backToList: this is the bound that keeps the walk inside
+    // the app even if the router's index has drifted.
+    const plan = backToList(listIndex.current, index, Math.max(0, window.history.length - 1));
     if (plan.kind === 'go') router.history.go(plan.delta);
     else void navigate({ to: CHAT_LIST_PATH, replace: true });
   }, [router, navigate, index]);

@@ -158,3 +158,44 @@ describe('back from a chat goes BACK to the list, not forward to a new one', () 
     expect(backToList(list, 1)).toEqual({ kind: 'go', delta: -1 });
   });
 });
+
+/**
+ * THE WALK MUST NOT BE ABLE TO LEAVE THE APP.
+ *
+ * "Sometimes clicking the activity icon in the bottom bar loads a blank page
+ * that is called about… something." No muxpad route is titled `about:`, so the
+ * document had been navigated away, and `router.history.go` is the only thing
+ * on this path that can do that. The delta comes from TanStack's
+ * `__TSR_index`, which is right until it disagrees with the browser's real
+ * stack — and this path replaces entries in three places, any of which could
+ * run the counter ahead.
+ *
+ * The drift itself is not reproduced here. What is pinned is that a delta
+ * bigger than the entries that exist is refused, so the consequence cannot
+ * happen whatever the cause.
+ */
+describe('backToList never walks out of the app', () => {
+  it('refuses a walk longer than the history behind it', () => {
+    // The counter says the list is 5 entries back; the browser has 2.
+    expect(backToList(0, 5, 2)).toEqual({ kind: 'replace' });
+  });
+
+  it('allows a walk that fits', () => {
+    expect(backToList(0, 2, 2)).toEqual({ kind: 'go', delta: -2 });
+    expect(backToList(3, 5, 9)).toEqual({ kind: 'go', delta: -2 });
+  });
+
+  it('allows exactly the last available entry, and not one past it', () => {
+    expect(backToList(0, 3, 3)).toEqual({ kind: 'go', delta: -3 });
+    expect(backToList(0, 3, 2)).toEqual({ kind: 'replace' });
+  });
+
+  it('is unbounded when the caller does not say — the old behaviour', () => {
+    expect(backToList(0, 99)).toEqual({ kind: 'go', delta: -99 });
+  });
+
+  it('still replaces when there is no list entry to go back to', () => {
+    expect(backToList(null, 4, 9)).toEqual({ kind: 'replace' });
+    expect(backToList(4, 4, 9)).toEqual({ kind: 'replace' });
+  });
+});

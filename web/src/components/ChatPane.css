@@ -1971,30 +1971,81 @@
 }
 .chat-question-head {
   display: flex;
+  /* INLINE, baseline-aligned — and stacking it was measured and reverted.
+     Putting the label on its own line read well and cost a line PER QUESTION:
+     a described two-option card went 157px -> 177px, which is the opposite of
+     what was asked for. The label was never the height problem; the FILL on it
+     was the readability problem, and that is gone (see .chat-question-tag).
+     A long question wrapping under the label is the cheap side of the trade. */
   align-items: baseline;
   gap: 8px;
   flex-wrap: wrap;
 }
 .chat-question-tag {
   flex: 0 0 auto;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--chat-accent) 18%, transparent);
-  color: var(--chat-accent);
-  font-size: 0.65625rem;
+  /* NO PILL. A filled chip beside the question read as the loudest thing in
+     the card, so the eye met the category before the sentence it labels —
+     and the question is what you are being asked to answer. Same words, same
+     colour, no fill and no border: a micro-label, which is all it ever was.
+     "More readable" is mostly this. */
+  padding: 0;
+  background: none;
+  color: color-mix(in srgb, var(--chat-accent) 82%, var(--chat-fg));
+  font-size: 0.6875rem;
   font-weight: 700;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
 }
 .chat-question-text {
   color: var(--chat-fg);
-  font-size: 0.84375rem;
+  /* Up from 0.84375rem. It is the sentence the card exists for and it was set
+     smaller than the body text around it. */
+  font-size: 0.90625rem;
   font-weight: 550;
 }
 .chat-question-options {
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+/* ─── SHORT, UNDESCRIBED CHOICES ARE CHIPS, AND CHIPS WRAP ─────────────────
+   "I think you can redesign it to take up less space and be more readable."
+
+   A column of full-width rows is right for an option carrying a description —
+   label and description share a line and wrap together, which is what the
+   density pass bought. It is wrong for "Yes / No", which spent two rows the
+   width of the card on four characters, and for a four-way pick that spent
+   four.
+
+   Applied from the markup, because only it can see whether a description
+   exists: see `flowing` in ChatTranscript.tsx. The condition is narrow on
+   purpose — nothing is ever hidden to earn the space, which is this card's
+   one standing rule (ChatPane.question.css.test.ts). */
+.chat-question-options.-flowing {
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.chat-question-options.-flowing .chat-question-option {
+  /* A pill reads as one of a set at a glance, where a rounded rectangle the
+     width of its text reads as a stray button. */
+  border-radius: 999px;
+  padding: 5px 13px;
+}
+/* …and "Other…" stops being a chip among the real answers. It is not one of
+   them — it is the way out of them — so it is the quiet thing at the end of
+   the row rather than an equal-weight option with a border of its own. */
+.chat-question-options.-flowing .chat-question-other {
+  border-color: transparent;
+  background: transparent;
+  padding-inline: 6px;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--chat-dim) 45%, transparent);
+  text-underline-offset: 3px;
+}
+.chat-question-options.-flowing .chat-question-other:hover {
+  border-color: transparent;
+  text-decoration-color: var(--chat-dim);
 }
 /* ONE FLOWING LINE, not a stacked pair. The label and its description are one
    sentence about one choice, and giving the description its own line cost a

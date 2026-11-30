@@ -90,7 +90,35 @@ export function trackListEntry(
 export function backToList(
   listIndex: number | null,
   index: number,
+  /**
+   * How many history entries are actually available BEHIND this one — at most
+   * `history.length - 1`. Optional so existing callers and tests that do not
+   * care keep working; omitted means "do not bound it".
+   */
+  entriesBehind?: number,
 ): { kind: 'go'; delta: number } | { kind: 'replace' } {
-  if (listIndex !== null && listIndex < index) return { kind: 'go', delta: listIndex - index };
-  return { kind: 'replace' };
+  if (listIndex === null || listIndex >= index) return { kind: 'replace' };
+  const delta = listIndex - index;
+  // ── A WALK THAT CANNOT LEAVE THE APP ──────────────────────────────────
+  //
+  // Reported as: tapping Activity in the bottom bar SOMETIMES loads a blank
+  // page named `about:…`. No muxpad route is titled that, so the document
+  // itself had been navigated away — and `router.history.go` is the only
+  // thing here that can do it.
+  //
+  // The walk is computed from TanStack's `__TSR_index`, which counts the
+  // entries IT created. That is the right number right up until it disagrees
+  // with the browser's real stack, and this path is full of ways for them to
+  // drift: this function's own `replace` fallback, ChatListFallback's
+  // redirect to `/`, and the workspace route's redirect to its first tab. If
+  // the counter ever runs ahead, `go` walks back further than there are
+  // entries and steps out of the app — to whatever the tab held before it,
+  // which is `about:blank`.
+  //
+  // I could not reproduce the drift, so this does not claim to have found it.
+  // It makes the consequence unreachable: a delta bigger than the entries
+  // that exist is refused, and refusing costs nothing — `replace` lands on
+  // the same list, only without the back entry.
+  if (entriesBehind !== undefined && -delta > entriesBehind) return { kind: 'replace' };
+  return { kind: 'go', delta };
 }
