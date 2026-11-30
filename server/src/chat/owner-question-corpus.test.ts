@@ -65,13 +65,23 @@ const QUESTIONS: [string, string][] = [
     'a question mid-message',
     'for the list add sorting by role and account. can u do it with a migration?',
   ],
+  // ── FOUND BY ADVERSARIAL REVIEW ───────────────────────────────────────
+  // The confirmatory-tag rule was matched on the TAIL, which meant any real
+  // question ending in one of those words was vetoed. Every one of these went
+  // true -> false when the rule was added, i.e. the gate would prod over a
+  // question he actually asked — the exact failure the rule sits next to.
+  ['a real question ending in "correct?"', 'Is the migration script correct?'],
+  ['a real question ending in "ok?"', 'did the deploy go ok?'],
+  ['a real question ending in "clear?"', 'Is the new default clear?'],
+  ['a real question ending in "right?"', 'is the second number the denominator right?'],
 ];
-
 const NOT_QUESTIONS: [string, string][] = [
   ['a plain imperative', 'add the holiday guard to both scripts so they exit silently'],
   ['a polite imperative wearing a question mark', 'Can you fix the row ordering?'],
   ['a brief closing with a confirmatory tag', `${'context '.repeat(60)}does that make sense?`],
-  ['a brief closing with "right?"', `${'background '.repeat(40)}right?`],
+  ['a brief closing with a comma tag', `${'background '.repeat(40)}, right?`],
+  ['a bare tag on its own', 'ok?'],
+  ['a deictic tag after a brief', `${'detail '.repeat(30)}does that make sense?`],
   ['an imperative opening with a status word', 'update the broker and then run the installer'],
   // `when`/`where` open circumstantial clauses, so they are deliberately NOT
   // in the bare-wh set — this real message is a BUG REPORT, not a question.

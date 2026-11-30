@@ -422,3 +422,38 @@ describe('a worker whose task is still open', () => {
     expect(text).toContain(done);
   });
 });
+
+/**
+ * THE GATE'S OWN PROD IS NOT THE OWNER SPEAKING.
+ *
+ * `isHumanMessage` is `!isMachineMessage`, and the anti-yield prod opens with
+ * a BRACKET mark rather than a `<muxpad-…>` tag, so it slipped past every
+ * check here and read as a person. Measured consequence: `YieldGate` creates
+ * an autopilot task and then sends the prod down the ordinary send road,
+ * which calls `noteHumanForTasks`, which called `settleAutopilotTasks` —
+ * retiring the task one statement after it was written. The continuation
+ * budget and the anti-loop therefore never governed an autopilot task, and
+ * the gate could prod again from scratch on every single yield.
+ */
+describe('the anti-yield prod is machine-authored', () => {
+  const PROD = '[muxpad autopilot — not the owner, and he has not seen this turn]\n\nRun it.';
+
+  it('is a machine message, so it is not the owner engaging', () => {
+    expect(isMachineMessage(PROD)).toBe(true);
+  });
+
+  it('matches whatever follows the mark', () => {
+    expect(isMachineMessage('[muxpad autopilot] do the thing')).toBe(true);
+    expect(isMachineMessage('  [muxpad autopilot — x]\nbody')).toBe(true);
+  });
+
+  it('but prose that merely QUOTES the mark is prose', () => {
+    // Same rule the tags above follow: leading only.
+    expect(isMachineMessage('why did I get "[muxpad autopilot …]" on that chat?')).toBe(false);
+    expect(isMachineMessage('the [muxpad autopilot] thing is too aggressive')).toBe(false);
+  });
+
+  it('leaves an ordinary message alone', () => {
+    expect(isMachineMessage('restart the server')).toBe(false);
+  });
+});

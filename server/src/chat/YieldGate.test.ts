@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { isMachineMessage } from '@muxpad/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EventBus } from '../events.js';
 import { PaneStore } from '../store/PaneStore.js';
@@ -175,6 +176,43 @@ describe('the anti-yield gate on the turn bus', () => {
     expect(open[0]?.request).toBe('the plan the chat chose for itself');
     // …and no prod went out, because the chat is no longer yielding.
     expect(sent).toHaveLength(0);
+  });
+
+  /**
+   * THE PROD MUST NOT RETIRE THE TASK IT JUST CREATED.
+   *
+   * Everything above stubs `send`, which is why this shipped: on the real
+   * road `send` is `submitSend`, which calls `noteHumanForTasks`, which calls
+   * `settleAutopilotTasks` when the text is a HUMAN message — and
+   * `isHumanMessage` is `!isMachineMessage`, which did not know the
+   * bracket-marked prod. So the gate wrote an autopilot task and the very
+   * next statement retired it, and neither the budget nor the anti-loop ever
+   * governed an autopilot task.
+   *
+   * So this `send` does what the send road does, in the same order, instead
+   * of swallowing the message.
+   */
+  it('does not retire its own task when the prod travels the real send road', async () => {
+    const tasks = new TaskStore(db);
+    const gate = make({
+      send: (p, text) => {
+        sent.push({ paneId: p, text });
+        // ws.ts's noteHumanForTasks, reduced to the branch that matters.
+        if (!isMachineMessage(text)) {
+          tasks.settleAutopilotTasks(tabId);
+          tasks.resetBudget(tabId);
+        }
+        return { status: 'sent' };
+      },
+    });
+    await turnDone(gate);
+
+    expect(sent).toHaveLength(1);
+    const open = tasks.openFor(tabId);
+    expect(open?.origin).toBe('autopilot');
+    // …and the attempt it spent is still spent, so the budget actually bounds
+    // the next yield rather than starting over.
+    expect(open?.continuations).toBe(1);
   });
 
   it('prods a chat that yielded with nothing recorded, and writes the task', async () => {

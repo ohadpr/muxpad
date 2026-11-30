@@ -190,7 +190,7 @@ const AUX_INVERSION =
  * of these words — "ok so do we need the migration?" is an enquiry.
  */
 const CONFIRMATORY =
-  /\b(does (that|this) make sense|makes? sense|sounds? good|sounds? right|fair enough|right|correct|agreed|ok|okay|clear)\s*\?$/i;
+  /(?:\b(?:does|do) (?:that|this|it) make sense|\bmakes? sense|\bsounds? (?:good|right)|(?:^|,\s*)(?:ok|okay|right|correct|agreed|clear|fair enough))\s*\?$/i;
 /** A wh-opener short enough that the whole message is the question. */
 const BARE_WH = /^(what|whats|what's|which|who|whos|who's|why|how|hows|how's)\b/i;
 const STATUS_ASK = new RegExp(
@@ -285,7 +285,7 @@ const WORK_IN_FLIGHT = new RegExp(
   [
     // ── (A) SOMETHING IS RUNNING RIGHT NOW ───────────────────────────────
     '\\b(is|are) running\\b|\\brunning in (the )?background\\b',
-    '|in[_\\s-]progress\\b|\\bin progress\\b|\\bstill (running|working|waiting|going)\\b',
+    '|\\bin[\\s-]progress\\b|\\bstill (running|working|waiting|going)\\b',
     '|\\bunder ?way\\b|\\bpid \\d+',
     // ── (B) SOMETHING ELSE WILL WAKE THE AGENT ───────────────────────────
     // The clearest statement that the next mover is not the agent.
@@ -304,18 +304,50 @@ const WORK_IN_FLIGHT = new RegExp(
     // "When the current batch finishes, check …". Note this deliberately
     // does NOT fire on "after the midnight restart" or "before handing
     // back": it needs a COMPLETION verb, not merely a time reference.
-    '|\\b(once|when|after) [^.\\n]{0,60}?\\b(finishes|finished|completes|completed|exits)\\b',
-    // ── (F) A PROGRESS RATIO ─────────────────────────────────────────────
-    // Thousands separators allowed ("9/600,225"), and the verb may sit a
-    // few words off: "2300/7200 cached answers validated".
-    '|\\b[\\d,]+\\s*/\\s*[\\d,]+\\b[^.\\n]{0,40}?',
-    '\\b(done|validated|processed|complete|remaining|reviewed|published)\\b',
+    // PRESENT/FUTURE ONLY. `finished`/`completed` were here and they say the
+    // opposite of a wait: "after the build completed, run the tests" is an
+    // ACTION, and it blocked continuations for as long as that next step
+    // stood. Found by adversarial review.
+    '|\\b(once|when|after) [^.\\n]{0,60}?\\b(finishes|completes|exits|lands)\\b',
   ].join(''),
   'i',
 );
 
+/**
+ * A PROGRESS RATIO, WHICH NEEDS ARITHMETIC AND SO CANNOT BE A REGEX.
+ *
+ * "2300/7200 cached answers validated" is the real shape and it was matched
+ * with a pattern — which also matched a DATE ("reconciliation for 11/27
+ * complete") and a small fraction ("the 3/4 review is done"), both of which
+ * then blocked continuations. Found by adversarial review.
+ *
+ * Two conditions a progress ratio meets and those do not: the denominator is
+ * genuinely large, and the pair is not a plausible calendar date.
+ */
+function progressRatio(text: string): boolean {
+  const num = (s: string) => Number(s.replace(/,/g, ''));
+  for (const m of text.matchAll(/(\d[\d,]*)\s*\/\s*(\d[\d,]*)\b([^.\n]{0,60})/g)) {
+    const a = num(m[1] ?? ''),
+      b = num(m[2] ?? '');
+    if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
+    // A month/day pair is a date, not progress. 11/27, 3/4, 12/31.
+    if (a <= 12 && b <= 31) continue;
+    // Progress counts up toward a total, and the total is not tiny.
+    if (!(a <= b && b >= 20)) continue;
+    if (/\b(done|validated|processed|complete|remaining|reviewed|published)\b/i.test(m[3] ?? ''))
+      return true;
+  }
+  return false;
+}
+
 export function reportsWorkInFlight(closing: string): boolean {
-  return WORK_IN_FLIGHT.test(closing);
+  // The GLUED uppercase status token, which has no word boundary before it
+  // ("checkpointIN_PROGRESS"). Kept case-SENSITIVE and separate so that an
+  // ordinary hyphenated word containing the letters — "join-progress needs a
+  // hyphen fix" — does not match. Found by adversarial review.
+  if (/IN_PROGRESS/.test(closing)) return true;
+  if (WORK_IN_FLIGHT.test(closing)) return true;
+  return progressRatio(closing);
 }
 
 /**

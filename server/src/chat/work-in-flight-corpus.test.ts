@@ -100,6 +100,19 @@ const ACTIONABLE: [string, string][] = [
     'a deadline in the step',
     'close is 24 minutes out; estimate the liability and ring-fence that amount',
   ],
+  // ── FOUND BY ADVERSARIAL REVIEW ───────────────────────────────────────
+  // Rule (E) accepted PAST-tense completions, so a step that says the job is
+  // already over read as a live wait and blocked continuations forever.
+  ['a completion in the past', 'after the build completed, run the tests'],
+  [
+    'a finished job named as context',
+    'once the migration finished we dropped the column; now add the index',
+  ],
+  // The ratio rule matched dates and small fractions.
+  ['a date that looks like a ratio', 'reconciliation for 11/27 complete; post the summary'],
+  ['a small fraction', 'the 3/4 review is done, write up the last one'],
+  // A hyphenated word containing "in" + "progress".
+  ['a word that merely contains the token', 'join-progress needs a hyphen fix'],
 ];
 
 describe('reportsWorkInFlight, against real recorded next steps', () => {
@@ -126,13 +139,18 @@ describe('reportsWorkInFlight, against real recorded next steps', () => {
     expect(reportsWorkInFlight('sole detached loop waits max3 actors')).toBe(false);
   });
 
-  it('known false positive: a wait QUOTED inside an instruction', () => {
-    // The step is "add this line to the prompt", and the line it quotes
-    // happens to contain a completion clause. No regex can tell a quoted
-    // instruction from a report; it errs toward handing back, which is this
-    // module's cheap direction.
+  it('a wait QUOTED inside an instruction — no longer a false positive', () => {
+    // This was PINNED as a known false positive: the step is "add this line to
+    // the prompt", and the line it quotes contains a completion clause, which
+    // rule (E) matched. Dropping PAST-tense completions from (E) — a separate
+    // fix, for "after the build completed, run the tests" — removed this one
+    // too, because "when the work is finished" is past tense as well.
+    //
+    // Kept as a test rather than deleted: it is the case that proves the tense
+    // rule is doing real work, and if a future rewrite re-broadens (E) this is
+    // where it shows up.
     expect(
       reportsWorkInFlight(`add the line to the prod: 'when the work is finished, close the task'`),
-    ).toBe(true);
+    ).toBe(false);
   });
 });

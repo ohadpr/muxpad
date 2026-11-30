@@ -340,11 +340,34 @@ export function parseSpawnDelivery(
  */
 const BARE_MACHINE_TAGS = /^\s*<muxpad-(?:cron-result|rebase)\b/;
 
+/**
+ * THE ANTI-YIELD PROD, WHICH IS AS MACHINE-AUTHORED AS ANY TAG ABOVE.
+ *
+ * It opens `[muxpad autopilot — …]` rather than `<muxpad-…>`, because it is
+ * addressed TO the agent and meant to be read as prose, so it was invisible
+ * to every check here — and `isHumanMessage` is literally
+ * `!isMachineMessage`, so the gate's own message counted as the owner
+ * speaking. Three things followed, all wrong and all silent:
+ *
+ *   · `noteHumanForTasks` ran on it, and `settleAutopilotTasks` retired the
+ *     autopilot task the gate had created ONE STATEMENT EARLIER — so the
+ *     continuation budget and the movedSince anti-loop never governed an
+ *     autopilot task at all, and the gate could prod fresh on every yield;
+ *   · `lastHumanSendAt` moved, which is the "has a person engaged recently"
+ *     signal the push gate reads;
+ *   · `resetBudget` handed a fresh six to any task that WAS open.
+ *
+ * Matched on the bracket opener only, and anchored, under the same rule as
+ * the tags: prose that merely quotes the mark is prose.
+ */
+const AUTOPILOT_PROD = /^\s*\[muxpad autopilot\b/;
+
 export function isMachineMessage(text: string): boolean {
   return (
     parseCronMarker(text) !== null ||
     parseSpawnDelivery(text) !== null ||
     parseTaskMarker(text) !== null ||
-    BARE_MACHINE_TAGS.test(text)
+    BARE_MACHINE_TAGS.test(text) ||
+    AUTOPILOT_PROD.test(text)
   );
 }
