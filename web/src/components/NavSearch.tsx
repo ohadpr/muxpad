@@ -1,5 +1,5 @@
 import { fallbackTabIcon } from '@muxpad/shared';
-import { Fragment } from 'react';
+import { Fragment, useRef } from 'react';
 import { type TabMatch, snippetParts, splitHighlight } from '../lib/nav-search';
 import type { OutputMatch } from '../lib/output-search';
 import type { MessageRow } from '../lib/use-session-search';
@@ -16,6 +16,42 @@ import './NavSearch.css';
  * are the palette's, and the `navsearch-` class namespace stayed with them
  * rather than churn every selector that styles them.
  */
+
+/**
+ * ACTIVATION THAT DOES NOT DEPEND ON THE CLICK SURVIVING.
+ *
+ * These rows were `onClick` only, and on the phone that is the one thing you
+ * cannot rely on. The keyboard is always up in search — you just typed the
+ * query — and on iOS a tap outside the focused field is spent dismissing it,
+ * with NO click delivered to what you aimed at. Refusing the default on
+ * `mousedown` was the first attempt and it cannot work: iOS synthesises the
+ * mouse events after `touchend`, so the decision is already made by then.
+ * Reported twice, which is what a fix on the wrong event looks like.
+ *
+ * `pointerup` arrives either way. A non-mouse pointer picks there; a mouse
+ * keeps using `click`, which never had the problem and still carries
+ * modifier/middle-click semantics. The guard is for the case where the click
+ * DOES survive a touch — two picks would be one navigation and one
+ * back-and-forward.
+ */
+function useTapPick(onPick: () => void) {
+  const pickedAt = useRef(0);
+  const pick = () => {
+    pickedAt.current = Date.now();
+    onPick();
+  };
+  return {
+    onPointerUp: (e: React.PointerEvent) => {
+      if (e.pointerType !== 'mouse') pick();
+    },
+    onClick: () => {
+      // A click within a moment of a touch pick is that same tap arriving
+      // late; anything later is a real, separate click.
+      if (Date.now() - pickedAt.current < 700) return;
+      pick();
+    },
+  };
+}
 
 /** The matched run, bolded in place. `splitHighlight` degrades to plain text
  *  when the range no longer fits the string (a poll renamed the tab between
@@ -51,6 +87,7 @@ export function TabResult({
   const { tab, field, range } = match;
   // Second line: where it lives, then what it is about. The headline is the
   // same one-liner the tree's rows carry, so a result and its row read alike.
+  const tap = useTapPick(onPick);
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: the keyboard path is the combobox above (aria-activedescendant); these rows are never tab stops.
     <div
@@ -62,7 +99,12 @@ export function TabResult({
       aria-selected={selected}
       data-cursor={selected ? 'true' : undefined}
       onMouseMove={onHover}
-      onClick={onPick}
+      // Spelled out rather than spread: a spread hides `onClick` from the
+      // a11y lint, which would quietly evade the rule instead of keeping the
+      // documented exemption above it. See useTapPick for why pointerup is
+      // the one that matters on a phone.
+      onPointerUp={tap.onPointerUp}
+      onClick={tap.onClick}
     >
       <span className="navsearch-row-icon" aria-hidden="true">
         {tab.icon ?? fallbackTabIcon(tab.tabId)}
@@ -110,6 +152,7 @@ export function MessageResult({
   onHover: () => void;
   onPick: () => void;
 }) {
+  const tap = useTapPick(onPick);
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: same combobox keyboard path as the tab rows above.
     <div
@@ -121,7 +164,12 @@ export function MessageResult({
       aria-selected={selected}
       data-cursor={selected ? 'true' : undefined}
       onMouseMove={onHover}
-      onClick={onPick}
+      // Spelled out rather than spread: a spread hides `onClick` from the
+      // a11y lint, which would quietly evade the rule instead of keeping the
+      // documented exemption above it. See useTapPick for why pointerup is
+      // the one that matters on a phone.
+      onPointerUp={tap.onPointerUp}
+      onClick={tap.onClick}
     >
       <span className="navsearch-row-icon" aria-hidden="true">
         {row.tab.icon ?? fallbackTabIcon(row.tab.tabId)}
@@ -194,6 +242,7 @@ export function OutputResult({
 }) {
   const { output, field, range } = match;
   const lapsed = output.kind === 'artifact' && output.expired === true;
+  const tap = useTapPick(onPick);
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: same combobox keyboard path as the rows above.
     <div
@@ -206,7 +255,12 @@ export function OutputResult({
       data-cursor={selected ? 'true' : undefined}
       data-kind={output.kind}
       onMouseMove={onHover}
-      onClick={onPick}
+      // Spelled out rather than spread: a spread hides `onClick` from the
+      // a11y lint, which would quietly evade the rule instead of keeping the
+      // documented exemption above it. See useTapPick for why pointerup is
+      // the one that matters on a phone.
+      onPointerUp={tap.onPointerUp}
+      onClick={tap.onClick}
     >
       <span className="navsearch-row-icon" aria-hidden="true">
         {output.kind === 'app' ? '▦' : '◈'}

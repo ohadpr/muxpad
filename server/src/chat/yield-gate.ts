@@ -327,8 +327,8 @@ const WORK_IN_FLIGHT = new RegExp(
 function progressRatio(text: string): boolean {
   const num = (s: string) => Number(s.replace(/,/g, ''));
   for (const m of text.matchAll(/(\d[\d,]*)\s*\/\s*(\d[\d,]*)\b([^.\n]{0,60})/g)) {
-    const a = num(m[1] ?? ''),
-      b = num(m[2] ?? '');
+    const a = num(m[1] ?? '');
+    const b = num(m[2] ?? '');
     if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
     // A month/day pair is a date, not progress. 11/27, 3/4, 12/31.
     if (a <= 12 && b <= 31) continue;

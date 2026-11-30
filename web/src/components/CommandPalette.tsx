@@ -327,24 +327,23 @@ export function ChatSearch({
         role="listbox"
         tabIndex={-1}
         aria-label="Search results"
-        // ─── THE PRESS MUST NOT MOVE FOCUS OFF THE INPUT ─────────────────
+        // ─── THE PRESS SHOULD NOT MOVE FOCUS OFF THE INPUT ────────────────
         //
-        // "Search results don't even respond, can't click them" — on the
-        // phone, where the keyboard is up because you just typed the query.
+        // Keeps the caret in the combobox, so the keyboard stays up and
+        // keyboard navigation still works after a press. Worth having.
         //
-        // A press on a row would otherwise take focus off the combobox (the
-        // rows are `tabIndex=-1`, so focus goes to the nearest focusable
-        // thing or to the body). On iOS that focus change IS the keyboard
-        // dismissing, and the tap is spent doing it instead of picking the
-        // row. The dismissal then relayouts the list — the results reserve
-        // `--chat-keyboard-inset` at their foot — so the row you aimed at has
-        // moved by the time you tap again.
+        // IT IS NOT, HOWEVER, WHAT MAKES A ROW PICKABLE ON A PHONE, and this
+        // comment used to claim it was — written against "Search results
+        // don't even respond, can't click them" and reported again
+        // afterwards, because a fix on the wrong event does not hold.
         //
-        // Refusing the default here is what every combobox does, and it is
-        // the whole reason this never showed on a desktop: there, losing
-        // focus costs nothing visible. It does NOT refuse the click; the row
-        // still picks, and keyboard navigation keeps working afterwards
-        // because the caret never left the field.
+        // On iOS the mouse events are SYNTHESISED AFTER `touchend`. By the
+        // time `mousedown` arrives, Safari has already decided to spend the
+        // tap dismissing the keyboard, and when it does the row receives no
+        // `click` at all. Nothing refused here can reach back and change
+        // that. Activation that survives it lives on the rows themselves —
+        // see `useTapPick` in NavSearch.tsx, which picks on `pointerup` for a
+        // non-mouse pointer.
         onMouseDown={(e) => e.preventDefault()}
       >
         {/* The placeholder is for an empty query with NOTHING to show — a
