@@ -117,7 +117,25 @@ export class Broker {
     this.now = () => {
       const value = now();
       const elapsedValue = elapsed();
-      if (value < this.lastClock || elapsedValue < this.lastElapsed) {
+      // ── ONLY THE MONOTONIC CLOCK MAY CONDEMN EVERY GRANT ──────────────
+      //
+      // This read `value < this.lastClock || elapsedValue < this.lastElapsed`,
+      // so an ordinary backwards step of the WALL clock — an NTP slew, a
+      // sleep/wake, a manual time change — cleared every grant on the machine.
+      // Reported as: "when i approve and say '1hr' i dont want to see any more
+      // approval requests."
+      //
+      // The intent is right and the wall-clock half of it was redundant. Every
+      // grant carries TWO deadlines and `activeGrants` enforces both:
+      // `expires` against this clock and `elapsedExpires` against `elapsed`,
+      // which is `process.hrtime.bigint()` and cannot go backwards. So winding
+      // the wall clock back cannot buy a grant one extra second — the
+      // monotonic deadline still ends it on time. The clear bought no safety
+      // and cost every standing approval, for one backwards millisecond.
+      //
+      // The monotonic half stays: a counter that cannot go backwards going
+      // backwards is genuinely anomalous, and nothing else guards it.
+      if (elapsedValue < this.lastElapsed) {
         this.grants.clear();
         this.grantEpoch++;
       }

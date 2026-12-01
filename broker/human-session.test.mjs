@@ -596,7 +596,29 @@ test('initial dispatch fails closed when persistence crosses request or session 
   }
 });
 
-test('backward clock correction invalidates timed authority', async () => {
+/**
+ * A BACKWARD WALL-CLOCK CORRECTION NO LONGER INVALIDATES TIMED AUTHORITY.
+ *
+ * This asserted the opposite, and the behaviour it pinned was the reason for:
+ * "when i approve and say '1hr' i dont want to see any more approval
+ * requests." `advance(-1)` moves the WALL clock back one millisecond and
+ * leaves `elapsed` alone — an NTP slew, a sleep/wake, a manual time change —
+ * and every grant on the machine was cleared.
+ *
+ * The protection was real and redundant. A grant carries two deadlines and
+ * `activeGrants` enforces both: `expires` against the wall and
+ * `elapsedExpires` against `process.hrtime.bigint()`, which cannot go
+ * backwards. The test below this one already demonstrates which of the two
+ * does the work — it advances the wall by 300s and `elapsed` past the
+ * deadline, and the grant dies. Winding the wall clock back therefore cannot
+ * buy a grant one extra second, so clearing them bought no safety and cost
+ * the owner every standing approval.
+ *
+ * What it must still do is end the grant ON TIME, which is asserted here
+ * rather than merely assumed, and clear everything if the MONOTONIC counter
+ * ever goes backwards — see grant-clock.test.mjs.
+ */
+test('a backward wall-clock correction leaves timed authority intact', async () => {
   const f = fixture();
   f.pair();
   const r = await request(f);
@@ -607,10 +629,18 @@ test('backward clock correction invalidates timed authority', async () => {
   });
   f.advance(100);
   assert.equal(f.broker.listGrants().length, 1);
+
+  // The correction. The grant is still the owner's and still inside its hour.
   f.advance(-1);
-  assert.equal((await request(f)).state, 'pending');
+  assert.equal(f.broker.listGrants().length, 1, 'survived the correction');
+  assert.equal((await request(f)).state, 'complete', 'and is still spendable');
+
+  // …and it still ends when it was always going to end, by the monotonic
+  // deadline, with the wall clock wound a long way back.
+  f.advanceWall(-86_400_000);
+  f.advanceElapsed(600_001);
+  assert.equal((await request(f)).state, 'pending', 'expired on schedule');
   assert.equal(f.broker.listGrants().length, 0);
-  assert.equal(f.calls.length, 1);
 });
 
 test('automatic request cannot dispatch after its own expiry during persistence', async () => {
