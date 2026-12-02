@@ -171,7 +171,25 @@ export class PasskeyApproval {
   clock() {
     const wall = this.now(),
       elapsed = this.elapsed();
-    if (wall < this.lastWall || elapsed < this.lastElapsed) {
+    // ── ONLY THE MONOTONIC CLOCK MAY CONDEMN THE AUTHORITY ───────────────
+    //
+    // This read `wall < this.lastWall || elapsed < this.lastElapsed`, so an
+    // ordinary backwards step of the WALL clock — an NTP slew, a sleep/wake,
+    // a manual time change — ran `invalidateAuthority`, which clears the
+    // owners, the ceremonies AND every grant. In passkey-inline mode the
+    // owners map IS the approval session, so "until I revoke it" was revoked
+    // by a clock correction. Reported, repeatedly, as the dialog asking again
+    // moments after it had been answered.
+    //
+    // Redundant, like its twin in core.mjs: the very next line expires owners
+    // on `o.elapsedExpires <= elapsed`, and grants carry their own
+    // `elapsedExpires`. `elapsed` is monotonic, so winding the wall clock
+    // back cannot extend either one. The clear bought no safety and cost the
+    // owner their session.
+    //
+    // A backwards MONOTONIC counter is still fatal: nothing else guards that
+    // direction.
+    if (elapsed < this.lastElapsed) {
       this.invalidateAuthority();
       this.enrollment = null;
     }

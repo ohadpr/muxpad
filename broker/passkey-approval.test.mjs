@@ -182,6 +182,10 @@ function fixture() {
       wall += v;
       elapsed += v;
     },
+    /** The WALL clock alone — an NTP slew, a sleep/wake, a manual change. */
+    wallOnly(v) {
+      wall += v;
+    },
     elapsed(v) {
       elapsed += v;
     },
@@ -579,4 +583,52 @@ test('inline mode still refuses a scope that is not the request’s', async () =
   for (const bogus of ['msgvault-read-v1', 'slack-team-read-v1', 'anything'])
     await assert.rejects(f.options(r, '1h', 'approve', bogus), /Invalid approval scope/, bogus);
   assert.equal((await f.approve(r, '1h')).state, 'complete');
+});
+
+/**
+ * A CLOCK CORRECTION MUST NOT REVOKE THE OWNER'S SESSION.
+ *
+ * `#tick` cleared the authority — owners, ceremonies and every grant — if
+ * EITHER clock appeared to step backwards. In passkey-inline mode the owners
+ * map IS the approval session, so an ordinary backwards wall-clock step
+ * ("until I revoke it" still well inside its window) silently revoked it and
+ * the very next request asked again. Reported over and over as the dialog
+ * re-asking moments after being answered; nothing covered it, which is how it
+ * survived.
+ *
+ * It is redundant as well as costly: owners expire on `elapsedExpires` and
+ * grants carry their own, and `elapsed` is monotonic — so winding the wall
+ * clock back cannot extend either. The monotonic direction is still fatal,
+ * because nothing else guards it.
+ */
+test('a backward wall-clock correction leaves the owner session alive', async () => {
+  const f = fixture();
+  const r = await f.request();
+  await f.approve(r, '1h');
+  const before = f.broker.passkeys.owners.size;
+  assert.ok(before > 0, 'enrolled');
+  const epoch = f.broker.passkeys.epoch;
+
+  f.wallOnly(-1);
+  f.elapsed(5);
+  // `#tick` runs inside the passkey surface, so touch it the way a real
+  // request does rather than poking the broker's clock.
+  await f.request();
+
+  assert.equal(f.broker.passkeys.owners.size, before, 'owners survived');
+  assert.equal(f.broker.passkeys.epoch, epoch, 'authority not invalidated');
+});
+
+test('a backward MONOTONIC counter still clears the authority', async () => {
+  const f = fixture();
+  const r = await f.request();
+  await f.approve(r, '1h');
+  assert.ok(f.broker.passkeys.owners.size > 0);
+  const epoch = f.broker.passkeys.epoch;
+
+  f.elapsed(-1);
+  await f.request();
+
+  assert.equal(f.broker.passkeys.owners.size, 0, 'cleared');
+  assert.ok(f.broker.passkeys.epoch > epoch, 'and the epoch moved');
 });
