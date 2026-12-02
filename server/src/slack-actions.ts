@@ -221,7 +221,24 @@ function detailFor(
   action?: string,
 ): string | null {
   if (state === 'declined') return 'You declined it';
-  if (state === 'sent') return savedIn(result);
+  if (state === 'sent') {
+    // ── THE ONE THING THE CARD DID NOT SAY ────────────────────────────────
+    //
+    // A `grantWarning` means the act went through but the DURATION you chose
+    // did not take, so the next request asks again. Nothing wrote it here, so
+    // the approval UI kept a dismissible banner above the composer alive for
+    // this single case — reported as "too many boxes talking about approvals,
+    // no need for the thing above the composer".
+    //
+    // It belongs on the card with every other outcome. Appended rather than
+    // replacing `savedIn`: where a draft landed is still the more useful half
+    // when both are known.
+    const where = savedIn(result);
+    const warn = typeof result.grantWarning === 'string' && result.grantWarning.trim();
+    if (!warn) return where;
+    const note = 'the duration you chose did not take, so this will ask again';
+    return where ? `${where} — ${note}` : `Done, but ${note}`;
+  }
   if (state === 'failed') {
     const why = typeof result.error === 'string' ? readable(result.error) : null;
     if (why) return why;

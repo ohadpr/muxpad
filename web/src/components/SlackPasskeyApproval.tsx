@@ -361,10 +361,12 @@ export function SlackPasskeyApproval({
       // `expired` is the same story; the card's detail says "The request
       // expired".
       //
-      // A grantWarning is the exception and the reason this banner survives
-      // at all: nothing writes it to the card, so dropping it here would
-      // lose the only statement that the duration you chose did not take.
-      if (result.grantWarning) setOutcome('Request finished; timed access was not granted.');
+      // …AND THE GRANT WARNING NOW GOES WHERE THE REST OF THEM GO. It used to
+      // be the one exception that kept this banner alive, because nothing
+      // wrote it to the card. `detailFor` does now (slack-actions.ts), so the
+      // card says "the duration you chose did not take, so this will ask
+      // again" and the composer keeps its space. Reported as "too many boxes
+      // talking about approvals, no need for the thing above the composer".
       const snapshot = await refresh();
       if (!live()) return;
       setStatus(snapshot.status);

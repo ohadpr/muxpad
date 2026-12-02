@@ -172,9 +172,12 @@ it.each([
  * there's a card above about the connection attempt that also shows failure,
  * I don't need this."
  *
- * A grantWarning is why the banner still exists: nothing writes it to the
- * card, so dropping it here would lose the only statement that the duration
- * you picked did not take effect.
+ * A grantWarning WAS why the banner still existed: nothing wrote it to the
+ * card, so dropping it would have lost the only statement that the duration
+ * you picked did not take effect. `detailFor` carries it now
+ * (server/src/slack-actions.ts), so the exception is gone and so is the
+ * banner — "too many boxes talking about approvals, no need for the thing
+ * above the composer".
  */
 it.each([{ state: 'failed' }, { state: 'expired' }])(
   'says nothing the card already says: %j',
@@ -186,13 +189,14 @@ it.each([{ state: 'failed' }, { state: 'expired' }])(
   },
 );
 
-it('still announces a duration that did not take — the card never carries it', async () => {
+it('says nothing for a duration that did not take either — the card carries it now', async () => {
+  // The last case that kept the banner. The statement is not lost: the card's
+  // detail reads "the duration you chose did not take, so this will ask
+  // again" — see detailFor in server/src/slack-actions.ts.
   result = { ...result, state: 'complete', grantWarning: 'expired owner' };
   await render();
   await click('Approve');
-  expect(host.querySelector('output.slack-passkey-inline')?.textContent).toMatch(
-    /timed access was not granted/i,
-  );
+  expect(host.querySelector('output.slack-passkey-inline')?.textContent ?? '').toBe('');
 });
 it('mismatched outcome closes but stays unresolved inline and never resubmits a decision', async () => {
   const api = vi.mocked(passkeyAPI).getMockImplementation()!;

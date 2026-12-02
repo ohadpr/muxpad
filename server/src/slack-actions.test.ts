@@ -530,6 +530,39 @@ describe('a failure a person can read', () => {
     expect(out.endsWith('…')).toBe(true);
   });
 
+  /**
+   * THE DURATION THAT DID NOT TAKE, ON THE CARD.
+   *
+   * A `grantWarning` means the act went through but the duration chosen did
+   * not, so the next request asks again. Nothing wrote it to a card, so the
+   * approval UI kept a dismissible banner above the composer alive for this
+   * one case — "too many boxes talking about approvals, no need for the thing
+   * above the composer". The banner is gone; this is where the statement
+   * lives now, so it must not quietly stop being written.
+   */
+  it('says on the card when the duration did not take', () => {
+    recordSlackAction(db, {
+      action: 'msgvault.draft-reply',
+      payload: { id: '1' },
+      pane,
+      result: { id: REQ, state: 'complete', grantWarning: 'expired owner' },
+    });
+    const card = store().listForPane(pane)[0];
+    expect(card?.detail).toMatch(/duration you chose did not take/i);
+    expect(card?.detail).toMatch(/ask again/i);
+  });
+
+  it('says nothing extra when the duration DID take', () => {
+    recordSlackAction(db, {
+      action: 'msgvault.draft-reply',
+      payload: { id: '1' },
+      pane,
+      result: { id: REQ, state: 'complete' },
+    });
+    const card = store().listForPane(pane)[0];
+    expect(card?.detail ?? '').not.toMatch(/did not take/i);
+  });
+
   it('keeps the content hash as a handle, out of the headline', () => {
     recordSlackAction(db, {
       action: 'msgvault.export-attachment',
