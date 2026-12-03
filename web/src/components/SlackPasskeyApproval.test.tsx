@@ -805,8 +805,11 @@ it('promises mail things for mail and Slack things for Slack', async () => {
   await render();
   await pickADuration();
   expect(shown()).toContain('search and read your mail');
-  expect(shown()).toContain('Drafting is never covered by a duration');
-  expect(shown()).toContain('nothing here can send');
+  // A duration covers the draft verbs too — timedReadOnly is false for
+  // msgvault and timedGrants is unset — so the dialog says so. It used to
+  // claim the opposite.
+  expect(shown()).toContain('create, edit and delete drafts without asking again');
+  expect(shown()).toContain('Nothing here can send');
   // The Slack sentence must not appear on an archive request.
   expect(shown()).not.toContain('Slack workspace');
 });

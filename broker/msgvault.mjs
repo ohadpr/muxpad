@@ -436,8 +436,20 @@ const SPEC = {
    *
    * A draft puts text an agent wrote into the owner's mailbox, under their
    * name, where it sits next to things they wrote themselves. That is worth
-   * a dialog of its own every time, and it gets one: `writeActions` is not in
-   * `readScope`, and core.mjs offers a duration only for the read scope.
+   * ── AND A DURATION DOES COVER THEM, WHICH THIS USED TO DENY ──────────
+   *
+   * It said: "a dialog of its own every time, and it gets one — `writeActions`
+   * is not in `readScope`, and core.mjs offers a duration only for the read
+   * scope." Read the code it names: `timedScope` returns `readScope` only when
+   * `timedReadOnly` is set or the owner's `timedGrants` switch says `read`.
+   * msgvault's capability has `timedReadOnly: false` and the installed config
+   * sets no `timedGrants`, so a duration grants the FULL scope — the draft
+   * verbs included.
+   *
+   * That is the behaviour the owner asked for: "CRUD for drafts should fall
+   * under the blanket msgvault approval, these are just drafts they are not
+   * sent automatically." The bug was two comments and an approval dialog
+   * telling him the opposite, which is the worst place to be wrong.
    *
    * IT CANNOT SEND. muxpad asks for no send verb and the grant carries no
    * send permission — the agent-token permissions are search.read,

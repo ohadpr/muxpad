@@ -67,7 +67,21 @@ const scopeCopy = (variant: ScopeVariant, slack: boolean): string => {
     return 'This call only. Nothing is remembered, and the next request asks again.';
   const covers = slack
     ? 'All agents can read, search, send, edit, delete, react, open DMs and upload files in this Slack workspace.'
-    : 'All agents on this machine can search and read your mail. Drafting is never covered by a duration — each draft is approved on its own, with its text in front of you — and nothing here can send.';
+    : // ── THIS SAID THE OPPOSITE, AND IT WAS A DIALOG SAYING IT ──────────
+      //
+      // "Drafting is never covered by a duration — each draft is approved on
+      // its own, with its text in front of you." Neither half was true of the
+      // running broker: `timedReadOnly` is false for msgvault and the owner's
+      // `timedGrants` switch is unset, so `timedScope` returns the FULL scope
+      // and a duration covers the draft verbs along with the reads.
+      //
+      // The behaviour is what the owner asked for — "CRUD for drafts should
+      // fall under the blanket msgvault approval, these are just drafts they
+      // are not sent automatically" — so the copy is what was wrong. A
+      // sentence on an approval dialog that overstates what you are NOT
+      // agreeing to is worse than a blunt one: it is the sentence someone
+      // reads instead of thinking about it.
+      'All agents on this machine can search and read your mail, and create, edit and delete drafts without asking again. Nothing here can send: the grant carries no send permission at all.';
   const ends =
     variant === 'until-revoked'
       ? ' Ends when you revoke it in Settings, when the broker restarts, or when this approval session expires — it is not stored on disk.'

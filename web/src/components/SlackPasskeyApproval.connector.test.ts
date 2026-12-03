@@ -118,13 +118,20 @@ describe('the card describes the grant it is actually making', () => {
     expect(CODE).toMatch(/scopeCopy\(key, connectorOf\(request\.action\) === SLACK\)/);
     expect(CODE).toMatch(/All agents can read/);
     expect(CODE).toMatch(/search and read your mail/);
-    // Drafting exists now, so "cannot draft" would be false. What a DURATION
-    // covers is still reading only, and the sentence has to say which of the
-    // two it is promising — a timed grant that silently covered writing into
-    // the mailbox is exactly the thing `timedReadOnly` prevents in the
-    // broker, and this is the same promise in the owner's language.
-    expect(CODE).toMatch(/Drafting is never covered by a duration/);
-    expect(CODE).toMatch(/nothing here can send/);
+    // THIS PINNED A FALSE PROMISE. It asserted "Drafting is never covered by
+    // a duration", on the reasoning that `timedReadOnly` keeps a timed grant
+    // read-only — and `timedReadOnly` is FALSE for msgvault, with the owner's
+    // `timedGrants` switch unset, so timedScope returns the full scope and a
+    // duration does cover the draft verbs.
+    //
+    // The behaviour is the one that was asked for ("CRUD for drafts should
+    // fall under the blanket msgvault approval"). So the copy had to change,
+    // and this test with it: it was pinning the sentence rather than the
+    // truth of it, which is how a dialog came to overstate what you were not
+    // agreeing to.
+    expect(CODE).not.toMatch(/never covered by a duration/);
+    expect(CODE).toMatch(/create, edit and delete drafts without asking again/);
+    expect(CODE).toMatch(/Nothing here can send/);
     expect(CODE).not.toMatch(/cannot send, draft or change anything/);
   });
 
