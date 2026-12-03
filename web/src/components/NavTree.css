@@ -1729,7 +1729,6 @@
 /* Each THEME draws its own working mark over this one: StatusMark.css, "EVERY
    THEME'S OWN WORKING". This cut ring is the fallback for a document with no
    theme set; riso's two-dot override that lived here went with it. */
-.navtree-mark[data-state="ready"],
 .navtree-mark[data-state="blocked"],
 .navtree-mark[data-state="dead"] {
   display: inline-flex;
@@ -1740,8 +1739,24 @@
   font-weight: 700;
   line-height: 1;
 }
+/* ── UNREAD IS A FILLED DISC, NOT A TICK ────────────────────────────────
+   It was `✓` in this hue, on the rows that have something waiting — against
+   its own title, "Unread reply in this chat". A green tick is the universal
+   mark for HANDLED, so the loudest thing on an unread row was saying there
+   was nothing to do there. Reported as "read/unread status not visually
+   clear/differentiated enough".
+   Painted rather than set as a `●` glyph so it is the SAME disc StatusMark
+   draws, at a size this rule owns instead of one the font picks. The base
+   .navtree-mark box is already 10px and round, so this is the fill alone. */
 .navtree-mark[data-state="ready"] {
+  /* `color` AND `background: currentColor`, not background alone. The disc is
+     a graphic, so painting it directly was the obvious way — and it dropped
+     this mark out of the per-theme contrast sweep, which looks the hue up on
+     the `color` property and failed 22 checks with "declares no colour". That
+     sweep is the only thing measuring this mark against ten rail backgrounds,
+     and a mark it cannot see is a mark nobody is checking. */
   color: var(--status-ready);
+  background: currentColor;
 }
 .navtree-mark[data-state="blocked"] {
   color: var(--status-blocked);

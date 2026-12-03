@@ -2061,8 +2061,28 @@ export function groupChats(tabs: Tab[]): {
 
 /** This row's own state, separate from the child-count pill. Idle renders
  * nothing; running is the only animated mark. Settled states have distinct
- * shapes (unread ✓, needs input !, stopped ×), so color is not the legend.
- * Keep this outside the chat link so status updates do not rename that link. */
+ * shapes (unread a filled dot, needs input !, stopped ×), so color is not the
+ * legend. Keep this outside the chat link so status updates do not rename it.
+ *
+ * ── THE UNREAD MARK WAS A TICK, WHICH MEANS THE OPPOSITE ────────────────
+ *
+ * Reported as "read/unread status not visually clear/differentiated enough",
+ * with a screenshot of the rail. Weight is half the answer, but the louder
+ * problem is in it: `ready` drew `✓`, in green, on exactly the rows that have
+ * something waiting for you — and its own title is "Unread reply in this
+ * chat". A green tick is the universal mark for HANDLED. So the biggest,
+ * most saturated thing on an unread row was telling your eye there was
+ * nothing to do there, and the bold name had to argue with it.
+ *
+ * It is a filled dot now, which is what every other surface in muxpad
+ * already uses for this exact state: StatusMark draws `ready` as a filled
+ * disc, the swipe tray's Unread action is ●, and so is the chat header's
+ * mark-unread button. One idea, one shape, four places.
+ *
+ * Painted by CSS on the mark's own 10px round box rather than set as a glyph:
+ * a `●` character is sized by the font and would not match the disc the rest
+ * of the chrome draws. `blocked` and `dead` keep their glyphs, so the three
+ * settled states still differ in SHAPE and not only in hue. */
 function RowMark({ status, className }: { status: PaneStatus | undefined; className?: string }) {
   const s = status ?? 'idle';
   // A genuinely absent element, not an empty one: the grid's last track is
@@ -2081,7 +2101,8 @@ function RowMark({ status, className }: { status: PaneStatus | undefined; classN
         ? { role: 'img' as const, 'aria-label': MARK_TITLES[s] }
         : { 'aria-hidden': 'true' as const })}
     >
-      {s === 'ready' ? '✓' : s === 'blocked' ? '!' : s === 'dead' ? '×' : null}
+      {/* `ready` draws no glyph — the CSS paints the disc. */}
+      {s === 'blocked' ? '!' : s === 'dead' ? '×' : null}
     </span>
   );
 }
