@@ -2564,6 +2564,24 @@
 /* Unread = "done, unreviewed" — an agent finished a turn here while you weren't
    looking, or you marked it. A BOLD name, like unread mail: orthogonal to the
    red attention dot and the active pill, and the ONE thing weight now means. */
+/* ── AND A WASH ACROSS THE WHOLE ROW ──────────────────────────────────────
+   Reported twice: "I can't tell the difference", then "the sidebar STILL
+   shows unread chats in font/weight very similar to regular chats" — after
+   the weight step widened to 450/700 and the mark column gained a dot.
+   Both of those sit at the EDGES of a row: a stroke weight you have to
+   compare against a neighbour, and a 10px disc at the far right, away from
+   the names the eye actually scans down. Neither survives twenty rows read
+   at a glance.
+   This one is the row itself. A low-alpha accent wash is Mail's and Gmail's
+   answer to the same list, it cannot be missed, and — the reason it is
+   available here at all — it changes no TEXT colour, so the contrast rule
+   that took the colour channel away does not reach it.
+   8%: enough to read as a band, light enough that the SELECTED row (a near
+   solid fill) still wins outright, which matters because a row can be both.
+   One rule, both surfaces: the selector names the row, not the variant. */
+.navtree-tab-row[data-unread="true"]:not([data-active="true"]) {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
 .navtree-tab-row[data-unread="true"] .navtree-name-text,
 /* ── AND A CHAT THAT IS STILL GOING ───────────────────────────────────────
    Same weight, deliberately, rather than a third treatment. The question the
