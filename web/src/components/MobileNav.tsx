@@ -609,13 +609,15 @@ function MarkUnreadAndLeave({
         actions.setUnread(tab, true);
       }}
     >
-      {/* The status rail's filled disc is `ready` — "finished, waiting for
-          you" — which is the state this produces, and it is the same glyph
-          the swipe tray's Unread action uses. One idea, one shape. */}
-      <span className="mobile-chat-unread-glyph" aria-hidden="true">
-        ●
-      </span>
-      <span className="mobile-chat-unread-label">Unread</span>
+      {/* ── WORDS, NO GLYPH ────────────────────────────────────────────
+          It carried the rail's filled disc, to match the swipe tray's Unread
+          action. At this size, beside text, on a coloured bar, the dot did
+          not read as that idea — it read as a stray mark, and the pill it
+          sat in read as a badge rather than as a control. A nav bar's
+          buttons are words.
+          "Mark unread" rather than "Unread" because the bare noun is also
+          how a STATE would be labelled, and this is a verb. */}
+      Mark unread
     </button>
   );
 }

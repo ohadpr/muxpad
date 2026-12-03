@@ -80,9 +80,9 @@ describe('the chat header’s Unread button', () => {
     const b = button();
     expect(b).toBeTruthy();
     expect(b?.getAttribute('aria-label')).toBe('Mark Kalshi unread and go back');
-    // Labelled, not a bare glyph: it is the one control on this bar whose
-    // effect is not undone by pressing it again.
-    expect(b?.textContent).toContain('Unread');
+    // Words, not a glyph, and a VERB: the bare noun "Unread" is also how a
+    // state would be labelled, and this is something you do.
+    expect(b?.textContent?.trim()).toBe('Mark unread');
   });
 
   it('LEAVES FIRST, then marks — the other order races the seen-ack', () => {

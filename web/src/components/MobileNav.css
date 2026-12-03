@@ -680,35 +680,31 @@
 .mobile-chat-unread {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
   flex: 0 0 auto;
   margin-left: auto;
   /* The hit box is the 44px row's full height; the ink inside it is small. */
   align-self: stretch;
-  /* ── LOUD ENOUGH TO BE FOUND AT THE MOMENT OF LEAVING ──────────────
-     It shipped as dim 13px text beside the settings gear, and the owner had
-     to ask where it was — which is the only review that counts for a control
-     whose whole job is to be there when you decide to leave.
-     Full ink and a hairline pill: it reads as the second EXIT next to Back,
-     which is what it is, rather than as a caption on the title bar. It is
-     not accent-coloured — the accent is for the thing you came to do, and
-     this is the quieter of two ways out. */
-  margin-block: 7px;
-  padding: 0 11px;
-  border: 1px solid var(--rail-border, var(--border));
-  border-radius: 999px;
+  /* ── A BAR BUTTON, WHICH IS WORDS ─────────────────────────────────────
+     Three goes at this. Dim 13px text beside the gear, which the owner could
+     not find; then full ink in a hairline pill, which he could find and
+     which "looks like crap" — a bordered chip on a coloured bar reads as a
+     BADGE, something the title is wearing, rather than as the second way
+     out of the screen.
+     So: the platform's own idiom. A navigation bar's buttons are plain words
+     in the bar's ink, no border and no fill, sized to be read at a glance —
+     which is what Back already is at the other end of the same bar. The
+     weight is 600 against the title's 700, so the chat's name still wins. */
+  padding: 0 12px 0 8px;
+  border: 0;
   background: none;
   color: var(--rail-ink, var(--fg));
   font: inherit;
-  font-size: 0.875rem;
+  font-size: 0.9375rem;
   font-weight: 600;
+  white-space: nowrap;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
 .mobile-chat-unread:active {
-  background: var(--rail-hover, var(--bg-hover));
-}
-.mobile-chat-unread-glyph {
-  font-size: 0.625rem;
-  line-height: 1;
+  opacity: 0.55;
 }
