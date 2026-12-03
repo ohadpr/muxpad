@@ -615,9 +615,10 @@ function MarkUnreadAndLeave({
           not read as that idea — it read as a stray mark, and the pill it
           sat in read as a badge rather than as a control. A nav bar's
           buttons are words.
-          "Mark unread" rather than "Unread" because the bare noun is also
-          how a STATE would be labelled, and this is a verb. */}
-      Mark unread
+          Small: it sits on the title's row and must not out-weigh the chat's
+          own name. "Mark unread" was 127px against a 78px name — the control
+          shouting over the thing it is attached to. */}
+      Unread
     </button>
   );
 }

@@ -691,15 +691,19 @@
      BADGE, something the title is wearing, rather than as the second way
      out of the screen.
      So: the platform's own idiom. A navigation bar's buttons are plain words
-     in the bar's ink, no border and no fill, sized to be read at a glance —
-     which is what Back already is at the other end of the same bar. The
-     weight is 600 against the title's 700, so the chat's name still wins. */
-  padding: 0 12px 0 8px;
+     in the bar's ink, no border and no fill — which is what Back already is
+     at the other end of the same bar.
+     AND SMALL. At 15px it measured 127px against a 78px chat name: the
+     control shouting over the thing it is attached to. 13px and one word
+     halves it. What made the first attempt impossible to find was that it
+     was DIM, not that it was small — so this keeps full ink and gives the
+     size back. */
+  padding: 0 11px 0 7px;
   border: 0;
   background: none;
   color: var(--rail-ink, var(--fg));
   font: inherit;
-  font-size: 0.9375rem;
+  font-size: 0.8125rem;
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;

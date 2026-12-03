@@ -80,9 +80,10 @@ describe('the chat header’s Unread button', () => {
     const b = button();
     expect(b).toBeTruthy();
     expect(b?.getAttribute('aria-label')).toBe('Mark Kalshi unread and go back');
-    // Words, not a glyph, and a VERB: the bare noun "Unread" is also how a
-    // state would be labelled, and this is something you do.
-    expect(b?.textContent?.trim()).toBe('Mark unread');
+    // Words, not a glyph — and ONE word: it shares the title's row, so it
+    // must not out-measure the chat's own name. The aria-label carries the
+    // verb ("Mark … unread and go back"); the face does not have room for it.
+    expect(b?.textContent?.trim()).toBe('Unread');
   });
 
   it('LEAVES FIRST, then marks — the other order races the seen-ack', () => {
