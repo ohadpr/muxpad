@@ -28,6 +28,10 @@ export type CronOnContext = z.infer<typeof CronOnContextSchema>;
 
 export const CronSchema = z.object({
   id: z.string(),
+  // team-muxpad: who owns this row (users.id; null = team-shared) and whether
+  // the team can see it. Optional so an upstream server's rows still parse.
+  owner_id: z.string().nullable().optional(),
+  visibility: z.enum(['team', 'private']).optional(),
   name: z.string(),
   /** Five-field cron expression (a friendly grammar compiles down to this). */
   schedule: z.string(),

@@ -4,6 +4,7 @@ import type { MiddlewareHandler } from 'hono';
 import { apiCredential, isExempt } from '../api-auth.js';
 import { verifyPaneKey } from '../pane-key.js';
 import { type UserRow, UserStore } from './UserStore.js';
+import { runAs } from './actor.js';
 
 /**
  * WHO IS CALLING — team edition (milestone 3).
@@ -204,7 +205,8 @@ export function teamAuth(deps: { db: Database.Database }): MiddlewareHandler {
     const get: HeaderGet = (n) => c.req.raw.headers.get(n);
     const p = resolvePrincipal(get, { db: deps.db });
     byRequest.set(c.req.raw, p);
-    if (p) return next();
+    // Everything downstream (store creates, deep helpers) can ask who this is.
+    if (p) return runAs(p, () => next());
     const path = new URL(c.req.url).pathname;
     if (isExempt(path)) return next();
     return c.json(

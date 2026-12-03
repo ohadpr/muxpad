@@ -139,3 +139,57 @@ exercised here).
 header trust on loopback is acceptable under the shared-account decision, with
 `MUXPAD_AUTH_PROXY_SECRET` as optional hardening; `MUXPAD_API_AUTH` (shared
 secret gate) is skipped when team auth is on, since it would refuse browsers.
+
+---
+
+## M4 — Owner + visibility on everything; filtered broadcasts
+
+**What changed**
+
+- Team schema v2: `owner_id` on workspaces, tabs, crons and apps; `visibility`
+  (`team` default | `private`) on workspaces, tabs and crons. Panes, agent
+  sessions and tasks inherit from their tab, so there are no extra columns.
+  (Schema v3, the `audit_log` and `approvals` tables, landed in the same file
+  ahead of M5/M6 and is unused until then.)
+- `team/actor.ts`: an AsyncLocalStorage "who is acting", set by the auth
+  middleware and by cron fires. Store `create`s stamp `owner_id` from it. A
+  child chat of a private chat is private, and a private cron's fires are
+  private.
+- `team/access.ts` holds one rule: **see** = system, admin, owner, or team-visible
+  (a tab is private if it OR its workspace is); **act** = system, admin, owner,
+  or an unowned row. Enforced in three places:
+  - `team/guard.ts`: URL-pattern middleware on `/api/*` for tabs, panes,
+    agent sessions, workspaces, crons, apps and nodes. A hidden row is 404; a
+    read-only row is 403 for mutations. `/seen` and `/unread` stay allowed for
+    viewers.
+  - `team/list-filter.ts` drops private rows from every JSON list response.
+  - `team/event-filter.ts` filters `/ws/events` and SSE per socket. A tab that
+    turns private becomes `tab.removed` for anyone who can no longer see it.
+- WebSockets: a chat socket on an unseeable pane is refused; a viewer's chat
+  socket is read-only (sends answer `read-only`); a viewer's terminal socket
+  drops all input (`proxyAttach` `readOnly`); the agent-runner socket refuses
+  people.
+- `PUT /api/tabs/:id/visibility` (it cascades to sub-chats, and claims an
+  unowned tab), `PUT /api/workspaces/:id/visibility`,
+  `PUT /api/crons/:ref/visibility`, and `GET /api/team/access/tab/:id`.
+- Web: a teammate's chat shows "Read-only — Ana's chat" and hides the
+  composer. The sidebar menu has "Make private" / "Share with team".
+
+**Verified**: `team/visibility.test.ts` (10 cases through the real app with
+three users: stamping, private sub-chats/cron fires, 404 vs 403, list
+filtering, event filtering incl. the removed-on-hide case, visibility cascade,
+admin override). Typecheck clean. Server unit project (245 files / 4,142 tests),
+web suite (252 files / 4,223 tests) and the serial project (41 files) are green.
+The one serial failure was a transform error from an M5 file that was
+mid-edit; it passed on rerun.
+
+**Left / known**: no lock icon for private tabs in the sidebar yet; no CLI verb
+for visibility (use the menu or `PUT …/visibility`). Rows created before M4
+have `owner_id = NULL`. Anyone can act on them until someone claims them;
+"Make private" claims a row for whoever runs it. `apps` have an owner but no
+visibility (DECISIONS: apps are tailnet-private anyway).
+
+**Assumptions**: watchers can still mark a chat seen/unread (that is their own
+state); admin = see and act on everything (the "admin override"). In
+`MUXPAD_AUTH_MODE=off` everything behaves as before, because every caller is
+the system.

@@ -4090,3 +4090,14 @@
   font-size: 0.75rem;
   line-height: 1.35;
 }
+
+/* team-muxpad: a teammate's chat — the composer is replaced by this line. */
+.chat-readonly {
+  padding: 10px 14px;
+  font-size: 0.8125rem;
+  opacity: 0.75;
+  border-top: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+}
+.chat-composer[hidden] {
+  display: none !important;
+}

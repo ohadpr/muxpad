@@ -16,6 +16,7 @@ import { nextCronLabel, railCronLabel } from '../lib/next-cron-label';
 import { noticeFromError } from '../lib/notice-store';
 import { useRailView } from '../lib/rail-view';
 import { activeAge } from '../lib/short-age';
+import { setTabVisibility } from '../lib/tab-access';
 import { useChatCorpus } from '../lib/use-all-chats';
 import { PreviewList } from './ChatPreviewList';
 
@@ -2312,6 +2313,11 @@ function TabRow({
       : { label: 'Mark as unread', onSelect: () => onSetUnread(true) },
     { label: 'Change icon…', onSelect: () => setPicker({ x: at.x, y: at.y }) },
     { label: 'Rename', onSelect: () => setEditing({ kind: 'tab', id: tab.id }) },
+    // team-muxpad: team-visible by default; the owner (or an admin) can hide
+    // a chat from the team. The server refuses anyone else with a 403.
+    tab.visibility === 'private'
+      ? { label: 'Share with team', onSelect: () => void setTabVisibility(tab.id, 'team') }
+      : { label: 'Make private', onSelect: () => void setTabVisibility(tab.id, 'private') },
     // "New pane" only for a tab that takes panes (terminals, web views, an
     // empty tab). A chat's second pane was never a second chat — no parent, no
     // ── "Another chat here" IS GONE, AND SO IS THE SPLIT ──────────────────

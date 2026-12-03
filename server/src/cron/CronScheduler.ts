@@ -1,17 +1,3 @@
-// The tick. ONE `setInterval` over PERSISTED state — never N in-memory timers.
-//
-// That choice is the whole feature: `crons.next_due_at` lives in SQLite, so a
-// server restart (which the dev loop does constantly) neither loses a schedule
-// nor drifts it, and a laptop that was asleep can be told what it missed. In-
-// memory timers can do neither, which is exactly why the harnesses' own crons
-// can't either (docs/plans/2026-08-14-muxpad-cron.md §1).
-//
-// Everything below is policy on top of ONE injection primitive: `submitSend`.
-// There is deliberately no second path into a session — the queue's durability,
-// its one-message-per-turn drain, its restart-safety and its 200-message bound
-// are all inherited for free, and its return value is the ONLY honest answer to
-// "did that land?". Ignoring that return value would rebuild silent failure one
-// layer up, which is the entire thing this replaces (§6 risk 1).
 import {
   type Cron,
   type CronMarker,
@@ -34,6 +20,23 @@ import { AgentQueueStore } from '../store/AgentQueueStore.js';
 import { PaneStore } from '../store/PaneStore.js';
 import { TabStore } from '../store/TabStore.js';
 import type { TabActivity } from '../tab-activity.js';
+// The tick. ONE `setInterval` over PERSISTED state — never N in-memory timers.
+//
+// That choice is the whole feature: `crons.next_due_at` lives in SQLite, so a
+// server restart (which the dev loop does constantly) neither loses a schedule
+// nor drifts it, and a laptop that was asleep can be told what it missed. In-
+// memory timers can do neither, which is exactly why the harnesses' own crons
+// can't either (docs/plans/2026-08-14-muxpad-cron.md §1).
+//
+// Everything below is policy on top of ONE injection primitive: `submitSend`.
+// There is deliberately no second path into a session — the queue's durability,
+// its one-message-per-turn drain, its restart-safety and its 200-message bound
+// are all inherited for free, and its return value is the ONLY honest answer to
+// "did that land?". Ignoring that return value would rebuild silent failure one
+// layer up, which is the entire thing this replaces (§6 risk 1).
+import { UserStore } from '../team/UserStore.js';
+import { runAs } from '../team/actor.js';
+import type { Principal } from '../team/identity.js';
 import { CronStore } from './CronStore.js';
 import { capturedResult } from './say-capture.js';
 import { firesDue } from './schedule.js';
@@ -492,9 +495,18 @@ export class CronScheduler {
       ...(cron.card ? { card: cron.card } : {}),
     };
     const text = renderCronMarker(marker, withWatchReading(cron.prompt, watched));
-    return cron.target_kind === 'new-tab'
-      ? this.fireNewTab(cron, text, now)
-      : this.firePane(cron, text, now, marker);
+    // team-muxpad: a fire acts AS the cron's owner, so the tab it opens is
+    // theirs (and audited as theirs). An unowned cron fires as the install.
+    const owner = cron.owner_id ? new UserStore(this.deps.db).get(cron.owner_id) : null;
+    const as: Principal = owner ? { kind: 'user', user: owner } : { kind: 'system' };
+    return runAs(
+      as,
+      () =>
+        cron.target_kind === 'new-tab'
+          ? this.fireNewTab(cron, text, now)
+          : this.firePane(cron, text, now, marker),
+      { privateByDefault: cron.visibility === 'private' },
+    );
   }
 
   private async firePane(

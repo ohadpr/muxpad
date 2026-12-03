@@ -1,13 +1,24 @@
 import type Database from 'better-sqlite3';
 import { Hono } from 'hono';
+import type { EventBus } from '../events.js';
+import { type PtydCache, decorateTab, decorateWorkspace } from '../ptyd-cache.js';
+import { TabStore } from '../store/TabStore.js';
+import { WorkspaceStore } from '../store/WorkspaceStore.js';
 import { UserStore } from './UserStore.js';
+import { canActOnTab, canSeeTab } from './access.js';
+import { actorUserId } from './actor.js';
 import { isAdmin, principalOf, principalUser, teamAuthConfig } from './identity.js';
+import { isVisibility } from './ownership.js';
 
 /**
  * `GET /api/me`, `GET /api/users`, `PATCH /api/users/:id` — the people part
  * of team-muxpad. Mounted under `/api`.
  */
-export function teamUserRoutes(deps: { db: Database.Database }): Hono {
+export function teamUserRoutes(deps: {
+  db: Database.Database;
+  events?: EventBus;
+  cache?: PtydCache;
+}): Hono {
   const app = new Hono();
   const users = new UserStore(deps.db);
 
@@ -26,6 +37,26 @@ export function teamUserRoutes(deps: { db: Database.Database }): Hono {
 
   app.get('/users', (c) => c.json({ users: users.list() }));
 
+  /**
+   * What the caller may do with one chat — the web UI's read-only switch.
+   * Answered by the server so the client never re-implements the rule.
+   */
+  app.get('/team/access/tab/:id', (c) => {
+    const p = principalOf(c);
+    const id = c.req.param('id');
+    if (!canSeeTab(deps.db, p, id)) return c.json({ error: { code: 'not_found' } }, 404);
+    const row = deps.db
+      .prepare('SELECT owner_id, visibility FROM tabs WHERE id = ? OR slug = ?')
+      .get(id, id) as { owner_id: string | null; visibility: string } | undefined;
+    const owner = row?.owner_id ? users.get(row.owner_id) : null;
+    return c.json({
+      canAct: canActOnTab(deps.db, p, id),
+      visibility: row?.visibility === 'private' ? 'private' : 'team',
+      owner: owner ? { id: owner.id, email: owner.email, name: owner.name } : null,
+      mine: !!owner && owner.id === principalUser(p)?.id,
+    });
+  });
+
   app.patch('/users/:id', async (c) => {
     if (!isAdmin(principalOf(c))) {
       return c.json({ error: { code: 'forbidden', message: 'admins only' } }, 403);
@@ -42,6 +73,70 @@ export function teamUserRoutes(deps: { db: Database.Database }): Hono {
     return row
       ? c.json(row)
       : c.json({ error: { code: 'not_found', message: 'no such user' } }, 404);
+  });
+
+  /**
+   * Team-visible ⇄ private (M4). The guard (guard.ts) has already checked
+   * that the caller owns the row or is an admin — the URL is `/tabs/:id/…`,
+   * `/workspaces/:id/…`, `/crons/:ref/…`, so it follows the same rule as
+   * every other write on those rows.
+   */
+  const readVisibility = async (c: { req: { json: () => Promise<unknown> } }) => {
+    const body = (await c.req.json().catch(() => null)) as { visibility?: unknown } | null;
+    return isVisibility(body?.visibility) ? body.visibility : null;
+  };
+  const bad = { error: { code: 'invalid_request', message: 'visibility must be team|private' } };
+  const missing = { error: { code: 'not_found', message: 'not found' } };
+
+  app.put('/tabs/:id/visibility', async (c) => {
+    const v = await readVisibility(c);
+    if (!v) return c.json(bad, 400);
+    const tabs = new TabStore(deps.db);
+    const tab = tabs.getById(c.req.param('id')) ?? tabs.getBySlug(c.req.param('id'));
+    if (!tab) return c.json(missing, 404);
+    // Claiming an unowned row by making it private: it must stay visible to SOMEONE.
+    deps.db
+      .prepare('UPDATE tabs SET visibility = ?, owner_id = COALESCE(owner_id, ?) WHERE id = ?')
+      .run(v, actorUserId(), tab.id);
+    // Sub-chats follow their parent: a private chat's workers are private.
+    deps.db.prepare('UPDATE tabs SET visibility = ? WHERE spawned_by = ?').run(v, tab.id);
+    const fresh = tabs.getById(tab.id);
+    if (fresh && deps.events && deps.cache) {
+      deps.events.emit({ type: 'tab.updated', tab: decorateTab(deps.cache, deps.db, fresh) });
+    }
+    return c.json({ id: tab.id, visibility: v });
+  });
+
+  app.put('/workspaces/:id/visibility', async (c) => {
+    const v = await readVisibility(c);
+    if (!v) return c.json(bad, 400);
+    const ws = new WorkspaceStore(deps.db);
+    const w = ws.getById(c.req.param('id')) ?? ws.getBySlug(c.req.param('id'));
+    if (!w) return c.json(missing, 404);
+    deps.db
+      .prepare(
+        'UPDATE workspaces SET visibility = ?, owner_id = COALESCE(owner_id, ?) WHERE id = ?',
+      )
+      .run(v, actorUserId(), w.id);
+    const fresh = ws.getById(w.id);
+    if (fresh && deps.events && deps.cache) {
+      deps.events.emit({
+        type: 'workspace.updated',
+        workspace: decorateWorkspace(deps.cache, deps.db, fresh),
+      });
+    }
+    return c.json({ id: w.id, visibility: v });
+  });
+
+  app.put('/crons/:ref/visibility', async (c) => {
+    const v = await readVisibility(c);
+    if (!v) return c.json(bad, 400);
+    const ref = c.req.param('ref');
+    const r = deps.db
+      .prepare('UPDATE crons SET visibility = ? WHERE id = ? OR name = ?')
+      .run(v, ref, ref);
+    if (!r.changes) return c.json(missing, 404);
+    return c.json({ ref, visibility: v });
   });
 
   return app;

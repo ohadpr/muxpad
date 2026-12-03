@@ -8,6 +8,7 @@ import {
 } from '@muxpad/shared';
 import type Database from 'better-sqlite3';
 import { applyModeToStartupCmd } from '../agent-modes.js';
+import { runTeamMigrations } from '../team/migrations.js';
 
 interface Migration {
   version: number;
@@ -2111,4 +2112,7 @@ export function runMigrations(db: Database.Database, opts?: { upTo?: number }): 
       db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(m.version);
     })();
   }
+  // team-muxpad's own track (team/migrations.ts) rides on every full run, so
+  // anything that builds the real schema gets the team columns too.
+  if (opts?.upTo === undefined) runTeamMigrations(db);
 }

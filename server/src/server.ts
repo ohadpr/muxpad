@@ -54,7 +54,10 @@ import { WorkspaceStore } from './store/WorkspaceStore.js';
 import type { TabActivity } from './tab-activity.js';
 import { clockSnapshot } from './tab-clock.js';
 import { orderedTabsForWorkspace } from './tab-list.js';
+import { installPaneOwnerResolver } from './team/access.js';
+import { teamGuard } from './team/guard.js';
 import { teamAuth, teamAuthConfig } from './team/identity.js';
+import { teamListFilter } from './team/list-filter.js';
 import { teamUserRoutes } from './team/routes.js';
 import type { VoiceSessionManager } from './voice/VoiceSessionManager.js';
 
@@ -295,7 +298,13 @@ export function createApp(deps: AppDeps): Hono {
   // supersedes the shared-secret gate below, which would refuse browsers
   // (team mode never hands them the install cookie). See team/identity.ts.
   app.use('*', teamAuth({ db: resolved.db }));
-  app.route('/api', teamUserRoutes({ db: resolved.db }));
+  // Owner + visibility (M4): read-only for non-owners, 404 for private rows.
+  installPaneOwnerResolver();
+  app.use('/api/*', teamGuard({ db: resolved.db }));
+  app.route(
+    '/api',
+    teamUserRoutes({ db: resolved.db, events: resolved.events, cache: resolved.cache }),
+  );
   if (authMode() !== 'off' && teamAuthConfig().mode !== 'proxy')
     app.use(
       '*',
@@ -325,6 +334,9 @@ export function createApp(deps: AppDeps): Hono {
   // including ones not yet written: the set of endpoints something polls is
   // not a list anybody maintains.
   app.use('/api/*', jsonCache());
+  // team-muxpad M4: drop private rows from list responses (inside the etag
+  // layer, so it filters plain JSON and the etag covers what was sent).
+  app.use('/api/*', teamListFilter({ db: resolved.db }));
   app.get('/api/health', (c) => c.json({ ok: true }));
   // Active-device heartbeat: the web app POSTs this while foregrounded and
   // interacted-with, so push notifications hold off while you're at a device.

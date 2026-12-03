@@ -1,0 +1,190 @@
+import type Database from 'better-sqlite3';
+import { UserStore } from './UserStore.js';
+import { type Principal, isAdmin, principalUser, setPaneUserResolver } from './identity.js';
+
+/**
+ * WHO MAY SEE AND WHO MAY ACT (milestone 4).
+ *
+ * The agreed rule (DECISIONS.md, Visibility): team-visible by default, opt out
+ * to private. Everyone can watch every chat/agent read-only; only the owner
+ * or an admin can send to, edit, stop or delete it.
+ *
+ *   see   system, admins, the owner, or anyone when the row is team-visible.
+ *         A tab is private when it OR its workspace is private.
+ *   act   system, admins, the owner, or anyone when the row has no owner
+ *         (rows from before the fork, or created by the install itself).
+ *
+ * "Private" hides a row from the team UI and API. It is not secrecy from the
+ * shared Linux account or from admins — see SETUP.md on the trust model.
+ */
+
+interface Owned {
+  owner_id: string | null;
+  visibility: string;
+}
+
+export interface Access {
+  /** null when the row does not exist — callers let the route 404. */
+  tab(id: string): (Owned & { workspace_id: string; ws_visibility: string }) | null;
+  paneTab(paneId: string): string | null;
+}
+
+export function accessReader(db: Database.Database): Access {
+  const tabQ = db.prepare(
+    `SELECT t.owner_id, t.visibility, t.workspace_id, COALESCE(w.visibility, 'team') AS ws_visibility
+       FROM tabs t LEFT JOIN workspaces w ON w.id = t.workspace_id
+      WHERE t.id = ? OR t.slug = ?`,
+  );
+  const paneQ = db.prepare('SELECT tab_id FROM panes WHERE id = ?');
+  return {
+    tab: (id) =>
+      (tabQ.get(id, id) as (Owned & { workspace_id: string; ws_visibility: string }) | undefined) ??
+      null,
+    paneTab: (paneId) => (paneQ.get(paneId) as { tab_id: string } | undefined)?.tab_id ?? null,
+  };
+}
+
+const uid = (p: Principal | null) => principalUser(p)?.id ?? null;
+
+function seeOwned(p: Principal | null, row: Owned, extraPrivate = false): boolean {
+  if (!p) return false;
+  if (p.kind === 'system' || isAdmin(p)) return true;
+  if (row.visibility !== 'private' && !extraPrivate) return true;
+  // A private row with no owner (should not happen) is admin-only.
+  return !!row.owner_id && row.owner_id === uid(p);
+}
+
+function actOwned(p: Principal | null, row: Owned): boolean {
+  if (!p) return false;
+  if (p.kind === 'system' || isAdmin(p)) return true;
+  if (!row.owner_id) return true;
+  return row.owner_id === uid(p);
+}
+
+export function canSeeTab(db: Database.Database, p: Principal | null, tabId: string): boolean {
+  const t = accessReader(db).tab(tabId);
+  if (!t) return true;
+  return seeOwned(p, t, t.ws_visibility === 'private' && !ownsWorkspace(db, p, t.workspace_id));
+}
+
+export function canActOnTab(db: Database.Database, p: Principal | null, tabId: string): boolean {
+  const t = accessReader(db).tab(tabId);
+  if (!t) return true;
+  return canSeeTab(db, p, tabId) && actOwned(p, t);
+}
+
+function ownsWorkspace(db: Database.Database, p: Principal | null, wsId: string): boolean {
+  const w = db.prepare('SELECT owner_id FROM workspaces WHERE id = ?').get(wsId) as
+    | { owner_id: string | null }
+    | undefined;
+  return !!w?.owner_id && w.owner_id === uid(p);
+}
+
+export function paneTabId(db: Database.Database, paneId: string): string | null {
+  return accessReader(db).paneTab(paneId);
+}
+
+export function canSeePane(db: Database.Database, p: Principal | null, paneId: string): boolean {
+  const tab = paneTabId(db, paneId);
+  return tab ? canSeeTab(db, p, tab) : true;
+}
+
+export function canActOnPane(db: Database.Database, p: Principal | null, paneId: string): boolean {
+  const tab = paneTabId(db, paneId);
+  return tab ? canActOnTab(db, p, tab) : true;
+}
+
+function workspaceRow(db: Database.Database, ref: string): Owned | null {
+  return (
+    (db
+      .prepare('SELECT owner_id, visibility FROM workspaces WHERE id = ? OR slug = ?')
+      .get(ref, ref) as Owned | undefined) ?? null
+  );
+}
+
+export function canSeeWorkspace(db: Database.Database, p: Principal | null, ref: string): boolean {
+  const w = workspaceRow(db, ref);
+  return w ? seeOwned(p, w) : true;
+}
+
+export function canActOnWorkspace(
+  db: Database.Database,
+  p: Principal | null,
+  ref: string,
+): boolean {
+  const w = workspaceRow(db, ref);
+  return w ? seeOwned(p, w) && actOwned(p, w) : true;
+}
+
+function cronRow(db: Database.Database, ref: string): Owned | null {
+  return (
+    (db.prepare('SELECT owner_id, visibility FROM crons WHERE id = ? OR name = ?').get(ref, ref) as
+      | Owned
+      | undefined) ?? null
+  );
+}
+
+export function canSeeCron(db: Database.Database, p: Principal | null, ref: string): boolean {
+  const c = cronRow(db, ref);
+  return c ? seeOwned(p, c) : true;
+}
+
+export function canActOnCron(db: Database.Database, p: Principal | null, ref: string): boolean {
+  const c = cronRow(db, ref);
+  return c ? seeOwned(p, c) && actOwned(p, c) : true;
+}
+
+export function canActOnApp(db: Database.Database, p: Principal | null, ref: string): boolean {
+  const a = db.prepare('SELECT owner_id FROM apps WHERE id = ? OR slug = ?').get(ref, ref) as
+    | { owner_id: string | null }
+    | undefined;
+  return a ? actOwned(p, { owner_id: a.owner_id, visibility: 'team' }) : true;
+}
+
+/** Bulk visibility for list filtering: one query, then a Set lookup per row. */
+export function visibleTabIds(db: Database.Database, p: Principal | null): (id: string) => boolean {
+  if (!p) return () => false;
+  if (p.kind === 'system' || isAdmin(p)) return () => true;
+  const me = uid(p);
+  const hidden = new Set(
+    (
+      db
+        .prepare(
+          `SELECT t.id FROM tabs t LEFT JOIN workspaces w ON w.id = t.workspace_id
+            WHERE (t.visibility = 'private' AND (t.owner_id IS NULL OR t.owner_id IS NOT ?))
+               OR (w.visibility = 'private' AND (w.owner_id IS NULL OR w.owner_id IS NOT ?))`,
+        )
+        .all(me, me) as { id: string }[]
+    ).map((r) => r.id),
+  );
+  return (id) => !hidden.has(id);
+}
+
+export function visibleWorkspaceIds(
+  db: Database.Database,
+  p: Principal | null,
+): (id: string) => boolean {
+  if (!p) return () => false;
+  if (p.kind === 'system' || isAdmin(p)) return () => true;
+  const me = uid(p);
+  const hidden = new Set(
+    (
+      db
+        .prepare(
+          `SELECT id FROM workspaces WHERE visibility = 'private' AND (owner_id IS NULL OR owner_id IS NOT ?)`,
+        )
+        .all(me) as { id: string }[]
+    ).map((r) => r.id),
+  );
+  return (id) => !hidden.has(id);
+}
+
+/** A pane principal acts for the owner of the pane's tab. */
+export function installPaneOwnerResolver(): void {
+  setPaneUserResolver((db, paneId) => {
+    const row = db
+      .prepare('SELECT t.owner_id FROM panes p JOIN tabs t ON t.id = p.tab_id WHERE p.id = ?')
+      .get(paneId) as { owner_id: string | null } | undefined;
+    return row?.owner_id ? new UserStore(db).get(row.owner_id) : null;
+  });
+}

@@ -121,6 +121,7 @@ import {
 import { canAutoPageHistory, showLoadEarlier } from '../lib/history-budget';
 import { NO_SENDERS, loadInboundSenders, matchInboundSenders } from '../lib/inbound-senders';
 import { checkFrame, linkRoute, sheetLinkFor } from '../lib/link-sheet';
+import { displayName } from '../lib/me';
 import { showFolderChip } from '../lib/nav-row-affordances';
 import { type WorkspaceTabs, paneIndex } from '../lib/nav-search';
 import { type SendGuard, freshGuard, isDoubleFire } from '../lib/one-send';
@@ -142,6 +143,7 @@ import { documentVisible } from '../lib/seen-ack';
 import { composerAfterLateAck, watchdogVerdict } from '../lib/send-watchdog';
 import { NO_ROUNDS, loadSpawnRounds } from '../lib/spawn-rounds';
 import { subChatIsOpen, subChatsOf } from '../lib/sub-chats';
+import { useTabAccess } from '../lib/tab-access';
 import { mergeTabGroups, rankLiveThenHistory, useTabLookup } from '../lib/tab-lookup';
 import { onlyReferenced, transcriptRefs } from '../lib/transcript-mentions';
 import { uploadError } from '../lib/upload-error';
@@ -1209,6 +1211,10 @@ export const ChatPane = memo(function ChatPane({
   // carries live work only, so a finished chat you are reading has no row
   // there. The pane's `tabId` prop still names it.
   const ownTabId = myChat?.tabId ?? (tabId || undefined);
+  // team-muxpad M4: is this somebody else's chat (watch only)?
+  const tabAccess = useTabAccess(ownTabId);
+  const readOnlyChat = tabAccess ? !tabAccess.canAct : false;
+  const readOnlyOwner = tabAccess?.owner ? displayName(tabAccess.owner) : null;
 
   // Browsers muxpad owns. The machinery lives in the hook; the CARDS are placed
   // in the log below, at the moment each thing happened.
@@ -6385,7 +6391,14 @@ export const ChatPane = memo(function ChatPane({
               height is a constant in the stylesheet and it cannot wrap
               (ChatPane.statusline.test.tsx pins both), so it cannot move the
               composer whatever it says. */}
-            <div className="chat-composer">
+            {/* team-muxpad: a teammate's chat is watchable, not drivable. */}
+            {readOnlyChat && (
+              <div className="chat-readonly" role="note">
+                Read-only — {readOnlyOwner ? `${readOnlyOwner}'s chat` : 'not your chat'}. Only the
+                owner or an admin can send to it.
+              </div>
+            )}
+            <div className="chat-composer" hidden={readOnlyChat || undefined}>
               {/* No `capture` attribute, deliberately: with one, iOS goes straight
                 to the camera. Without it — and with an `accept` that is not
                 image-only — the share sheet offers Photo Library, Take Photo,

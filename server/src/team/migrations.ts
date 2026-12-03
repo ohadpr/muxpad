@@ -35,6 +35,71 @@ export const TEAM_MIGRATIONS: TeamMigration[] = [
       )`);
     },
   },
+  {
+    version: 2,
+    // M4 — who owns a row, and whether the team can see it. NULL owner means
+    // "nobody in particular" (rows from before the fork, system-created rows):
+    // team-shared. Panes, sessions, tasks, cron runs and chat actions take
+    // their owner from the tab / cron they belong to, so they get no column.
+    apply: (db) => {
+      for (const t of ['workspaces', 'tabs', 'crons', 'apps']) {
+        if (!hasColumn(db, t, 'owner_id')) {
+          db.exec(
+            `ALTER TABLE ${t} ADD COLUMN owner_id TEXT REFERENCES users(id) ON DELETE SET NULL`,
+          );
+        }
+      }
+      for (const t of ['workspaces', 'tabs', 'crons']) {
+        if (!hasColumn(db, t, 'visibility')) {
+          db.exec(
+            `ALTER TABLE ${t} ADD COLUMN visibility TEXT NOT NULL DEFAULT 'team' CHECK (visibility IN ('team', 'private'))`,
+          );
+        }
+      }
+      db.exec('CREATE INDEX IF NOT EXISTS tabs_owner ON tabs(owner_id)');
+    },
+  },
+  {
+    version: 3,
+    // M5/M6 — the append-only audit log, and owner approvals for risky acts.
+    apply: (db) => {
+      db.exec(`CREATE TABLE IF NOT EXISTS audit_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        at INTEGER NOT NULL,
+        actor_kind TEXT NOT NULL,
+        user_id TEXT,
+        user_email TEXT,
+        pane_id TEXT,
+        tab_id TEXT,
+        verb TEXT NOT NULL,
+        target TEXT,
+        outcome TEXT NOT NULL DEFAULT 'ok',
+        detail TEXT
+      )`);
+      db.exec('CREATE INDEX IF NOT EXISTS audit_at ON audit_log(at)');
+      db.exec('CREATE INDEX IF NOT EXISTS audit_user ON audit_log(user_id, at)');
+      // Append-only: the database itself refuses edits and deletes.
+      db.exec(`CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit_log
+        BEGIN SELECT RAISE(ABORT, 'audit_log is append-only'); END`);
+      db.exec(`CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit_log
+        BEGIN SELECT RAISE(ABORT, 'audit_log is append-only'); END`);
+      db.exec(`CREATE TABLE IF NOT EXISTS approvals (
+        id TEXT PRIMARY KEY,
+        pane_id TEXT,
+        tab_id TEXT,
+        owner_id TEXT,
+        requested_by TEXT,
+        summary TEXT NOT NULL,
+        detail TEXT,
+        state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'approved', 'denied', 'expired')),
+        created_at INTEGER NOT NULL,
+        decided_at INTEGER,
+        decided_by TEXT,
+        note TEXT
+      )`);
+      db.exec('CREATE INDEX IF NOT EXISTS approvals_pending ON approvals(state, owner_id)');
+    },
+  },
 ];
 
 export function runTeamMigrations(db: Database.Database): void {

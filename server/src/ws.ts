@@ -82,6 +82,8 @@ import { PaneStore } from './store/PaneStore.js';
 import { TabStore } from './store/TabStore.js';
 import { TabActivity } from './tab-activity.js';
 import { tabLifecycle } from './tab-clock.js';
+import { canActOnPane, canSeePane } from './team/access.js';
+import { filterEventFor } from './team/event-filter.js';
 import { principalForNodeHeaders } from './team/identity.js';
 
 export interface WsServerHandle {
@@ -2181,7 +2183,9 @@ export function attachWsServer(deps: {
         // terminated as a ghost on the next round.
         keepAlive(ws);
         const unsub = deps.events.subscribe((e) => {
-          if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(e));
+          // team-muxpad: private rows never reach a socket that may not see them.
+          const out = filterEventFor(deps.db, upgradePrincipal, e);
+          if (out && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(out));
         });
         ws.on('close', unsub);
         ws.on('error', unsub);
@@ -2196,6 +2200,13 @@ export function attachWsServer(deps: {
     // frames fan out to the pane's chat clients; sends/stops relay back.
     const runnerMatch = url.pathname.match(/^\/ws\/agent-runner\/([^/]+)$/);
     if (runnerMatch) {
+      // team-muxpad: the runner socket is newest-wins control of a live chat.
+      // Runners present the install key or their pane's key; a signed-in
+      // PERSON has no business here.
+      if (upgradePrincipal?.kind === 'user') {
+        refuseUpgrade(socket, 'agent-runner sockets are for runners');
+        return;
+      }
       const paneId = runnerMatch[1] as string;
       const runnerPane = panes.getById(paneId);
       if (!runnerPane) {
@@ -3313,6 +3324,13 @@ export function attachWsServer(deps: {
         socket.destroy();
         return;
       }
+      // team-muxpad M4: a private chat is invisible to non-owners; a team chat
+      // is WATCHABLE by anyone and drivable only by its owner or an admin.
+      if (!canSeePane(deps.db, upgradePrincipal, chatPaneId)) {
+        socket.destroy();
+        return;
+      }
+      const chatReadOnly = !canActOnPane(deps.db, upgradePrincipal, chatPaneId);
       wss.handleUpgrade(req, socket, head, (ws) => {
         keepAlive(ws);
         const send = (obj: unknown) => {
@@ -3768,6 +3786,14 @@ export function attachWsServer(deps: {
             send({ t: 'pong' });
             return;
           }
+          // A watcher's socket is a window, not a keyboard.
+          if (chatReadOnly) {
+            send({
+              t: 'error',
+              message: 'read-only: only the owner (or an admin) can drive this chat',
+            });
+            return;
+          }
           if (msg.t === 'stop') {
             // Relay when a turn is active OR a send was just relayed —
             // turnActive lags a fresh send by a full round trip, and
@@ -3923,6 +3949,12 @@ export function attachWsServer(deps: {
       socket.destroy();
       return;
     }
+    // team-muxpad M4: same rule as the chat socket — see, or see and type.
+    if (!canSeePane(deps.db, upgradePrincipal, paneId)) {
+      socket.destroy();
+      return;
+    }
+    const paneReadOnly = !canActOnPane(deps.db, upgradePrincipal, paneId);
     // ── THE PTY STREAM'S RULE IS ASYMMETRIC, AND THE FIRST DRAFT WAS NOT ──
     //
     // Two different callers reach this arm and they deserve different answers:
@@ -4004,6 +4036,7 @@ export function attachWsServer(deps: {
             paneId: pane.id,
             browser: ws,
             replay,
+            readOnly: paneReadOnly,
             // Discount the echo the user's own typing produces from busy
             // detection (see PtydCache.noteInput / markBusy).
             onInput: () => {

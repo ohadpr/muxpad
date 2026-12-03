@@ -41,6 +41,12 @@ function isInputFrame(buf: Buffer): boolean {
 
 export interface ProxyAttachOptions {
   /**
+   * team-muxpad: a WATCHER (can see the pane, does not own it). Nothing they
+   * send reaches the pty — not keystrokes, not resizes that would reshape the
+   * owner's terminal.
+   */
+  readOnly?: boolean;
+  /**
    * A REMOTE node's pty endpoint — `ws://host:7797/pty/<paneId>`.
    *
    * When set, `socketPath` is unused. Present so a user's browser can attach
@@ -143,6 +149,7 @@ export function proxyAttach(opts: ProxyAttachOptions): ProxyAttachHandle {
   });
 
   browser.on('message', (data: WebSocket.RawData) => {
+    if (opts.readOnly) return;
     // Coerce once; both inspections below read the same Buffer.
     const buf = toBuffer(data);
     // Backstop: never forward a degenerate resize to the PTY (see
