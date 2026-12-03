@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { checkFrame, linkHost, markUnframeable } from '../lib/link-sheet';
+import { browserEnv, openExternal } from '../lib/open-external';
 import './LinkSheet.css';
 
 /**
@@ -129,13 +130,23 @@ export function LinkSheet({ url, onClose, fetchImpl, loadTimeoutMs = 8_000 }: Li
           </span>
           {/* The way out to a REAL browser: logging in somewhere, or a page you
               mean to keep. Opted out of the chat's link interception. */}
+          {/* THE HREF STAYS, and the click is taken. The real url is what
+              makes long-press → Copy Link and "Open in New Tab" work, and
+              what the link reads as on hover; but `target="_blank"` is
+              exactly what iOS answers with an in-app browser view when muxpad
+              is installed as a web app, so the navigation itself goes through
+              openExternal instead. */}
           <a
             className="link-sheet__out"
             href={url}
             target="_blank"
             rel="noreferrer noopener"
             data-native-link=""
-            onClick={() => onClose()}
+            onClick={(e) => {
+              e.preventDefault();
+              openNative(url);
+              onClose();
+            }}
           >
             Open in browser ↗
           </a>
@@ -162,7 +173,11 @@ export function LinkSheet({ url, onClose, fetchImpl, loadTimeoutMs = 8_000 }: Li
                   target="_blank"
                   rel="noreferrer noopener"
                   data-native-link=""
-                  onClick={() => onClose()}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    openNative(url);
+                    onClose();
+                  }}
                 >
                   Open it in your browser
                 </a>
@@ -175,14 +190,14 @@ export function LinkSheet({ url, onClose, fetchImpl, loadTimeoutMs = 8_000 }: Li
   );
 }
 
-/** The platform's own browser. False when it was blocked. */
+/**
+ * The platform's own browser. False when the attempt was blocked outright.
+ *
+ * `window.open` was the whole of this, and in an installed web app that does
+ * not reach Safari — iOS answers it with its own in-app browser view inside
+ * the app, which is the second embedded browser in the bug report. See
+ * lib/open-external.
+ */
 function openNative(url: string): boolean {
-  const w = window.open(url, '_blank');
-  if (!w) return false;
-  try {
-    w.opener = null;
-  } catch {
-    /* cross-origin already */
-  }
-  return true;
+  return openExternal(url, browserEnv()) !== 'blocked';
 }
