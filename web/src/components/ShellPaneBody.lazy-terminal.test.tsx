@@ -22,10 +22,6 @@ vi.mock('../lib/pane-face', () => ({
   isSelfOriginUrl: () => false,
   setPaneFace: vi.fn(),
 }));
-vi.mock('../lib/slack-passkey', () => ({
-  passkeyAPI: vi.fn(async () => ({ mode: 'legacy' })),
-  passkeyCeremony: vi.fn(),
-}));
 // Stands in for the real module at the SAME specifier the lazy import uses, so
 // a typo in that specifier fails here rather than shipping a blank pane.
 vi.mock('./XtermPane', () => ({

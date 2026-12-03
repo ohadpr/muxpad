@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { setPaneOwnerEnv } from '../pane-key.js';
 import { UserStore } from './UserStore.js';
 import { type Principal, isAdmin, principalUser, setPaneUserResolver } from './identity.js';
 
@@ -180,6 +181,19 @@ export function visibleWorkspaceIds(
 }
 
 /** A pane principal acts for the owner of the pane's tab. */
+/** M8: name the chat's owner in every pane's spawn env (see pane-key.ts). */
+export function installPaneOwnerEnv(db: Database.Database): void {
+  setPaneOwnerEnv((paneId) => {
+    const row = db
+      .prepare('SELECT t.owner_id FROM panes p JOIN tabs t ON t.id = p.tab_id WHERE p.id = ?')
+      .get(paneId) as { owner_id: string | null } | undefined;
+    const u = row?.owner_id ? new UserStore(db).get(row.owner_id) : null;
+    if (!u) return {};
+    const name = u.name?.trim() || u.email.split('@')[0] || u.email;
+    return { MUXPAD_OWNER_EMAIL: u.email, MUXPAD_OWNER_NAME: name };
+  });
+}
+
 export function installPaneOwnerResolver(): void {
   setPaneUserResolver((db, paneId) => {
     const row = db

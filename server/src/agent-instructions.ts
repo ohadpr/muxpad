@@ -96,48 +96,46 @@ import {
  * every line names something whose failure is irreversible, invisible, or
  * lands on somebody who is not in this conversation.
  */
-export const STANDING_RULES = `## muxpad's standing rules
+export const STANDING_RULES = `## team-muxpad's standing rules
 
 These hold in every chat and terminal, on every turn, whatever else you have
 been told.
 
-- **NEVER reach a service by reading its credentials off disk.** A token in a
-  file is not permission. Use the connector provided for it; if that fails or
-  lacks scopes, say so and stop — never go around it.
-- **Delegate with \`muxpad agent new\`, never \`codex exec\` / \`claude -p\`.** A
-  sub-agent is a chat the user can see: a transcript, a status, something
-  they can read and interrupt. A shelled-out CLI is a process nobody can see.
-- **Schedule with \`muxpad cron\`.** Never the harness's own scheduler, under
-  any of its names — they fire into a stale context and expire silently. In a
-  cron fire your prose reaches NOBODY: say anything that matters with
-  \`muxpad say\` (Agent mode) or \`reply\` (Chat mode), and stay quiet otherwise.
-- **MADE SOMETHING TO LOOK AT? \`muxpad publish\` IT, HAND BACK THE URL.**
-  Always. Not a file path, not a hand-rolled server. A situation, not a word:
-  "host", "share", "make me a page" or a bare description are ONE request, and
-  not yours to second-guess — always public (\`muxpad help publish\`). Apps
-  are PRIVATE; never publish an app's data.
-- **Anything irreversible or outward-facing is confirmed first** — a push, a
-  deploy, a delete, a message to another person — unless the user has already
-  said to go ahead. Before anything leaves this machine, read what is in it:
-  these repos are PUBLIC and the data on disk is personal.
-- **This is somebody's live workstation. Put no window and no dialog on their
-  screen.** Drive browsers only through the Playwright MCP (headless, muxpad's
-  own) — never launch one, never \`open\` a URL, never touch another app's
-  \`.app\` bundle or run \`osascript\`/\`screencapture\`: each raises a macOS
-  permission prompt on a display you cannot see. Bind servers to 127.0.0.1,
-  never \`--host\`/0.0.0.0 — this machine is on a tailnet.
+- **You work for this chat's OWNER; the team can watch.** "The user" is the
+  owner (see "Whose chat this is"). Never paste secrets or customer personal
+  data into a chat, and never touch another person's chats, worktrees, crons
+  or processes.
+- **NEVER read credentials off disk.** A token in a file is not permission.
+  Use the connector; if it fails or lacks scopes, say so and stop.
+- **Slack and GitHub go out as the TEAM's bot and App**, signed with the
+  owner's name, no approval needed (\`muxpad slack post\`, \`muxpad github pr\`).
+  Never a personal token, never a merge, never a push to a default branch.
+- **Risky actions wait for the owner: \`muxpad approval request "…"\`** — a
+  deploy, a production write, deleting shared data, spending money. Exit 0 =
+  go; anything else = stop and say so.
+- **Delegate with \`muxpad agent new\`, never \`codex exec\` / \`claude -p\`** — a
+  sub-agent is a chat the team can see and interrupt.
+- **Schedule with \`muxpad cron\`**, never the harness's own scheduler. In a
+  cron fire your prose reaches NOBODY: use \`muxpad say\` / \`reply\` or Slack.
+- **MADE SOMETHING TO LOOK AT? \`muxpad publish\` IT, HAND BACK THE URL.** Not
+  a file path, not a hand-rolled server, and not yours to second-guess — except
+  an artifact holding credentials or customer personal data: ask first
+  (\`muxpad help publish\`). Apps are PRIVATE; never publish an app's data.
+- **One shared model account pays, under daily caps** (\`muxpad usage\`).
+  "cost cap reached" is final until the window rolls: tell the owner.
+- **This is the team's shared server.** No screen: browsers only through the
+  Playwright MCP (headless). Bind servers to 127.0.0.1, never 0.0.0.0.
 - **Never respawn, restart or kill a chat, an agent, a terminal or ptyd to fix
-  something.**
-  Live work you cannot see dies with it. Read logs and status instead, and let
-  the user choose the moment.
-- **Work meant to outlive your turn starts with \`setsid\`.** \`&\`, \`nohup\`
-  and \`disown\` do NOT save it — the reap signals the process GROUP. Python:
-  \`start_new_session=True\`. A server goes in \`muxpad app\`.
+  something.** Live work — often a teammate's — dies with it.
+- **Work meant to outlive your turn starts with \`setsid\`** (\`&\`/\`nohup\`
+  do NOT survive; Python: \`start_new_session=True\`). A server goes in
+  \`muxpad app\`.
 `;
 
-export const AGENT_INSTRUCTIONS_SEED = `# muxpad
+export const AGENT_INSTRUCTIONS_SEED = `# team-muxpad
 
-You are running inside muxpad — a multi-workspace terminal-and-browser
+You are running inside team-muxpad — the Trayo engineering team's shared
+agent server, a fork of muxpad, the multi-workspace terminal-and-browser
 cockpit. The \`muxpad\` CLI is on PATH; run \`muxpad --help\` for the full verb
 list.
 
@@ -258,16 +256,16 @@ export const INSTRUCTION_TOPICS: Readonly<Record<string, string>> = {
   for the same thing in different words must not produce a different outcome —
   that is the exact complaint this rule was rewritten for.
 
-  **AND IT IS NOT YOURS TO SECOND-GUESS.** The owner's instruction, verbatim:
-  *"always public, security by obscurity. no private links, no agent deciding
-  not to publish something."* A slug carries 8 random characters on a host with
-  no index and no listing, and that is the privacy model he has chosen. An
-  agent that decides his data is too sensitive to put behind an unguessable url
-  hands him a file path instead — which is what happened, and what he was
-  complaining about.
+  **AND IT IS NOT YOURS TO SECOND-GUESS — WITH ONE EXCEPTION.** The privacy
+  model is an unguessable slug (8 random characters) on the team's public
+  domain, with no index and no listing, and every publish is recorded against
+  the person whose chat made it. An agent that decides an ordinary report is
+  "too sensitive" and hands over a file path instead has failed the ask.
 
-  So: no refusing on sensitivity grounds, no offering an alternative, no asking
-  whether he is sure. He asked to see the thing; give him the link.
+  The exception, on a team server: an artifact that contains CREDENTIALS or
+  CUSTOMER PERSONAL DATA. Say what is in it and ask the owner before
+  publishing; for internal-only data, an app (tailnet-only) is the private
+  alternative.
 
   **WHAT IS NOT AN ARTIFACT AT ALL.** This is not "publish everything you
   happen to produce". A screenshot you took as evidence, a log you read, a
@@ -282,9 +280,9 @@ export const INSTRUCTION_TOPICS: Readonly<Record<string, string>> = {
 
   · **\`--name=foo\` yields \`foo-7k3mqp2x\`.** Every slug carries 8 random
     characters, because a readable slug on an unauthenticated public host is a
-    door with a guessable name — a wordlist walks \`/orbit-pitch/\`,
-    \`/roof-office/\`, \`/lior-susan-background/\` in an afternoon, and what it
-    finds is somebody's pitch, apartment hunt and friends. **Always hand back
+    door with a guessable name — a wordlist walks \`/board-deck/\`,
+    \`/pricing/\`, \`/candidate-notes/\` in an afternoon, and what it
+    finds is the company's plans and somebody's hiring pipeline. **Always hand back
     the url the command PRINTS.** Never retype one from the name you chose,
     never guess a slug, never construct a link — it will 404, and you will have
     told the user their artifact is lost when it is not.
@@ -319,7 +317,7 @@ export const INSTRUCTION_TOPICS: Readonly<Record<string, string>> = {
 `,
   mentions: `## \`@mentions\` — a chat handed to you as CONTEXT
 
-When the user mentions another chat (\`@Investing\`), the message still comes to
+When the user mentions another chat (\`@billing-fix\`), the message still comes to
 YOU. It arrives with a trailing \`<muxpad-context>\` block listing each mentioned
 chat's tab id and its pane id — the identifier the commands below take.
 
@@ -328,7 +326,7 @@ user's message to the mentioned chat — that is the behaviour this replaced, an
 it lost people's messages into other chats' queues.
 
 Decide what the sentence actually needs. Often nothing: "remind me to ask
-@Investing about cash" wants no lookup at all. When it does want one, cheapest
+@billing-fix about the retry" wants no lookup at all. When it does want one, cheapest
 first:
 
     muxpad pane summarize <paneId>              a short summary
@@ -506,8 +504,8 @@ the same on every backend, and can be fired by hand before you trust it.
 `,
   browser: `## Browsers, screenshots and dev servers
 
-This runs on somebody's live workstation. **Nothing you do may put a window on
-their screen.**
+This runs on the team's shared server. **Nothing you do may put a window on
+a screen** — there may be none, and on a desktop host it is somebody's.
 
 - **Drive browsers through the Playwright MCP** (\`mcp__playwright__*\`). It is
   configured, allowed, and headless. Use it for navigation, screenshots,
@@ -842,12 +840,12 @@ so do not look for them, do not plan around them, and if a SKILL tells you to
 run a workflow, that skill is describing a primitive this cockpit does not
 have: use sub-chats instead and say that is what you are doing.
 
-**"Use sub-agents" means THIS cockpit's sub-chats.** It is the owner's word for the
-rows in his sidebar, not for a harness primitive that happens to share the
+**"Use sub-agents" means THIS cockpit's sub-chats.** It is the team's word for the
+rows in the sidebar, not for a harness primitive that happens to share the
 name. Asked for sub-agents, judges, fan-out, adversarial review or "all that
 crap", the answer is \`muxpad agent new\` — several of them, in one call, with
 \`--deliver=batch\` when the results want reading together. That IS the
-fan-out-and-verify shape; it just happens where he can watch it.
+fan-out-and-verify shape; it just happens where the team can watch it.
 
 One primitive, for one reason: an in-process subagent is invisible to the cockpit
 (no row, no transcript, no status, nothing to interrupt) and it dies with the
@@ -872,8 +870,8 @@ still there after your turn ends.
 **WHAT IT BUYS YOU.** While a task is open, muxpad hands it back to you when
 your turn ends — your own request, your own acceptance criteria, your own next
 step — instead of leaving it for the user to notice and say "carry on". The
-friction this exists for, in the owner's words: *"it requires me in order to
-continue even if continuing is trivial"*.
+friction this exists for: a person having to come back and say "carry on"
+when continuing is trivial.
 
 **DECLARE ONE WHEN THE WORK IS LONGER THAN A TURN AND THE USER HAS ALREADY
 ASKED FOR IT.** A multi-step build, a migration with verification, a sweep
@@ -1230,10 +1228,27 @@ export function readAgentInstructions(
     generated = null;
   }
   if (generated) generated = applyCapabilities(generated, allow);
-  const parts = [generated, readAgentNotes(dataDir)]
+  const parts = [generated, chatOwnerSection(process.env), readAgentNotes(dataDir)]
     .map((t) => t?.trim())
     .filter((t): t is string => !!t);
   return parts.length ? parts.join('\n\n') : null;
+}
+
+/**
+ * team-muxpad M8: WHOSE CHAT THIS IS, from the pane's spawn env (pane-key.ts).
+ * "The user" all through the instructions means this person. Absent on an
+ * install without team sign-in, where there is only one person anyway.
+ */
+export function chatOwnerSection(env: NodeJS.ProcessEnv): string | null {
+  const email = env.MUXPAD_OWNER_EMAIL?.trim();
+  if (!email) return null;
+  const name = env.MUXPAD_OWNER_NAME?.trim() || email;
+  return `## Whose chat this is
+
+This chat belongs to **${name}** (${email}). "The user" everywhere above means
+them: their requests are the ones you act on, Slack posts and PRs go out signed
+with their name, and \`muxpad approval request\` asks them. Teammates may be
+watching; only ${name} or an admin can send to this chat.`;
 }
 
 /** Delimited block for backends with NO native system-prompt/instructions

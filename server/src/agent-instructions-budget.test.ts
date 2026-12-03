@@ -55,8 +55,12 @@ describe('what every session is handed', () => {
     expect(resident).toContain('IT, HAND BACK THE URL');
     expect(resident).toContain('not yours to second-guess');
     expect(resident).toContain('not a hand-rolled server');
-    // The owner's verbatim instruction stays in the page the bullet points at.
-    expect(INSTRUCTION_TOPICS.publish).toContain('no agent deciding');
+    // The stance stays in the page the bullet points at. team-muxpad: the
+    // upstream owner's personal "always public, no agent deciding" became the
+    // team's — publish by default, ask first only for credentials or customer
+    // personal data (docs/team/PROGRESS.md, M8).
+    expect(INSTRUCTION_TOPICS.publish).toContain('NOT YOURS TO SECOND-GUESS — WITH ONE EXCEPTION');
+    expect(INSTRUCTION_TOPICS.publish).toContain('CUSTOMER PERSONAL DATA');
   });
 
   it('keeps the mid-turn update rule resident, because it governs every turn', () => {

@@ -387,3 +387,89 @@ by `capBreach` unit tests, not a scheduler e2e.
   separately.
 - Queued messages accepted before a breach still drain.
 - Codex and Cursor report no cost and are not capped.
+
+---
+
+## M8 — Agent instructions rewritten for team context
+
+**What changed**
+
+- `STANDING_RULES` (resident in every session, re-sent every turn for
+  Codex/Cursor) rewritten for a team:
+  - "the user" is the chat's OWNER, and the team can watch: no secrets or
+    customer personal data in chats; hands off other people's chats,
+    worktrees, crons and processes
+  - Slack and GitHub go out as the team's bot and App, signed, with no
+    approval; no personal tokens, no merges, no pushes to default branches
+  - risky actions go through `muxpad approval request`
+  - one shared model account under caps (`muxpad usage`)
+  - a shared server rather than a workstation (no screen, headless
+    browsers, 127.0.0.1)
+
+  The delegate, cron, publish, never-respawn and setsid rules are kept,
+  shortened to stay inside the per-turn budget (≤ 2,800 chars).
+- **Whose chat this is**: every pane is spawned with `MUXPAD_OWNER_EMAIL` /
+  `MUXPAD_OWNER_NAME` (`withPaneKey` → `installPaneOwnerEnv`). The runner
+  injects a short section naming the owner between the generated instructions
+  and the notes, on every backend (Claude system prompt; preamble for the
+  others).
+- Publish topic: the upstream owner's personal "always public, no agent
+  deciding" stance becomes the team's. Publishing is still the default for a
+  deliverable; an agent asks first only for an artifact holding credentials or
+  customer personal data. Personal example slugs were replaced.
+- Personal examples and voice removed from the help pages:
+  - `@Investing` → `@billing-fix`
+  - "the owner's words", "his sidebar" → the team
+  - the browser page's "somebody's live workstation" → the team's shared
+    server
+- `agent-notes.md` seed → **team notes**: repos, conventions, channels,
+  owners, on-call; nothing personal, no secrets.
+- The slack, github and approvals help topics came in M5.
+
+**Verified**: `team/instructions.test.ts` (5):
+- the rules name owner, bot identities, approvals and caps, with none of the
+  personal or macOS wording left
+- the team-notes seed
+- the owner section is absent without an owner and present with one, in
+  injection order
+- a pane spawns with its owner's name and email, and an unowned pane gets
+  none
+
+Budget tests (`agent-instructions-budget`, `preamble`) pass after the rewrite.
+The truth tests (every verb named exists) pass. Full suites green: server
+unit 249 files / 4,167, web 253 / 4,225, serial 41 / 453.
+
+**Assumptions**:
+- The owner section is written at pane spawn: a chat whose owner changes
+  (e.g. "Make private" claiming an unowned chat) shows the new owner after
+  its next respawn.
+- `chat-mode.md` / `agent-modes.ts` needed no change; they speak of "the user",
+  which the owner section now defines.
+
+---
+
+## Status after M8
+
+All eight milestones are built and pushed. What a human still has to do is in
+`SETUP.md` §0–8:
+- the VM and its units
+- Tailscale
+- the Google OAuth client
+- oauth2-proxy
+- the Slack app
+- the GitHub App
+- the publish tunnel
+- admins
+- caps
+
+Untested on this Mac:
+- everything Linux/systemd
+- the real Google / Slack / GitHub / Cloudflare integrations
+- real SDK cost numbers
+
+Known leftovers:
+- the node-link origin-proof plumbing and dead `.settings-passkey` CSS (M1)
+- no sidebar lock icon or CLI verb for visibility (M4)
+- the approval banner polls rather than riding the event bus (M5)
+- upstream code comments still carry the original owner's anecdotes (not
+  injected into agents; left to avoid churn against upstream merges)

@@ -54,7 +54,7 @@ import { WorkspaceStore } from './store/WorkspaceStore.js';
 import type { TabActivity } from './tab-activity.js';
 import { clockSnapshot } from './tab-clock.js';
 import { orderedTabsForWorkspace } from './tab-list.js';
-import { installPaneOwnerResolver } from './team/access.js';
+import { installPaneOwnerEnv, installPaneOwnerResolver } from './team/access.js';
 import { approvalsRoutes } from './team/approvals.js';
 import { auditMutations } from './team/audit-hooks.js';
 import { githubRoutes } from './team/connectors/github-app.js';
@@ -305,6 +305,7 @@ export function createApp(deps: AppDeps): Hono {
   app.use('*', teamAuth({ db: resolved.db }));
   // Owner + visibility (M4): read-only for non-owners, 404 for private rows.
   installPaneOwnerResolver();
+  installPaneOwnerEnv(resolved.db);
   // M6: every act that changes who-runs-what lands in the audit log —
   // mounted before the guard so its refusals are recorded too.
   app.use('/api/*', auditMutations({ db: resolved.db }));
