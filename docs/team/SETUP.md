@@ -121,3 +121,78 @@ ts.net origin: `MUXPAD_ALLOWED_ORIGINS=https://muxpad-team.<tailnet>.ts.net`.
 **Local testing without Google.** `MUXPAD_AUTH_MODE` unset (the default) is
 upstream single-user behaviour; `MUXPAD_DEV_USER=you@trayo.ai` makes every
 unauthenticated request act as that person.
+
+## 4. Slack bot (one bot for the team)
+
+A Slack workspace admin creates the app; nobody's personal token is used.
+
+1. https://api.slack.com/apps → **Create New App → From scratch**, name
+   "team-muxpad", the Trayo workspace.
+2. **OAuth & Permissions → Bot Token Scopes**:
+   - `chat:write`: post
+   - `channels:read`, `groups:read`: resolve `#name` and list channels
+   - `channels:history`, `groups:history`: `muxpad slack read`
+   - `reactions:write`: `muxpad slack react`
+   - optional `chat:write.customize`: lets a post show as "Ana's agent" (set
+     `MUXPAD_SLACK_CUSTOMIZE=1`)
+   - optional `im:history`, `mpim:history`: only if the bot should read DMs it is in
+3. **Install to Workspace**, then copy the **Bot User OAuth Token** (`xoxb-…`).
+4. In `~/.config/muxpad/env`:
+
+   ```sh
+   MUXPAD_SLACK_BOT_TOKEN=xoxb-…
+   #MUXPAD_SLACK_CUSTOMIZE=1
+   ```
+
+5. `systemctl --user restart muxpad`. To check it, run `muxpad slack status` from a pane
+   (`{"configured":true}`), then `muxpad slack channels`.
+6. `/invite @team-muxpad` in each channel agents may read or post in. **That
+   invitation list is the access control**: the bot cannot see anything else.
+
+Every post carries a context line, "Sent by <person>'s agent (chat: …) via
+team-muxpad". Each post is recorded as a card in the chat and in the audit log.
+Posts need no approval (DECISIONS).
+
+## 5. GitHub App (one App for the trayoai org)
+
+A GitHub org owner creates it at **github.com/organizations/trayoai/settings/apps
+→ New GitHub App**:
+
+1. Name "trayo-muxpad" (it must be unique on GitHub). Homepage: the ts.net URL.
+   **Webhook: uncheck Active** (muxpad does not receive webhooks).
+2. **Repository permissions**:
+   - Contents: **Read and write** (push branches)
+   - Pull requests: **Read and write**
+   - Issues: **Read and write** (PR comments go through the issues API)
+   - Metadata: Read (mandatory)
+
+   No organization or account permissions.
+3. "Where can this GitHub App be installed?" **Only on this account**. Create.
+4. On the App page, note the **App ID**. Under **Private keys → Generate a
+   private key**, download the `.pem` file and copy it to the VM as
+   `~muxpad/.config/muxpad/github-app.pem` (mode 600).
+5. **Install App** → trayoai → choose the repositories agents may touch. The
+   URL you land on ends in `/installations/<id>`: that is the installation id.
+6. In `~/.config/muxpad/env`:
+
+   ```sh
+   MUXPAD_GITHUB_APP_ID=123456
+   MUXPAD_GITHUB_APP_INSTALLATION_ID=7890123
+   MUXPAD_GITHUB_APP_PRIVATE_KEY_FILE=/home/muxpad/.config/muxpad/github-app.pem
+   # or inline: MUXPAD_GITHUB_APP_PRIVATE_KEY="-----BEGIN RSA PRIVATE KEY-----\n…"
+   ```
+
+7. Restart muxpad. To check it, run `muxpad github status` from a pane; then, in a repo,
+   `muxpad github setup-git` followed by `git push` of a scratch branch.
+
+**Branch protection is the merge gate.** muxpad offers no merge verb. On each
+repo, protect `main` (require a PR and one approving review) so that the App's
+write access cannot reach `main` without a person. Commits and PRs appear as
+`trayo-muxpad[bot]`. The PR body names whose agent opened it.
+
+## Risky actions: owner approval (no setup)
+
+`muxpad approval request "…"` shows Approve / Deny in the chat for its owner or
+an admin, and the agent blocks until someone decides. Only a signed-in person
+can decide. In `MUXPAD_AUTH_MODE=off` (single-user/dev), the install itself
+decides, so approvals there are a prompt, not a gate.

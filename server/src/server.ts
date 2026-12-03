@@ -55,6 +55,9 @@ import type { TabActivity } from './tab-activity.js';
 import { clockSnapshot } from './tab-clock.js';
 import { orderedTabsForWorkspace } from './tab-list.js';
 import { installPaneOwnerResolver } from './team/access.js';
+import { approvalsRoutes } from './team/approvals.js';
+import { githubRoutes } from './team/connectors/github-app.js';
+import { slackBotRoutes } from './team/connectors/slack-bot.js';
 import { teamGuard } from './team/guard.js';
 import { teamAuth, teamAuthConfig } from './team/identity.js';
 import { teamListFilter } from './team/list-filter.js';
@@ -305,6 +308,11 @@ export function createApp(deps: AppDeps): Hono {
     '/api',
     teamUserRoutes({ db: resolved.db, events: resolved.events, cache: resolved.cache }),
   );
+  // M5: the team's bot connectors (no approval for safe actions) and owner
+  // approval for risky ones. See team/connectors/ and team/approvals.ts.
+  app.route('/api/slack', slackBotRoutes({ db: resolved.db }));
+  app.route('/api/github', githubRoutes({ db: resolved.db }));
+  app.route('/api/approvals', approvalsRoutes({ db: resolved.db }));
   if (authMode() !== 'off' && teamAuthConfig().mode !== 'proxy')
     app.use(
       '*',

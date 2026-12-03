@@ -143,7 +143,7 @@ import { documentVisible } from '../lib/seen-ack';
 import { composerAfterLateAck, watchdogVerdict } from '../lib/send-watchdog';
 import { NO_ROUNDS, loadSpawnRounds } from '../lib/spawn-rounds';
 import { subChatIsOpen, subChatsOf } from '../lib/sub-chats';
-import { useTabAccess } from '../lib/tab-access';
+import { decideApproval, usePendingApprovals, useTabAccess } from '../lib/tab-access';
 import { mergeTabGroups, rankLiveThenHistory, useTabLookup } from '../lib/tab-lookup';
 import { onlyReferenced, transcriptRefs } from '../lib/transcript-mentions';
 import { uploadError } from '../lib/upload-error';
@@ -1215,6 +1215,8 @@ export const ChatPane = memo(function ChatPane({
   const tabAccess = useTabAccess(ownTabId);
   const readOnlyChat = tabAccess ? !tabAccess.canAct : false;
   const readOnlyOwner = tabAccess?.owner ? displayName(tabAccess.owner) : null;
+  // team-muxpad M5: risky actions an agent here is blocked on, awaiting the owner.
+  const approvals = usePendingApprovals(ownTabId);
 
   // Browsers muxpad owns. The machinery lives in the hook; the CARDS are placed
   // in the log below, at the moment each thing happened.
@@ -6391,6 +6393,33 @@ export const ChatPane = memo(function ChatPane({
               height is a constant in the stylesheet and it cannot wrap
               (ChatPane.statusline.test.tsx pins both), so it cannot move the
               composer whatever it says. */}
+            {/* team-muxpad: an agent here is blocked on the owner's yes/no. */}
+            {approvals.pending.map((a) => (
+              <div key={a.id} className="chat-approval" role="alert">
+                <div className="chat-approval-text">
+                  <strong>Approval needed:</strong> {a.summary}
+                  {a.detail && <div className="chat-approval-detail">{a.detail}</div>}
+                </div>
+                {readOnlyChat ? (
+                  <span className="chat-approval-wait">Waiting for the owner</span>
+                ) : (
+                  <div className="chat-approval-actions">
+                    <button
+                      type="button"
+                      onClick={() => void decideApproval(a.id, true).finally(approvals.refresh)}
+                    >
+                      Approve
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void decideApproval(a.id, false).finally(approvals.refresh)}
+                    >
+                      Deny
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))}
             {/* team-muxpad: a teammate's chat is watchable, not drivable. */}
             {readOnlyChat && (
               <div className="chat-readonly" role="note">

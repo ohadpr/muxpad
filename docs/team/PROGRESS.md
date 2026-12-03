@@ -193,3 +193,70 @@ visibility (DECISIONS: apps are tailnet-private anyway).
 state); admin = see and act on everything (the "admin override"). In
 `MUXPAD_AUTH_MODE=off` everything behaves as before, because every caller is
 the system.
+
+---
+
+## M5 — Slack bot + GitHub App connectors; approval only for risky actions
+
+**What changed**
+
+- `team/connectors/slack-bot.ts` (`/api/slack`): one bot token
+  (`MUXPAD_SLACK_BOT_TOKEN`) held by the server. `post` (`#name` resolved to an
+  id; a context line "Sent by Ana's agent (chat: …) via team-muxpad"; optional
+  `username` override behind `MUXPAD_SLACK_CUSTOMIZE=1`; permalink), `read`,
+  `react`, `channels`, `status`. Slack refusals are translated into
+  instructions an agent can act on ("a human must /invite the bot").
+- `team/connectors/github-app.ts` (`/api/github`): App JWT (RS256), then an
+  installation token cached until 5 minutes before expiry. `pr` (base defaults
+  to the repo's default branch; attribution appended to the body), `comment`,
+  `credential` (a short-lived token for git, served to panes and the install
+  only, never to a browser). **No merge endpoint**; branch protection is the gate.
+- Every outbound action leaves a card in the chat (`slack.post`, `github.pr`,
+  `github.comment`) and a line in the append-only `audit_log` (`team/audit.ts`;
+  the DB triggers refuse UPDATE and DELETE).
+- `team/approvals.ts` (`/api/approvals`): an agent files a request against its
+  chat's owner. Only a signed-in person who owns the chat, or an admin, can
+  decide; never the agent's pane key or the install secret. Pending requests
+  expire after 24h. Web: an Approve/Deny banner in the chat (viewers see
+  "Waiting for the owner").
+- CLI: `muxpad slack post|read|react|channels|status`,
+  `muxpad github pr|comment|setup-git|credential|status` (`setup-git` installs a
+  repo-local git credential helper), and `muxpad approval request "…"`, which
+  blocks with exit 0 approved, 1 denied, 2 timeout.
+- Agent help topics `slack`, `github`, `approvals`, listed in the injected
+  manual index.
+- `SETUP.md` §4 (Slack app scopes, install, invite = access control) and §5
+  (GitHub App permissions, key, installation id, branch protection).
+
+**Verified**: `team/connectors.test.ts`, 10 cases with Slack and GitHub
+stubbed at `fetch`:
+- not-configured 503
+- post signed with the owner's name, plus card and audit line
+- `not_in_channel` hint and failure recorded
+- JWT shape
+- PR body attribution and no merge call
+- git credential served to a pane, not a person
+- malformed / `../` repo refused before any call. This test caught a real
+  traversal hole in the repo regex, now fixed.
+- an agent cannot approve its own request; a teammate cannot; the owner can,
+  once; an admin can deny
+- the audit log refuses UPDATE and DELETE
+
+Server unit project: 246 files / 4,152 tests green. ChatPane web tests green.
+**Live run** on an isolated instance (:7801, auth off):
+- `muxpad slack status` → `configured:false`
+- `slack post` → readable 503
+- `approval request` blocked until it was decided over HTTP, then exited 0
+
+**Untested**: real Slack and GitHub (needs the app and the App from
+SETUP.md §4–5); `git push` through the credential helper against github.com.
+
+**Assumptions**:
+- Safe actions = Slack posts, reactions, PRs, comments and branch pushes. Risky
+  actions are whatever the agent instructions call risky (deploys, prod
+  writes). The server cannot tell a deploy from a test run, so the approval is
+  a sanctioned, audited path, not a sandbox (shared-account trust model).
+- With `MUXPAD_AUTH_MODE=off` (single-user/dev), the install itself may decide,
+  so there an approval is a prompt, not a gate.
+- The banner polls every 5s while the page is visible; it is not on the
+  event bus yet.

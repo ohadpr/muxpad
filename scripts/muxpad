@@ -1097,6 +1097,192 @@ EOF
   esac
 }
 
+# ─── slack (team bot) ──────────────────────────────────────────────────────
+#
+# team-muxpad: ONE Trayo Slack bot for the whole team. The token lives on the
+# server; this is a thin client. Every post says whose agent sent it and is
+# recorded as a card in the chat and a line in the audit log. No approval —
+# a Slack post is a safe action. The bot only sees channels it was invited to.
+cmd_slack() {
+  local sub="${1:-}"
+  shift || true
+  case "$sub" in
+    post)
+      reset_flags thread
+      parse_flags thread -- "$@"
+      local ch="${POSITIONAL[0]:-}" text="${POSITIONAL[1]:-}"
+      if [ -z "$ch" ] || [ -z "$text" ]; then
+        echo 'usage: muxpad slack post <#channel|ID> "<text>" [--thread=<ts>]' >&2; exit 1
+      fi
+      local body
+      body="$(jq -n --arg c "$ch" --arg t "$text" --arg th "${FLAG_thread:-}" \
+        '{channel:$c, text:$t} + (if $th == "" then {} else {thread_ts:$th} end)')"
+      local out
+      out="$(http_request POST /api/slack/post "$body")"
+      if [ "$JSON_OUTPUT" = 1 ]; then printf '%s\n' "$out"; return; fi
+      printf '%s✓%s posted  channel=%s ts=%s\n' "$C_GREEN" "$C_RESET" \
+        "$(jq -r .channel <<<"$out")" "$(jq -r .ts <<<"$out")"
+      local link; link="$(jq -r '.permalink // empty' <<<"$out")"
+      [ -n "$link" ] && printf '  %s\n' "$link"
+      ;;
+    read)
+      reset_flags limit thread since
+      parse_flags limit thread since -- "$@"
+      local ch="${POSITIONAL[0]:-}"
+      [ -z "$ch" ] && { echo 'usage: muxpad slack read <#channel|ID> [--limit=50] [--thread=<ts>] [--since=<unix-ts>]' >&2; exit 1; }
+      local qs="channel=$(jq -rn --arg v "$ch" '$v|@uri')&limit=${FLAG_limit:-50}"
+      [ -n "${FLAG_thread:-}" ] && qs="$qs&thread_ts=${FLAG_thread}"
+      [ -n "${FLAG_since:-}" ] && qs="$qs&oldest=${FLAG_since}"
+      local out; out="$(http_request GET "/api/slack/read?$qs")"
+      if [ "$JSON_OUTPUT" = 1 ]; then printf '%s\n' "$out"; return; fi
+      jq -r '.messages | reverse[] | "\(.ts)  \(.user // .bot_id // "?")  \(.text | gsub("\n"; " ") | .[0:300])"' <<<"$out"
+      ;;
+    react)
+      local ch="${1:-}" ts="${2:-}" emoji="${3:-}"
+      [ -z "$emoji" ] && { echo 'usage: muxpad slack react <#channel|ID> <ts> <emoji>' >&2; exit 1; }
+      http_request POST /api/slack/react "$(jq -n --arg c "$ch" --arg t "$ts" --arg e "$emoji" '{channel:$c, ts:$t, emoji:$e}')" >/dev/null
+      printf '%s✓%s reacted :%s:\n' "$C_GREEN" "$C_RESET" "${emoji//:/}"
+      ;;
+    channels)
+      local out; out="$(http_request GET /api/slack/channels)"
+      if [ "$JSON_OUTPUT" = 1 ]; then printf '%s\n' "$out"; return; fi
+      jq -r '.channels[] | "\(.id)  #\(.name)\(if .member then "" else "  (bot not invited)" end)"' <<<"$out"
+      ;;
+    status)
+      http_request GET /api/slack/status
+      ;;
+    *)
+      cat >&2 <<'EOF'
+usage:
+  muxpad slack post <#channel|ID> "<text>" [--thread=<ts>]
+  muxpad slack read <#channel|ID> [--limit=50] [--thread=<ts>] [--since=<unix-ts>]
+  muxpad slack react <#channel|ID> <ts> <emoji>
+  muxpad slack channels
+  muxpad slack status
+
+Posts go out as the team's Slack BOT, signed "Sent by <owner>'s agent".
+No approval is needed. The bot only reaches channels a human invited it to.
+EOF
+      exit 1
+      ;;
+  esac
+}
+
+# ─── github (team GitHub App) ──────────────────────────────────────────────
+#
+# team-muxpad: ONE Trayo GitHub App; the server mints short-lived tokens. PRs
+# and comments say whose agent opened them. Merging is NOT offered — branch
+# protection and a human review are the gate to main.
+cmd_github() {
+  local sub="${1:-}"
+  shift || true
+  case "$sub" in
+    pr)
+      reset_flags repo head base title body draft
+      parse_flags repo head base title body draft -- "$@"
+      if [ -z "${FLAG_repo:-}" ] || [ -z "${FLAG_head:-}" ] || [ -z "${FLAG_title:-}" ]; then
+        echo 'usage: muxpad github pr --repo=<owner/name> --head=<branch> --title="…" [--base=main] [--body="…"] [--draft=1]' >&2
+        exit 1
+      fi
+      local body
+      body="$(jq -n --arg r "$FLAG_repo" --arg h "$FLAG_head" --arg b "${FLAG_base:-}" \
+        --arg t "$FLAG_title" --arg bd "${FLAG_body:-}" --arg d "${FLAG_draft:-}" \
+        '{repo:$r, head:$h, title:$t, body:$bd, draft:($d != "" and $d != "0")} + (if $b == "" then {} else {base:$b} end)')"
+      local out; out="$(http_request POST /api/github/pr "$body")"
+      if [ "$JSON_OUTPUT" = 1 ]; then printf '%s\n' "$out"; return; fi
+      printf '%s✓%s PR #%s  %s\n' "$C_GREEN" "$C_RESET" "$(jq -r .number <<<"$out")" "$(jq -r .url <<<"$out")"
+      ;;
+    comment)
+      reset_flags repo number body
+      parse_flags repo number body -- "$@"
+      if [ -z "${FLAG_repo:-}" ] || [ -z "${FLAG_number:-}" ] || [ -z "${FLAG_body:-}" ]; then
+        echo 'usage: muxpad github comment --repo=<owner/name> --number=<n> --body="…"' >&2; exit 1
+      fi
+      local out
+      out="$(http_request POST /api/github/comment "$(jq -n --arg r "$FLAG_repo" --argjson n "$FLAG_number" --arg b "$FLAG_body" '{repo:$r, number:$n, body:$b}')")"
+      printf '%s✓%s %s\n' "$C_GREEN" "$C_RESET" "$(jq -r .url <<<"$out")"
+      ;;
+    credential)
+      # git credential helper protocol: `git` calls `<helper> get` and reads
+      # username=/password= lines. Anything but `get` is a no-op.
+      [ "${1:-get}" = "get" ] || exit 0
+      local out; out="$(http_request GET /api/github/credential)"
+      printf 'username=%s\npassword=%s\n' "$(jq -r .username <<<"$out")" "$(jq -r .password <<<"$out")"
+      ;;
+    setup-git)
+      # Point THIS repo's git at the App for github.com (not global config).
+      git config credential.https://github.com.helper '' &&
+        git config --add credential.https://github.com.helper "!$MUXPAD_BIN github credential"
+      printf '%s✓%s git in %s now authenticates to github.com as the team GitHub App\n' "$C_GREEN" "$C_RESET" "$(pwd)"
+      ;;
+    status)
+      http_request GET /api/github/status
+      ;;
+    *)
+      cat >&2 <<'EOF'
+usage:
+  muxpad github pr --repo=<owner/name> --head=<branch> --title="…" [--base=main] [--body="…"] [--draft=1]
+  muxpad github comment --repo=<owner/name> --number=<n> --body="…"
+  muxpad github setup-git        make `git push` in this repo use the team App
+  muxpad github credential       (git credential helper; used by setup-git)
+  muxpad github status
+
+PRs and comments are signed "Sent by <owner>'s agent". Opening a PR needs no
+approval. Merging is not offered: a human reviews and merges.
+EOF
+      exit 1
+      ;;
+  esac
+}
+
+# ─── approval (risky actions) ──────────────────────────────────────────────
+#
+# team-muxpad: before a RISKY action — a deploy, a production write, anything
+# irreversible outside this machine — ask the chat's owner. Blocks until they
+# (or an admin) decide in the chat. Exit 0 approved, 1 denied/expired, 2 timed out.
+cmd_approval() {
+  local sub="${1:-}"
+  shift || true
+  case "$sub" in
+    request)
+      reset_flags detail timeout
+      parse_flags detail timeout -- "$@"
+      local summary="${POSITIONAL[0]:-}"
+      [ -z "$summary" ] && { echo 'usage: muxpad approval request "<what you are about to do>" [--detail="…"] [--timeout=3600]' >&2; exit 1; }
+      local out id
+      out="$(http_request POST /api/approvals "$(jq -n --arg s "$summary" --arg d "${FLAG_detail:-}" '{summary:$s} + (if $d == "" then {} else {detail:$d} end)')")"
+      id="$(jq -r .id <<<"$out")"
+      echo "approval requested ($id) — waiting for the chat's owner to Approve or Deny in muxpad…" >&2
+      local deadline=$(( $(date +%s) + ${FLAG_timeout:-3600} ))
+      while [ "$(date +%s)" -lt "$deadline" ]; do
+        local st
+        st="$(http_request GET "/api/approvals/$id" | jq -r .state)"
+        case "$st" in
+          approved) echo "approved" ; exit 0 ;;
+          denied|expired) echo "$st" ; exit 1 ;;
+        esac
+        sleep 5
+      done
+      echo "timed out waiting for approval" >&2
+      exit 2
+      ;;
+    list)
+      http_request GET "/api/approvals?state=pending" | jq -r '.approvals[] | "\(.id)  \(.state)  \(.summary)"'
+      ;;
+    *)
+      cat >&2 <<'EOF'
+usage:
+  muxpad approval request "<what you are about to do>" [--detail="…"] [--timeout=3600]
+  muxpad approval list
+
+Run this BEFORE a risky action (deploy, production write). It blocks until
+the chat's owner (or an admin) decides. Exit 0 = approved, 1 = denied, 2 = timed out.
+EOF
+      exit 1
+      ;;
+  esac
+}
+
 # ─── say ───────────────────────────────────────────────────────────────────
 #
 # ADDRESS THE PERSON. Everything an agent does inside a scheduled fire is
@@ -5249,6 +5435,11 @@ daemon control:
   logs [--ptyd|--all]                tail server log (or ptyd / both)
   service install|print|status|uninstall   systemd user units (Linux hosts)
 
+team connectors (no approval for safe actions):
+  slack post|read|react|channels     the team Slack bot, signed with the owner's name
+  github pr|comment|setup-git        the team GitHub App (PRs, comments, git push)
+  approval request "<what>"          ask the chat's owner before a RISKY action
+
 HTTP CLI (requires the daemon; defaults read from MUXPAD_*_ID env):
   workspace new [--name=<name>]
   workspace list                              id, status, agents, tab count, name
@@ -5595,7 +5786,7 @@ USAGE
 # into the HTTP branch.
 needs_http() {
   case "$1" in
-    workspace|tab|pane|open|watch|search|publish|app) return 0 ;;
+    workspace|tab|pane|open|watch|search|publish|app|slack|github|approval) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -5657,6 +5848,9 @@ case "$VERB" in
   embed) cmd_embed "${ARGS[@]:1}" ;;
   node) cmd_node "${ARGS[@]:1}" ;;
   service) cmd_service "${ARGS[@]:1}" ;;
+  slack) cmd_slack "${ARGS[@]:1}" ;;
+  github) cmd_github "${ARGS[@]:1}" ;;
+  approval) cmd_approval "${ARGS[@]:1}" ;;
   _agent-hook) cmd_agent_hook ;;
   # Internal: print which tailscale binary this script would use, or nothing.
   # The only seam onto find_tailscale, so tailscale-bin.test.ts can check the

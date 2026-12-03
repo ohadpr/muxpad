@@ -40,3 +40,50 @@ export function useTabAccess(tabId: string | undefined | null): TabAccess | null
   return access;
 }
 
+/** team-muxpad: a risky action an agent in this chat is waiting on. */
+export interface PendingApproval {
+  id: string;
+  summary: string;
+  detail: string | null;
+  created_at: number;
+}
+
+export function decideApproval(id: string, approve: boolean): Promise<unknown> {
+  return req(`/api/approvals/${encodeURIComponent(id)}/decide`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ approve }),
+  });
+}
+
+/**
+ * The chat's pending approvals, re-read every few seconds while the page is
+ * visible. An agent blocked in `muxpad approval request` is waiting on this.
+ */
+export function usePendingApprovals(tabId: string | undefined | null): {
+  pending: PendingApproval[];
+  refresh: () => void;
+} {
+  const [pending, setPending] = useState<PendingApproval[]>([]);
+  const [tick, setTick] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: tick forces a reload
+  useEffect(() => {
+    if (!tabId) return;
+    let live = true;
+    const load = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      req<{ approvals: PendingApproval[] }>(
+        `/api/approvals?state=pending&tab=${encodeURIComponent(tabId)}`,
+      )
+        .then((r) => live && setPending(r.approvals ?? []))
+        .catch(() => live && setPending([]));
+    };
+    load();
+    const t = setInterval(load, 5000);
+    return () => {
+      live = false;
+      clearInterval(t);
+    };
+  }, [tabId, tick]);
+  return { pending, refresh: () => setTick((n) => n + 1) };
+}

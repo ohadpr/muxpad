@@ -211,6 +211,9 @@ stories in those pages got written.
 | \`mentions\` | an \`@other-chat\` handed to you as context |
 | \`turns\` | what a turn costs, and how to wait without burning tokens |
 | \`tasks\` | work that outlives your turn: \`muxpad task\`, and what continues it |
+| \`slack\` | the team Slack bot — posts signed with your owner's name, no approval |
+| \`github\` | the team GitHub App — push, open PRs, comment; never merge |
+| \`approvals\` | ask the chat's owner before a RISKY action (deploy, prod write) |
 
 \`muxpad help\` with no topic lists them.
 
@@ -906,6 +909,54 @@ task comes back to life by itself when they answer.
 
 **ONE OPEN TASK PER CHAT.** Declaring a second supersedes the first, because a
 chat with three open tasks has no answer to "what are you doing now".
+`,
+  slack: `## Slack — the team bot, signed with your owner's name
+
+\`muxpad slack post|read|react|channels\` reach the company Slack through ONE
+team bot. The server holds the bot token; you never see it and must never
+look for one.
+
+- \`muxpad slack post <#channel|ID> "text" [--thread=<ts>]\` posts as the bot.
+  Every post is signed "Sent by <owner>'s agent (chat: …)", leaves a card in
+  this chat and a line in the audit log. **No approval** — a Slack post is a
+  safe action. Write it as a colleague would read it: short, plain, and only
+  what was asked for.
+- \`muxpad slack read <#channel|ID> [--limit=50] [--thread=<ts>] [--since=<ts>]\`
+  reads recent messages; \`muxpad slack channels\` lists what the bot can see.
+- \`muxpad slack react <#channel|ID> <ts> <emoji>\`.
+
+The bot only sees channels a human invited it to. \`not_in_channel\` means
+exactly that: tell the user someone must \`/invite\` the bot. Never DM people
+the user did not name, and never post to a channel the user did not ask for.
+`,
+  github: `## GitHub — the team GitHub App
+
+The team acts on GitHub through ONE GitHub App; there are no personal tokens.
+
+- \`muxpad github setup-git\` (once per repo) makes \`git push\`/\`fetch\` to
+  github.com authenticate as the App, with short-lived tokens.
+- \`muxpad github pr --repo=owner/name --head=<branch> --title="…" [--base=main]
+  [--body="…"] [--draft=1]\` opens a pull request. The body is signed "Sent
+  by <owner>'s agent". **No approval** — opening a PR is a safe action.
+- \`muxpad github comment --repo=owner/name --number=<n> --body="…"\`.
+
+There is NO merge verb, on purpose: a person reviews and merges. Never push
+to the default branch directly; push a branch and open a PR. \`gh\` with a
+personal login is not the route here.
+`,
+  approvals: `## Approvals — ask the owner before anything risky
+
+Safe actions (a Slack post, opening a PR, pushing a branch) need no approval.
+RISKY ones do: a deploy, a production database write, deleting shared data,
+spending money, anything irreversible outside this machine.
+
+\`muxpad approval request "deploy api@abc123 to production" [--detail="…"]\`
+
+shows Approve / Deny in this chat for its OWNER (or an admin) and BLOCKS
+until they decide. Exit 0 = approved, go ahead; 1 = denied or expired, stop
+and say so; 2 = timed out (default an hour). Run it in the background if you
+have other work, and never retry a denial without new information. Ask once
+per action, naming exactly what will happen — not "approve my plan".
 `,
   turns: `## Working across chats and terminals
 

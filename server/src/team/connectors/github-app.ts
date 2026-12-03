@@ -1,0 +1,327 @@
+import { createSign } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import type Database from 'better-sqlite3';
+import { Hono } from 'hono';
+import { ChatActionStore } from '../../store/ChatActionStore.js';
+import { PaneStore } from '../../store/PaneStore.js';
+import { currentPrincipal } from '../actor.js';
+import { recordAudit } from '../audit.js';
+import { attributionFor, attributionLine } from './attribution.js';
+
+/**
+ * THE TRAYO GITHUB APP (milestone 5).
+ *
+ * One GitHub App installed on the trayoai org; no personal tokens. The server
+ * holds the App's private key, mints short-lived installation tokens, and
+ * opens PRs / comments on the agent's behalf with "Opened by <person>'s agent"
+ * in the body. Opening a PR needs no approval (a safe action, by decision);
+ * MERGING is not offered here at all — branch protection plus a human review
+ * is the gate for what reaches main.
+ *
+ * Config (docs/team/SETUP.md):
+ *   MUXPAD_GITHUB_APP_ID                 the App's numeric id
+ *   MUXPAD_GITHUB_APP_PRIVATE_KEY_FILE   path to its .pem (mode 600)
+ *   MUXPAD_GITHUB_APP_INSTALLATION_ID    the trayoai installation's id
+ */
+
+type Fetch = typeof fetch;
+
+export interface GithubConfig {
+  appId: string;
+  privateKey: string;
+  installationId: string;
+}
+
+export function githubConfig(env: NodeJS.ProcessEnv = process.env): GithubConfig | null {
+  const appId = env.MUXPAD_GITHUB_APP_ID?.trim();
+  const installationId = env.MUXPAD_GITHUB_APP_INSTALLATION_ID?.trim();
+  const keyFile = env.MUXPAD_GITHUB_APP_PRIVATE_KEY_FILE?.trim();
+  const inlineKey = env.MUXPAD_GITHUB_APP_PRIVATE_KEY?.trim();
+  if (!appId || !installationId || (!keyFile && !inlineKey)) return null;
+  let privateKey = inlineKey ?? '';
+  if (keyFile) {
+    try {
+      privateKey = readFileSync(keyFile, 'utf8');
+    } catch {
+      return null;
+    }
+  }
+  return { appId, installationId, privateKey: privateKey.replace(/\\n/g, '\n') };
+}
+
+const b64url = (b: Buffer | string) =>
+  Buffer.from(b).toString('base64').replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
+
+/** The App JWT GitHub wants for /app/* calls: RS256, ≤10 minutes. */
+export function appJwt(cfg: Pick<GithubConfig, 'appId' | 'privateKey'>, now = Date.now()): string {
+  const iat = Math.floor(now / 1000) - 60; // clock skew allowance, per GitHub docs
+  const header = b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+  const payload = b64url(JSON.stringify({ iat, exp: iat + 540, iss: cfg.appId }));
+  const signer = createSign('RSA-SHA256');
+  signer.update(`${header}.${payload}`);
+  return `${header}.${payload}.${b64url(signer.sign(cfg.privateKey))}`;
+}
+
+export class GithubError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export class GithubApp {
+  private token: { value: string; expiresAt: number } | null = null;
+  private readonly f: Fetch;
+  constructor(
+    private readonly cfg: GithubConfig,
+    f?: Fetch,
+  ) {
+    this.f = f ?? fetch;
+  }
+
+  /** An installation token, cached until five minutes before it expires. */
+  async installationToken(now = Date.now()): Promise<{ value: string; expiresAt: number }> {
+    if (this.token && this.token.expiresAt - 5 * 60_000 > now) return this.token;
+    const res = await this.f(
+      `https://api.github.com/app/installations/${this.cfg.installationId}/access_tokens`,
+      {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${appJwt(this.cfg, now)}`,
+          accept: 'application/vnd.github+json',
+          'x-github-api-version': '2022-11-28',
+          'user-agent': 'team-muxpad',
+        },
+      },
+    );
+    const json = (await res.json().catch(() => ({}))) as {
+      token?: string;
+      expires_at?: string;
+      message?: string;
+    };
+    if (!res.ok || !json.token)
+      throw new GithubError(res.status, json.message ?? 'could not mint a token');
+    this.token = {
+      value: json.token,
+      expiresAt: Date.parse(json.expires_at ?? '') || now + 3_600_000,
+    };
+    return this.token;
+  }
+
+  async api<T>(method: string, path: string, body?: unknown): Promise<T> {
+    const { value } = await this.installationToken();
+    const res = await this.f(`https://api.github.com${path}`, {
+      method,
+      headers: {
+        authorization: `Bearer ${value}`,
+        accept: 'application/vnd.github+json',
+        'x-github-api-version': '2022-11-28',
+        'user-agent': 'team-muxpad',
+        ...(body ? { 'content-type': 'application/json' } : {}),
+      },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+    const json = (await res.json().catch(() => ({}))) as T & { message?: string; errors?: unknown };
+    if (!res.ok) {
+      const extra = json.errors ? ` ${JSON.stringify(json.errors)}` : '';
+      throw new GithubError(res.status, `${json.message ?? `HTTP ${res.status}`}${extra}`);
+    }
+    return json;
+  }
+}
+
+// owner/name. A segment of only dots would walk the API path (`/repos/../x`).
+const REPO = /^(?!\.+\/)[A-Za-z0-9_.-]+\/(?!\.+$)[A-Za-z0-9_.-]+$/;
+
+let shared: { key: string; app: GithubApp } | null = null;
+function appFor(cfg: GithubConfig, f?: Fetch): GithubApp {
+  const key = `${cfg.appId}:${cfg.installationId}`;
+  if (f) return new GithubApp(cfg, f);
+  if (!shared || shared.key !== key) shared = { key, app: new GithubApp(cfg) };
+  return shared.app;
+}
+
+/** Mounted at `/api/github`. */
+export function githubRoutes(deps: {
+  db: Database.Database;
+  config?: () => GithubConfig | null;
+  fetch?: Fetch;
+}): Hono {
+  const app = new Hono();
+  const cfgOf = deps.config ?? (() => githubConfig());
+
+  const card = (input: {
+    kind: string;
+    title: string;
+    url?: string | null;
+    body?: string | null;
+    state: 'sent' | 'failed';
+    detail?: string | null;
+  }) => {
+    const a = attributionFor(deps.db);
+    if (!a.paneId || !new PaneStore(deps.db).getById(a.paneId)) return;
+    try {
+      new ChatActionStore(deps.db).record({ pane_id: a.paneId, ...input });
+    } catch {
+      /* a card records an act; it never blocks one */
+    }
+  };
+
+  app.get('/status', (c) => c.json({ configured: !!cfgOf() }));
+
+  app.use('*', async (c, next) => {
+    if (new URL(c.req.url).pathname.endsWith('/status')) return next();
+    if (!cfgOf()) {
+      return c.json(
+        {
+          error: {
+            code: 'github_not_configured',
+            message:
+              'the team GitHub App is not set up on this server (MUXPAD_GITHUB_APP_*; docs/team/SETUP.md)',
+          },
+        },
+        503,
+      );
+    }
+    return next();
+  });
+
+  app.post('/pr', async (c) => {
+    const b = (await c.req.json().catch(() => null)) as {
+      repo?: string;
+      head?: string;
+      base?: string;
+      title?: string;
+      body?: string;
+      draft?: boolean;
+    } | null;
+    if (!b?.repo || !REPO.test(b.repo) || !b.head || !b.title) {
+      return c.json(
+        {
+          error: {
+            code: 'invalid_request',
+            message: 'repo (owner/name), head and title are required',
+          },
+        },
+        400,
+      );
+    }
+    const gh = appFor(cfgOf() as GithubConfig, deps.fetch);
+    const a = attributionFor(deps.db);
+    const body = `${b.body?.trim() ? `${b.body.trim()}\n\n` : ''}---\n_${attributionLine(a)}_`;
+    try {
+      const base =
+        b.base ??
+        (await gh.api<{ default_branch: string }>('GET', `/repos/${b.repo}`)).default_branch;
+      const pr = await gh.api<{ number: number; html_url: string }>(
+        'POST',
+        `/repos/${b.repo}/pulls`,
+        {
+          title: b.title,
+          head: b.head,
+          base,
+          body,
+          draft: !!b.draft,
+        },
+      );
+      card({
+        kind: 'github.pr',
+        title: `Opened PR #${pr.number} in ${b.repo}`,
+        url: pr.html_url,
+        body: b.title,
+        state: 'sent',
+      });
+      recordAudit(deps.db, {
+        verb: 'github.pr',
+        target: `${b.repo}#${pr.number}`,
+        detail: { head: b.head, base, url: pr.html_url },
+      });
+      return c.json({ ok: true, number: pr.number, url: pr.html_url });
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      card({
+        kind: 'github.pr',
+        title: `Opened a PR in ${b.repo}`,
+        body: b.title,
+        state: 'failed',
+        detail: msg.slice(0, 200),
+      });
+      recordAudit(deps.db, {
+        verb: 'github.pr',
+        target: b.repo,
+        outcome: 'failed',
+        detail: { error: msg },
+      });
+      return c.json({ error: { code: 'github_error', message: msg } }, 502);
+    }
+  });
+
+  app.post('/comment', async (c) => {
+    const b = (await c.req.json().catch(() => null)) as {
+      repo?: string;
+      number?: number;
+      body?: string;
+    } | null;
+    if (!b?.repo || !REPO.test(b.repo) || !b.number || !b.body?.trim()) {
+      return c.json(
+        { error: { code: 'invalid_request', message: 'repo, number and body are required' } },
+        400,
+      );
+    }
+    const gh = appFor(cfgOf() as GithubConfig, deps.fetch);
+    const a = attributionFor(deps.db);
+    try {
+      const out = await gh.api<{ html_url: string }>(
+        'POST',
+        `/repos/${b.repo}/issues/${b.number}/comments`,
+        {
+          body: `${b.body.trim()}\n\n_${attributionLine(a)}_`,
+        },
+      );
+      card({
+        kind: 'github.comment',
+        title: `Commented on ${b.repo}#${b.number}`,
+        url: out.html_url,
+        body: b.body,
+        state: 'sent',
+      });
+      recordAudit(deps.db, {
+        verb: 'github.comment',
+        target: `${b.repo}#${b.number}`,
+        detail: { url: out.html_url },
+      });
+      return c.json({ ok: true, url: out.html_url });
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      return c.json({ error: { code: 'github_error', message: msg } }, 502);
+    }
+  });
+
+  /**
+   * A short-lived installation token for `git push`, served to the git
+   * credential helper (`muxpad github credential`). Only for callers inside a
+   * pane or the install itself — never a browser.
+   */
+  app.get('/credential', async (c) => {
+    const p = currentPrincipal();
+    if (!p || p.kind === 'user') {
+      return c.json({ error: { code: 'forbidden', message: 'for agents and the CLI only' } }, 403);
+    }
+    try {
+      const t = await appFor(cfgOf() as GithubConfig, deps.fetch).installationToken();
+      recordAudit(deps.db, {
+        verb: 'github.credential',
+        target: 'git',
+        detail: { expires_at: t.expiresAt },
+      });
+      return c.json({ username: 'x-access-token', password: t.value, expires_at: t.expiresAt });
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      return c.json({ error: { code: 'github_error', message: msg } }, 502);
+    }
+  });
+
+  return app;
+}
