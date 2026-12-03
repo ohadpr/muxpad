@@ -77,62 +77,113 @@ const streamText = (frames: RunnerFrame[]) =>
     .join('');
 
 describe('readAgyEvent', () => {
-  it('takes the conversation id and model out of init', () => {
+  it('takes the conversation id off the EVENT, where agy actually puts it', () => {
+    // VERBATIM from agy 1.5.23. The published docs put the id inside `init`;
+    // it is at the top level. Reading the doc's way adopts no id, so every
+    // turn starts a new conversation and the pane has no memory — which is
+    // invisible until somebody notices the agent has forgotten the thread.
+    expect(
+      readAgyEvent({
+        event: 'init',
+        conversation_id: 'a15067e5-6a77-404f-b67d-b11ecfaf6d5a',
+        init: { cwd: '/tmp', tools: [], permission_mode: 'always-proceed' },
+      }),
+    ).toEqual({
+      kind: 'init',
+      conversationId: 'a15067e5-6a77-404f-b67d-b11ecfaf6d5a',
+      model: null,
+    });
+  });
+
+  it('still reads an id nested in init, if a later build moves it back', () => {
     expect(
       readAgyEvent({ event: 'init', init: { conversation_id: 'c-1', model: 'gemini-x' } }),
     ).toEqual({ kind: 'init', conversationId: 'c-1', model: 'gemini-x' });
   });
 
-  it('reads a streaming delta and a final whole reply differently', () => {
+  it('reads the DONE as the LAST delta, not as the whole reply', () => {
+    // Measured: the DONE for an agent_response carries `text_delta`, usually
+    // just "\n". The docs say it carries the whole reply. Believing them
+    // drops the tail of every answer.
     expect(
       readAgyEvent({
         event: 'step_update',
-        step_update: { step_type: 'agent_response', state: 'ACTIVE', text_delta: 'he' },
+        step_update: { step_type: 'agent_response', state: 'ACTIVE', text_delta: 'hello from a' },
       }),
-    ).toEqual({ kind: 'text', text: 'he', final: false });
+    ).toEqual({ kind: 'text', text: 'hello from a', final: false });
     expect(
       readAgyEvent({
         event: 'step_update',
-        step_update: { step_type: 'agent_response', state: 'DONE', text: 'hello' },
+        step_update: { step_type: 'agent_response', state: 'DONE', text_delta: '\n' },
       }),
-    ).toEqual({ kind: 'text', text: 'hello', final: true });
+    ).toEqual({ kind: 'text', text: '\n', final: true });
   });
 
-  it('reads a tool call and its result, including the failure shape', () => {
-    expect(
-      readAgyEvent({
-        event: 'step_update',
-        step_update: {
-          step_type: 'tool',
-          state: 'ACTIVE',
-          step_id: 's1',
-          tool_name: 'run_command',
-          tool_info: { parameters: { cmd: 'ls' } },
-        },
-      }),
-    ).toEqual({ kind: 'tool-start', id: 's1', name: 'run_command', input: { cmd: 'ls' } });
+  it('reads a tool call and its result — shape taken verbatim from agy', () => {
+    const start = readAgyEvent({
+      event: 'step_update',
+      step_update: {
+        conversation_id: '4f4d813b',
+        step_index: 2,
+        state: 'ACTIVE',
+        step_type: 'tool',
+        tool_name: 'run_command',
+        tool_info: { name: 'run_command', parameters: { CommandLine: 'echo probe-ok' } },
+      },
+    });
+    expect(start).toEqual({
+      kind: 'tool-start',
+      // `step_index` pairs the ACTIVE with its DONE. Keying on the tool NAME
+      // would merge two concurrent calls to the same tool into one row.
+      id: 'step-2',
+      name: 'run_command',
+      input: { CommandLine: 'echo probe-ok' },
+    });
     const done = readAgyEvent({
       event: 'step_update',
       step_update: {
-        step_type: 'tool',
+        step_index: 2,
         state: 'DONE',
-        step_id: 's1',
+        step_type: 'tool',
         tool_name: 'run_command',
-        tool_info: { parameters: { cmd: 'ls' }, error: { type: 'E', message: 'boom' } },
+        tool_info: { name: 'run_command', parameters: {}, output: 'Command output:\nprobe-ok' },
       },
     });
-    expect(done).toMatchObject({ kind: 'tool-end', id: 's1', ok: false, text: 'boom' });
+    expect(done).toMatchObject({ kind: 'tool-end', id: 'step-2', ok: true });
+    expect((done as { text: string }).text).toContain('probe-ok');
+  });
+
+  it('reports a failed tool with the error message, not the output', () => {
+    const done = readAgyEvent({
+      event: 'step_update',
+      step_update: {
+        step_index: 3,
+        state: 'DONE',
+        step_type: 'tool',
+        tool_name: 'run_command',
+        tool_info: { parameters: {}, error: { type: 'E', message: 'boom' } },
+      },
+    });
+    expect(done).toMatchObject({ kind: 'tool-end', ok: false, text: 'boom' });
   });
 
   it('reads the result, and keeps an ERROR status as an error', () => {
-    expect(readAgyEvent({ event: 'result', result: { status: 'SUCCESS' } })).toEqual({
+    expect(
+      readAgyEvent({
+        event: 'result',
+        result: { status: 'SUCCESS', response: 'hello from antigravity\n' },
+      }),
+    ).toEqual({
       kind: 'result',
       ok: true,
       error: null,
+      // The full reply, and the only place it exists when a turn streamed
+      // nothing at all.
+      response: 'hello from antigravity\n',
     });
     expect(
       readAgyEvent({ event: 'result', result: { status: 'ERROR', error: { message: 'nope' } } }),
-    ).toEqual({ kind: 'result', ok: false, error: 'nope' });
+    ).toMatchObject({ kind: 'result', ok: false, error: 'nope' });
   });
 
   it('ignores the step types that are not ours to render', () => {
@@ -231,17 +282,23 @@ describe('antigravity backend', () => {
     b.send('hi');
     await tick();
     const args = calls[1]?.args ?? [];
-    expect(args.slice(0, 4)).toEqual([
-      '-p',
+    // ── `-p` TAKES THE NEXT ARGUMENT ──────────────────────────────────
+    // `agy -p --output-format stream-json …` is ACCEPTED and spends the turn
+    // on the wrong prompt — agy's own words: `-p took "--output-format" as
+    // its prompt, so the intended prompt was left as an argument and
+    // ignored`. Silent, and on every message. So flags first, prompt last
+    // and attached with `=`, which is the form that error asks for.
+    expect(args.slice(0, 3)).toEqual([
       '--output-format',
       'stream-json',
       '--dangerously-skip-permissions',
     ]);
+    expect(args).not.toContain('-p');
+    expect(args[args.length - 1]).toMatch(/^-p=/);
+    expect(args[args.length - 1]).toContain('hi');
     // A permission prompt in a spawn-per-turn CLI has nothing to answer it:
     // the turn would hang until the stall watchdog killed it.
     expect(args).not.toContain('--sandbox');
-    // The prompt is last, and it is the whole prompt.
-    expect(args[args.length - 1]).toContain('hi');
   });
 
   it('adopts the conversation id and resumes with it next turn', async () => {
@@ -249,7 +306,7 @@ describe('antigravity backend', () => {
     b.send('one');
     await tick();
     const first = calls[1]!.child;
-    line(first, { event: 'init', init: { conversation_id: 'conv-abc' } });
+    line(first, { event: 'init', conversation_id: 'conv-abc', init: {} });
     line(first, { event: 'result', result: { status: 'SUCCESS', conversation_id: 'conv-abc' } });
     await tick();
     b.send('two');
@@ -267,40 +324,44 @@ describe('antigravity backend', () => {
     b.send('hi');
     await tick();
     const c = calls[1]!.child;
-    line(c, { event: 'init', init: { conversation_id: 'c1' } });
+    line(c, { event: 'init', conversation_id: 'c1', init: {} });
+    const say = (state: string, text_delta: string) =>
+      line(c, {
+        event: 'step_update',
+        step_update: { step_type: 'agent_response', state, text_delta },
+      });
+    // Verbatim from a real turn: two ACTIVE deltas, then a DONE carrying
+    // "\n". Treating the DONE as the whole reply drops that newline;
+    // treating it as a repeat and skipping it drops it too.
+    say('ACTIVE', 'hello from a');
+    say('ACTIVE', 'ntigravity');
+    say('DONE', '\n');
     line(c, {
-      event: 'step_update',
-      step_update: { step_type: 'agent_response', state: 'ACTIVE', text_delta: 'he' },
+      event: 'result',
+      result: { status: 'SUCCESS', response: 'hello from antigravity\n' },
     });
-    line(c, {
-      event: 'step_update',
-      step_update: { step_type: 'agent_response', state: 'ACTIVE', text_delta: 'llo' },
-    });
-    line(c, {
-      event: 'step_update',
-      step_update: { step_type: 'agent_response', state: 'DONE', text: 'hello' },
-    });
-    line(c, { event: 'result', result: { status: 'SUCCESS' } });
     await tick();
-    expect(streamText(frames)).toBe('hello');
+    expect(streamText(frames)).toBe('hello from antigravity\n');
+    // ONE transcript entry, written at the result from everything that
+    // arrived — not one per delta, and not two.
     const assistant = readLog('c1').filter((e) => e.kind === 'assistant');
     expect(assistant).toHaveLength(1);
-    expect((assistant[0] as { text: string }).text).toBe('hello');
+    expect((assistant[0] as { text: string }).text).toBe('hello from antigravity\n');
   });
 
-  it('streams a reply that arrives ONLY as a DONE', async () => {
+  it('speaks a turn that streamed NOTHING, from result.response', async () => {
     const { b, frames, calls } = await boot();
     b.send('hi');
     await tick();
     const c = calls[1]!.child;
-    line(c, { event: 'init', init: { conversation_id: 'c2' } });
-    line(c, {
-      event: 'step_update',
-      step_update: { step_type: 'agent_response', state: 'DONE', text: 'short' },
-    });
-    line(c, { event: 'result', result: { status: 'SUCCESS' } });
+    line(c, { event: 'init', conversation_id: 'c2', init: {} });
+    // A tool-only turn, or a reply short enough that agy sent no deltas.
+    // `result.response` is the only place the words exist; without this the
+    // chat shows an empty bubble above a successful turn.
+    line(c, { event: 'result', result: { status: 'SUCCESS', response: 'short' } });
     await tick();
     expect(streamText(frames)).toBe('short');
+    expect(readLog('c2').filter((e) => e.kind === 'assistant')).toHaveLength(1);
   });
 
   it('ends a failed turn with the archive’s own words', async () => {
@@ -308,7 +369,7 @@ describe('antigravity backend', () => {
     b.send('hi');
     await tick();
     const c = calls[1]!.child;
-    line(c, { event: 'init', init: { conversation_id: 'c3' } });
+    line(c, { event: 'init', conversation_id: 'c3', init: {} });
     line(c, {
       event: 'result',
       result: { status: 'ERROR', error: { message: 'quota exhausted' } },
@@ -362,7 +423,7 @@ describe('antigravity backend', () => {
     await tick();
     calls[1]?.child.emit('close', 0); // …installed by the time it is asked
     await tick();
-    expect(calls[2]?.args).toContain('-p');
+    expect(calls[2]?.args.some((a) => a.startsWith('-p='))).toBe(true);
     expect(frames.some((f) => f.t === 'turn-start')).toBe(true);
   });
 
@@ -375,5 +436,37 @@ describe('antigravity backend', () => {
       { spawn, listModels: noModels, bin: 'agy' },
     );
     expect(logs.join('\n')).toContain('chat mode is Claude-only');
+  });
+});
+
+/**
+ * ── THE REAL OUTPUT, KEPT ────────────────────────────────────────────────
+ *
+ * Captured from `agy models` (1.5.23) on the machine this was built for. It
+ * is TAB-separated, with a "Fetching…" line in front — and the first parser
+ * written from the docs matched neither, so it returned an empty list and the
+ * picker would have offered only "Default" with four real models on screen in
+ * a terminal. Pinned verbatim, because that is the only way this stays true.
+ */
+describe('parseAgyModels, against what agy actually prints', () => {
+  const REAL = [
+    'Fetching available models...',
+    'gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)',
+    'gemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (XHigh)',
+    'gemini-4-hydrogen-medium\tGemini 4 Hydrogen (Medium)',
+    'gemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)',
+  ].join('\n');
+
+  it('reads every model, and drops the status line', () => {
+    const { models, defaultModel } = parseAgyModels(REAL);
+    expect(models).toEqual([
+      { value: 'gemini-4-hydrogen-high', displayName: 'Gemini 4 Hydrogen (High)' },
+      { value: 'gemini-4-hydrogen-xhigh', displayName: 'Gemini 4 Hydrogen (XHigh)' },
+      { value: 'gemini-4-hydrogen-medium', displayName: 'Gemini 4 Hydrogen (Medium)' },
+      { value: 'gemini-4-hydrogen-low', displayName: 'Gemini 4 Hydrogen (Low)' },
+    ]);
+    // agy marks no default in this output, and inventing one would pin a
+    // model muxpad chose rather than letting agy pick its own.
+    expect(defaultModel).toBeNull();
   });
 });

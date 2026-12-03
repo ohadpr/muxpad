@@ -6,24 +6,31 @@
 //
 // `--output-format stream-json` is NDJSON whose discriminator is `event`, NOT
 // `type` — which is the one thing that makes this look like the Cursor
-// backend and behave differently. Three event kinds (antigravity.google/docs
-// /cli/headless):
+// backend and behave differently.
 //
-//   init         once, at the start. `init.conversation_id` is the thing to
-//                resume with; `init.model` is what it actually ran.
-//   step_update  repeated. `step_update.step_type` says which kind:
-//                  agent_response — assistant text. Partial text arrives as
-//                    `text_delta` on ACTIVE events and the final DONE carries
-//                    the whole thing, so a short reply may be ONE DONE with
-//                    no deltas at all. Both paths are handled, and the DONE
-//                    is reconciled against what was already streamed rather
-//                    than appended — otherwise every short turn says itself
-//                    twice.
-//                  tool — `tool_name` plus `tool_info` {name, parameters,
-//                    output, error?}.
-//                  user_input, checkpoint — recorded as nothing; they are
-//                    muxpad's own message coming back and a session marker.
-//   result       once, at the end. `result.status` is SUCCESS or ERROR.
+// WRITTEN AGAINST REAL OUTPUT (agy 1.5.23), because the published docs are
+// wrong in two places that both fail silently:
+//
+//   init         once. `conversation_id` is at the TOP LEVEL of the event,
+//                NOT inside `init` where the docs put it — read the doc's
+//                way and you adopt no id, so every turn starts a new
+//                conversation and the pane has no memory. `init` itself
+//                carries cwd, the tool list and permission_mode, and no
+//                model at all.
+//   step_update  repeated, with `step_index` as the step's id.
+//                  agent_response — assistant text, as `text_delta`, on
+//                    ACTIVE **and on DONE**. The docs say the DONE carries
+//                    the whole reply; it does not, it carries the LAST
+//                    delta (often just "\n"). So deltas simply accumulate
+//                    and DONE ends the step. Treating DONE as the whole
+//                    reply drops the tail of every answer.
+//                  tool — `tool_name`, `tool_info` {name, parameters,
+//                    output}, and an `error` object when it fails.
+//                  user_input, checkpoint — nothing to render; they are
+//                    muxpad's own message coming back, and a marker.
+//   result       once. `status` is SUCCESS or ERROR, and `response` holds
+//                the full reply — which is the authority when a turn
+//                produced no deltas at all.
 //
 // ── WHAT THIS BACKEND DOES NOT DO ────────────────────────────────────────
 //
@@ -117,8 +124,14 @@ export function parseAgyModels(out: string): {
   for (const raw of trimmed.split('\n')) {
     const line = raw.trim();
     // A heading, a blank, or prose. A model line starts with its id.
-    if (!line || /^(available|models|usage|name\b)/i.test(line)) continue;
-    const m = line.match(/^[*\s]*([A-Za-z0-9][\w.:-]*)\s*(?:[-–—]\s*(.*))?$/);
+    // `Fetching available models…` is the real one this skips — measured, not
+    // imagined: it is the first line `agy models` prints.
+    if (!line || /^(fetching|available|models|usage|name\b)/i.test(line)) continue;
+    // TAB-separated is what agy 1.5.23 actually emits
+    // (`gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)`). A dash is
+    // accepted too, because that is the shape its siblings use and a parser
+    // that only knows one of them silently returns an empty picker.
+    const m = line.match(/^[*\s]*([A-Za-z0-9][\w.:-]*)(?:[\t ]+[-–—]?[\t ]*(.*))?$/);
     if (!m) continue;
     const value = m[1] as string;
     const rest = (m[2] ?? '').trim();
@@ -153,14 +166,19 @@ export type AgyAction =
   | { kind: 'text'; text: string; final: boolean }
   | { kind: 'tool-start'; id: string; name: string; input: unknown }
   | { kind: 'tool-end'; id: string; name: string; input: unknown; ok: boolean; text: string }
-  | { kind: 'result'; ok: boolean; error: string | null }
+  /** `response` is the whole reply, and the ONLY source of it when a turn
+   *  emitted no deltas at all. */
+  | { kind: 'result'; ok: boolean; error: string | null; response: string }
   | { kind: 'ignore' };
 
 export function readAgyEvent(ev: Record<string, unknown>): AgyAction {
   const event = ev.event as string | undefined;
+  // THE ID IS ON THE EVENT, not in the payload — see the note at the top of
+  // this file. The payload is checked too, so a build that moves it back
+  // keeps working rather than silently losing the conversation.
+  const init = (ev.init ?? {}) as Record<string, unknown>;
+  const cid = typeof ev.conversation_id === 'string' ? ev.conversation_id : init.conversation_id;
   if (event === 'init') {
-    const init = (ev.init ?? {}) as Record<string, unknown>;
-    const cid = init.conversation_id;
     const model = init.model;
     return {
       kind: 'init',
@@ -173,13 +191,12 @@ export function readAgyEvent(ev: Record<string, unknown>): AgyAction {
     const stepType = step.step_type as string | undefined;
     const state = String(step.state ?? '').toUpperCase();
     if (stepType === 'agent_response') {
-      // A DONE may carry the whole text even when deltas already streamed it,
-      // so the caller reconciles; this only reports which of the two it is.
-      const delta = step.text_delta;
-      const whole = step.text ?? (step as { content?: unknown }).content;
-      if (state === 'DONE')
-        return { kind: 'text', text: asText(whole) || asText(delta), final: true };
-      return { kind: 'text', text: asText(delta) || asText(whole), final: false };
+      // DELTAS ACCUMULATE, including the one on the DONE. The docs say DONE
+      // carries the whole reply; measured, it carries the last delta — often
+      // just a newline — so reconciling against it drops the tail of every
+      // answer. `final` means "this step is over", nothing more.
+      const delta = asText(step.text_delta);
+      return { kind: 'text', text: delta, final: state === 'DONE' };
     }
     if (stepType === 'tool') {
       const info = (step.tool_info ?? {}) as Record<string, unknown>;
@@ -187,10 +204,15 @@ export function readAgyEvent(ev: Record<string, unknown>): AgyAction {
         (typeof step.tool_name === 'string' && step.tool_name) ||
         (typeof info.name === 'string' && info.name) ||
         'tool';
+      // `step_index` is what agy actually stamps, and it pairs the ACTIVE
+      // with its DONE. Falling back to the name would merge two concurrent
+      // calls to the same tool into one row.
       const id =
-        (typeof step.step_id === 'string' && step.step_id) ||
-        (typeof step.id === 'string' && step.id) ||
-        `${name}:${state}`;
+        step.step_index !== undefined
+          ? `step-${String(step.step_index)}`
+          : (typeof step.step_id === 'string' && step.step_id) ||
+            (typeof step.id === 'string' && step.id) ||
+            `${name}:${state}`;
       const input = info.parameters ?? {};
       if (state === 'DONE') {
         const error = info.error as Record<string, unknown> | undefined;
@@ -221,7 +243,12 @@ export function readAgyEvent(ev: Record<string, unknown>): AgyAction {
           ? ((err as { message: string }).message as string)
           : null;
     const ok = status === 'SUCCESS' && !message;
-    return { kind: 'result', ok, error: ok ? null : (message ?? `agy turn ${status || 'failed'}`) };
+    return {
+      kind: 'result',
+      ok,
+      error: ok ? null : (message ?? `agy turn ${status || 'failed'}`),
+      response: asText(result.response),
+    };
   }
   return { kind: 'ignore' };
 }
@@ -346,11 +373,23 @@ export function createAntigravityBackend(
   }
 
   function buildArgs(prompt: string, useResume: boolean): string[] {
+    // ── `-p` TAKES THE NEXT ARGUMENT, so it goes LAST and ATTACHED ──────
+    //
+    // This is not a style choice. `agy -p --output-format stream-json …` is
+    // accepted and does the wrong thing — agy answers:
+    //
+    //   Error: -p took "--output-format" as its prompt, so the intended
+    //   prompt was left as an argument and ignored.
+    //
+    // which is the whole turn, silently spent on the wrong prompt, on every
+    // message. The flags go first and the prompt is attached with `=`, which
+    // is the form agy's own error message asks for.
+    //
     // `--dangerously-skip-permissions`, and no `--sandbox`: this cockpit runs
     // its agents trusted (Claude's bypassPermissions, cursor's --force), and a
     // permission prompt in a spawn-per-turn CLI has nothing to answer it — the
     // turn would hang until the stall watchdog killed it.
-    const args = ['-p', '--output-format', 'stream-json', '--dangerously-skip-permissions'];
+    const args = ['--output-format', 'stream-json', '--dangerously-skip-permissions'];
     const resuming = useResume && !!sessionRef;
     // Universal muxpad instructions, prepended to the first user message of a
     // new session — the same fallback codex and cursor use, for the same
@@ -364,7 +403,7 @@ export function createAntigravityBackend(
     sentInstructions = true;
     if (resuming) args.push('--conversation', sessionRef as string);
     if (model) args.push('--model', model);
-    args.push(finalPrompt);
+    args.push(`-p=${finalPrompt}`);
     return args;
   }
 
@@ -418,40 +457,14 @@ export function createAntigravityBackend(
         return;
       }
       case 'text': {
-        // ── THE DONE THAT REPEATS ITSELF ────────────────────────────────
-        // A DONE carries the whole reply, and the ACTIVE events before it
-        // already streamed most of it. Appending both is how a short answer
-        // ends up on screen twice. So a final event only contributes what is
-        // not already out, and a final that merely restates what streamed
-        // contributes nothing.
-        let delta = action.text;
-        if (action.final) {
-          delta = action.text.startsWith(streamed) ? action.text.slice(streamed.length) : '';
-          if (!delta) {
-            if (streamed)
-              logEvent({
-                kind: 'assistant',
-                id: randomUUID(),
-                ts: Date.now(),
-                text: streamed,
-                ...(model ? { model } : {}),
-              });
-            return;
-          }
-        }
-        if (!delta) return;
-        streamed += delta;
-        emit({ t: 'stream', delta });
-        log(`${bold('antigravity')} ${delta}`);
-        if (action.final) {
-          logEvent({
-            kind: 'assistant',
-            id: randomUUID(),
-            ts: Date.now(),
-            text: streamed,
-            ...(model ? { model } : {}),
-          });
-        }
+        // Deltas accumulate — including the one on the DONE. The assistant
+        // transcript entry is written once, at `result`, from everything that
+        // arrived; writing it here would miss a turn whose text came only
+        // from `result.response`.
+        if (!action.text) return;
+        streamed += action.text;
+        emit({ t: 'stream', delta: action.text });
+        log(`${bold('antigravity')} ${action.text}`);
         return;
       }
       case 'tool-start':
@@ -470,9 +483,29 @@ export function createAntigravityBackend(
         });
         return;
       }
-      case 'result':
+      case 'result': {
+        // NOTHING STREAMED, BUT THERE IS AN ANSWER. A turn can finish with no
+        // agent_response deltas at all (a tool-only turn that ends with a
+        // summary, a reply short enough to arrive whole). `result.response`
+        // is the full text and the only place it exists, so a silent turn
+        // gets its words rather than an empty bubble.
+        if (!streamed && action.response) {
+          streamed = action.response;
+          emit({ t: 'stream', delta: action.response });
+          log(`${bold('antigravity')} ${action.response}`);
+        }
+        if (streamed) {
+          logEvent({
+            kind: 'assistant',
+            id: randomUUID(),
+            ts: Date.now(),
+            text: streamed,
+            ...(model ? { model } : {}),
+          });
+        }
         finishTurn(action.ok, action.error ?? undefined);
         return;
+      }
       default:
         return;
     }
