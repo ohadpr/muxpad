@@ -1,6 +1,7 @@
 // Small brand marks for the agent-backend picker / status bar. Claude's
-// radial spark, OpenAI's blossom for Codex, and Cursor's official geometric
-// mark (Simple Icons / cursor.com brand path — not a mouse pointer).
+// radial spark, OpenAI's blossom for Codex, Cursor's official geometric mark
+// (Simple Icons / cursor.com brand path — not a mouse pointer), and a falling
+// apple for Antigravity.
 import type { AgentBackendId } from '../lib/agent-backend';
 
 /** Anthropic-style radial spark — brand orange, not theme-ink. */
@@ -43,17 +44,46 @@ export function CursorLogo({ size = 15 }: { size?: number }) {
   );
 }
 
+/**
+ * Antigravity — an apple, falling UP.
+ *
+ * Drawn rather than traced from Google's mark, deliberately: the official
+ * logo is a brand asset with its own licence, and a wrong-looking imitation
+ * of a real mark is worse than an honest glyph. The apple is the product's
+ * own joke (antigravity), it is legible at 15px, and it cannot be mistaken
+ * for any other row in the picker.
+ *
+ * Google blue, matching the other two rows' use of the vendor's colour, so
+ * the picker reads as four brands rather than four shapes.
+ */
+export function AntigravityLogo({ size = 15 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" fill="none">
+      <g stroke="#4285F4" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+        {/* the fruit */}
+        <path d="M12 21c-2.6 0-4.4-2.4-4.4-5.4S9.4 10.2 12 10.2s4.4 2.4 4.4 5.4S14.6 21 12 21Z" />
+        {/* stalk and leaf, pointing the way it is going */}
+        <path d="M12 10.2V7" />
+        <path d="M12 7c1.7 0 3-1.2 3-2.8-1.7 0-3 1.2-3 2.8Z" />
+        {/* and the direction, which is the whole name */}
+        <path d="M5.2 7.6 3.4 4.2M18.8 7.6l1.8-3.4" />
+      </g>
+    </svg>
+  );
+}
+
 export function AgentBackendLogo({
   backend,
   size = 15,
 }: { backend: AgentBackendId; size?: number }) {
   if (backend === 'codex') return <CodexLogo size={size} />;
   if (backend === 'cursor') return <CursorLogo size={size} />;
+  if (backend === 'antigravity') return <AntigravityLogo size={size} />;
   return <ClaudeLogo size={size} />;
 }
 
 /** Map a session.assistant wire value onto a known backend id. */
 export function backendFromAssistant(a: string | null | undefined): AgentBackendId {
-  if (a === 'codex' || a === 'cursor') return a;
+  if (a === 'codex' || a === 'cursor' || a === 'antigravity') return a;
   return 'claude';
 }

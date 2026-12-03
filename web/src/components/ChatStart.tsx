@@ -174,6 +174,7 @@ export function SvgModeGlyph({ mode, size = 12 }: { mode: AgentMode; size?: numb
 export function assistantLabel(a: string | null | undefined): string {
   if (a === 'codex') return 'Codex';
   if (a === 'cursor') return 'Cursor';
+  if (a === 'antigravity') return 'Antigravity';
   return 'Claude';
 }
 
@@ -872,7 +873,10 @@ export function SessionBar({
   };
 
   // ── Model / session menu ─────────────────────────────────────────────
-  const supportsSlash = assistant !== 'codex' && assistant !== 'cursor';
+  // ALLOW LIST, for the same reason backendSupportsChatMode is one: a deny
+  // list answers YES for every harness nobody has named yet, so a new backend
+  // ships offering /compact and /clear it cannot run.
+  const supportsSlash = !assistant || assistant === 'claude';
   const [confirmClear, setConfirmClear] = useState(false);
   useEffect(() => {
     if (panel !== 'model') setConfirmClear(false);

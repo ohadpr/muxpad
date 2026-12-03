@@ -58,7 +58,7 @@ Multiple browser tabs or devices can attach to the same workspace, or the same p
 
 ## Agents
 
-A pane can hold a **chat-native agent session** — rendered as HTML, not a TUI in a terminal grid. Three backends, one UI: `claude` (the Claude Agent SDK), `codex` (`codex exec`) and `cursor` (`cursor-agent`). The transcript, tool rows, model chip and composer are the same whichever is driving.
+A pane can hold a **chat-native agent session** — rendered as HTML, not a TUI in a terminal grid. Four backends, one UI: `claude` (the Claude Agent SDK), `codex` (`codex exec`), `cursor` (`cursor-agent`) and `antigravity` (Google's `agy`, which is how the Gemini models get here). The transcript, tool rows, model chip and composer are the same whichever is driving.
 
 
 <p align="center">
@@ -67,7 +67,7 @@ A pane can hold a **chat-native agent session** — rendered as HTML, not a TUI 
 
 - **Universal instructions.** `~/.muxpad/agent-instructions.md` is rewritten on every boot and injected into every session on every backend, so an agent knows muxpad exists and can drive it. Your own standing notes go in `agent-notes.md`, which muxpad creates once and never touches.
 - **Two modes.** *Agent mode* is the harness as it ships. *Chat mode* adds a short house contract and hides the scratchpad — only what the agent deliberately says reaches you.
-- **Questions come back as chips** (claude backend only). `ask_user` is registered by the Claude backend alone — `codex` and `cursor` expose no question tool — and an agent that calls it parks the pane in `blocked` and renders tappable options. Answering resolves the blocked tool call.
+- **Questions come back as chips** (claude backend only). `ask_user` is registered by the Claude backend alone — `codex`, `cursor` and `antigravity` expose no question tool — and an agent that calls it parks the pane in `blocked` and renders tappable options. Answering resolves the blocked tool call.
 - **Background subagents are tracked.** The roster is server-owned, and an entry leaves when its subagent reports done or its runner dies, not on a decay timer — because a background subagent can sit silent in one tool call for a minute while plainly alive. It lives in memory on the runner's connection (bounded, oldest evicted), so unlike the session itself it does not survive a main-server restart.
 - **Sub-chats and artifacts live in a drawer on the chat's right**, not in the rail: the workers it started, running or done (click one to read it in place), and everything it has published.
 - **What a chat did outside itself is a card in its log** — a Slack post that went, one that failed and why, an artifact it published — drawn where it happened, and still true after a reload.
@@ -268,7 +268,7 @@ Mobile is for checking in on a session you started elsewhere. Long sessions stil
 - pnpm 10+ (`corepack enable && corepack prepare pnpm@10.30.1 --activate`, or `brew install pnpm`)
 - `curl` and `jq` — effectively every HTTP verb of the `muxpad` CLI needs them (`muxpad claude` is the one that parses its response without `jq`), so the whole "drive muxpad from inside muxpad" section is dead without `jq`
 
-Agent panes need `codex` and/or `cursor-agent` on the PATH if you intend to use those backends. The **claude** backend does not need anything on the PATH — it runs through `@anthropic-ai/claude-agent-sdk`, which brings its own binary and uses your existing login. A PATH `claude` is needed only for `muxpad claude`, the TUI adoption path.
+Agent panes need `codex`, `cursor-agent` and/or `agy` on the PATH if you intend to use those backends (`agy` is also looked for at `~/.local/bin/agy`, where its installer puts it, because that directory is on an interactive shell's PATH and routinely not on a launchd-started runner's). The **claude** backend does not need anything on the PATH — it runs through `@anthropic-ai/claude-agent-sdk`, which brings its own binary and uses your existing login. A PATH `claude` is needed only for `muxpad claude`, the TUI adoption path.
 
 **One Claude login is the whole setup** — the claude backend uses it and there is nothing to configure. If you have a second subscription and want panes to keep working when the first one hits a usage window, `muxpad claude-account add backup` enrols it: see **[docs/claude-accounts.md](docs/claude-accounts.md)**. `muxpad claude-account status` says how full each one is.
 

@@ -86,7 +86,7 @@ export function tabsRoutes(deps: {
         // Which agent backend an 'agent' bootstrap runs (default claude).
         // Allowlisted enum → safe to bake into the startup_cmd shell string.
         // 'pick' = created pending, harness chosen later in the chat page.
-        backend: z.enum(['claude', 'codex', 'cursor', 'pick']).optional(),
+        backend: z.enum(['claude', 'codex', 'cursor', 'antigravity', 'pick']).optional(),
         // WHEN THIS WORKER'S RESULT COMES BACK to the chat that spawned it.
         // `instant` is the default. `batch` holds this worker until its
         // siblings from the same dispatch are done, so a fan-out arrives as

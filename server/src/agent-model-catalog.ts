@@ -5,8 +5,9 @@ import { GlobalsStore } from './store/GlobalsStore.js';
  * The last model list each backend reported, remembered across restarts.
  *
  * WHY THIS EXISTS. A model list is produced by a LIVE session — Claude's comes
- * from `session.supportedModels()`, Codex's from its own on-disk cache, Cursor's
- * from `cursor-agent --list-models`. That is fine for the model chip of a chat
+ * from `session.supportedModels()`, Codex's from its own on-disk cache,
+ * Cursor's from `cursor-agent --list-models`, Antigravity's from `agy models`.
+ * That is fine for the model chip of a chat
  * that is already running, and useless for the one moment the user most wants
  * to choose: BEFORE the session exists, while they are picking a harness for an
  * empty chat. Asking each backend at pick time would mean spawning a process

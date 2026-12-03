@@ -44,7 +44,7 @@ export interface BootstrapTabInput {
   /** Validated upstream against /^[A-Za-z0-9._[\]-]{1,64}$/ — it is baked into
    *  a shell command. */
   model?: string | undefined;
-  backend?: 'claude' | 'codex' | 'cursor' | 'pick' | undefined;
+  backend?: 'claude' | 'codex' | 'cursor' | 'antigravity' | 'pick' | undefined;
   mode?: AgentMode | undefined;
   icon?: string | undefined;
   /** The chat this one is being spawned FROM. Shares that chat's decay clock
@@ -104,7 +104,7 @@ export function nodeForBootstrap(
  * a different order re-flips the pane's face on every hello.
  */
 export function agentStartupCmd(opts: {
-  backend?: 'claude' | 'codex' | 'cursor' | 'pick' | undefined;
+  backend?: 'claude' | 'codex' | 'cursor' | 'antigravity' | 'pick' | undefined;
   mode?: AgentMode | undefined;
   model?: string | undefined;
 }): string {

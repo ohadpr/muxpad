@@ -1,5 +1,6 @@
 // The muxpad-owned UNIVERSAL agent instructions injected into EVERY agent chat
-// session regardless of backend (claude / codex / cursor). Capabilities like
+// session regardless of backend (claude / codex / cursor / antigravity).
+// Capabilities like
 // `muxpad search` and `muxpad publish` must be known to all harnesses;
 // CLAUDE.md only reaches Claude, so muxpad does the injecting.
 //
@@ -20,6 +21,8 @@
 //             (agent-runner/preamble.ts, which has the reasoning)
 // - cursor  → same fallback, same module; `cursor-agent` has no instructions
 //             flag (backends/cursor.ts)
+// - antigravity → same fallback again; `agy` takes its rules from user-owned
+//             config files muxpad must not write (backends/antigravity.ts)
 // - `muxpad claude` TUI wrapper → native `--append-system-prompt`
 //   (scripts/muxpad cmd_claude)
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -67,8 +70,10 @@ import {
  *             REPLACES the base prompt), so the file is prepended to the first
  *             user message of a new session.
  *   cursor  — same, for the same reason.
+ *   antigravity — same again: `agy`'s rules live in user-owned config files,
+ *             which are not muxpad's to write.
  *
- * For the latter two that made the rules A MESSAGE, and a message is subject
+ * For the latter three that made the rules A MESSAGE, and a message is subject
  * to everything that happens to messages: it ages, it is summarised, it is
  * compacted away. Nothing ever put it back, because every turn after the
  * first is a `resume` and the code read `resuming` as "already carries it

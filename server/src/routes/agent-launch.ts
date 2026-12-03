@@ -125,7 +125,7 @@ export function agentLaunchRoutes(deps: { db: Database.Database }): Hono {
   app.get('/options', (c) => {
     const catalog = readModelCatalog(deps.db);
     const models: Record<string, CatalogModel[]> = {};
-    for (const b of ['claude', 'codex', 'cursor']) {
+    for (const b of ['claude', 'codex', 'cursor', 'antigravity']) {
       const list = catalog[b];
       if (list && list.length > 0) models[b] = list;
     }

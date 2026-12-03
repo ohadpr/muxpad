@@ -365,7 +365,9 @@ export function panesTabScopedRoutes(deps: {
     // …and Chat mode is CLAUDE-ONLY (modeForBackend): the backend is whatever
     // the caller's own startup command selected, so a `--backend codex` pane
     // lands in Agent mode no matter what `mode` says.
-    const requestedBackend = body.startup_cmd?.match(/--backend (claude|codex|cursor)/)?.[1];
+    const requestedBackend = body.startup_cmd?.match(
+      /--backend (claude|codex|cursor|antigravity)/,
+    )?.[1];
     const agentMode: AgentMode | undefined = isAgent
       ? modeForBackend(
           body.mode ?? modeFromStartupCmd(body.startup_cmd) ?? DEFAULT_AGENT_MODE,
@@ -592,7 +594,8 @@ export function panesScopedRoutes(deps: {
     // so a `mode: 'chat'` patch against a codex/cursor pane resolves to Agent
     // rather than 400ing. Collapsed, not handled: the response carries the mode
     // the pane actually has, which is the only thing the caller needs.
-    const paneBackend = p.startup_cmd?.match(/--backend (claude|codex|cursor)/)?.[1] ?? 'claude';
+    const paneBackend =
+      p.startup_cmd?.match(/--backend (claude|codex|cursor|antigravity)/)?.[1] ?? 'claude';
     if (patch.mode !== undefined) patch.mode = modeForBackend(patch.mode, paneBackend);
     const modeChanged = patch.mode !== undefined && patch.mode !== p.mode;
     if (modeChanged && !isAgentPane) {
@@ -836,7 +839,8 @@ export function panesScopedRoutes(deps: {
       // mode you did not ask for.
       // Derived the same way the PATCH route derives it, from the startup
       // command, defaulting to claude.
-      const backend = p.startup_cmd?.match(/--backend (claude|codex|cursor)/)?.[1] ?? 'claude';
+      const backend =
+        p.startup_cmd?.match(/--backend (claude|codex|cursor|antigravity)/)?.[1] ?? 'claude';
       const resolved = modeForBackend(asked, backend);
       if (resolved !== asked) {
         return c.json(
@@ -1114,7 +1118,7 @@ export function panesScopedRoutes(deps: {
     if (refusal) return c.json({ error: refusal }, 409);
     const body = z
       .object({
-        backend: z.enum(['claude', 'codex', 'cursor']),
+        backend: z.enum(['claude', 'codex', 'cursor', 'antigravity']),
         // Which mode the new session runs in. Omitted = keep the pane's
         // current one (the legacy harness-picker path, where the pane was
         // created with its mode already decided). The "or open instead:
@@ -1149,7 +1153,8 @@ export function panesScopedRoutes(deps: {
         {
           error: {
             code: 'bad_request',
-            message: 'backend must be claude|codex|cursor (and model must be a plain model id)',
+            message:
+              'backend must be claude|codex|cursor|antigravity (and model must be a plain model id)',
           },
         },
         400,
@@ -1367,7 +1372,7 @@ export function panesScopedRoutes(deps: {
       // different cwd fails for Claude (its transcript is cwd-keyed) and is
       // semantically wrong — a new folder is a new project. Drop --resume/--pick,
       // keep the chosen --backend; the runner re-hellos a new sid and self-heals.
-      const backendMatch = p.startup_cmd?.match(/--backend (claude|codex|cursor)/);
+      const backendMatch = p.startup_cmd?.match(/--backend (claude|codex|cursor|antigravity)/);
       // The pane's MODE survives the folder switch — it's a property of how
       // you want this pane to behave, not of the session being restarted.
       startupCmd =

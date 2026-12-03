@@ -78,7 +78,7 @@ export function cronsRoutes(deps: {
           .string()
           .regex(/^[A-Za-z0-9._[\]-]{1,64}$/)
           .optional(),
-        backend: z.enum(['claude', 'codex', 'cursor']).optional(),
+        backend: z.enum(['claude', 'codex', 'cursor', 'antigravity']).optional(),
         // Agent mode for a new-tab fire. Accepts the pre-rename 'do'/'deep'
         // (a stored cron written by an older build re-PUTs its own value
         // back, and a version-skewed `muxpad cron new --mode=do` must still

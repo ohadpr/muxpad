@@ -347,7 +347,9 @@ export function applyModeToStartupCmd(cmd: string | null, mode: AgentMode): stri
   // the same shape and compares the result to the stored command to decide
   // "is this a reconnect or a new runner" — a different flag order would read
   // as a new runner on every hello and re-flip the pane's face.
-  const head = stripped.match(/^muxpad agent(?:\s--backend\s+(?:claude|codex|cursor))?/)?.[0];
+  const head = stripped.match(
+    /^muxpad agent(?:\s--backend\s+(?:claude|codex|cursor|antigravity))?/,
+  )?.[0];
   if (!head) return stripped;
   return `${head} --mode chat${stripped.slice(head.length)}`;
 }

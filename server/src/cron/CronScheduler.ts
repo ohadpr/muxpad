@@ -23,6 +23,7 @@ import {
   renderCronMarker,
 } from '@muxpad/shared';
 import type Database from 'better-sqlite3';
+import { isBackendId } from '../agent-runner/protocol.js';
 import { bootstrapTab, deleteTabCascade } from '../agent-tab.js';
 import { wrapCarryover } from '../chat/summarize.js';
 import type { EventBus } from '../events.js';
@@ -664,7 +665,11 @@ export class CronScheduler {
 
       ...(cron.cwd ? { cwd: cron.cwd } : {}),
       ...(cron.model ? { model: cron.model } : {}),
-      ...(cron.backend === 'codex' || cron.backend === 'cursor' ? { backend: cron.backend } : {}),
+      // Any harness but Claude has to be named explicitly; Claude is the
+      // default a bare `muxpad agent` already means. Written as "not claude"
+      // rather than as a list of the others, because a list here is one more
+      // place a new backend is quietly dropped on the floor.
+      ...(isBackendId(cron.backend) && cron.backend !== 'claude' ? { backend: cron.backend } : {}),
       // A scheduled job's report wants terse and result-first — exactly the
       // Chat-mode contract — so new-tab fires default to it. Pane mode
       // inherits the pane's own mode instead; there is nothing to choose

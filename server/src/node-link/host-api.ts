@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { isBackendId } from '../agent-runner/protocol.js';
 import { LOCAL_NODE_ID } from '../store/NodeStore.js';
 
 /**
@@ -247,9 +248,10 @@ const ALLOWED: Allowed[] = [
         // so this cannot start landing elsewhere if that rule is ever relaxed.
         node_id: ctx.nodeId,
       };
-      // Enum-valued, so an exact membership test rather than a charset.
-      if (v.backend === 'claude' || v.backend === 'codex' || v.backend === 'cursor')
-        out.backend = v.backend;
+      // Enum-valued, so an exact membership test rather than a charset —
+      // and ONE list, shared with the runner's own allowlist, because a value
+      // this gate forgets is a backend a remote host silently cannot launch.
+      if (isBackendId(v.backend)) out.backend = v.backend;
       if (v.mode === 'chat' || v.mode === 'agent') out.mode = v.mode;
       const model = str(v.model, /^[A-Za-z0-9._[\]-]{1,64}$/);
       if (model) out.model = model;

@@ -3726,7 +3726,7 @@ cmd_agent_new() {
   parse_flags workspace cwd name model mode backend deliver -- ${_argv+"${_argv[@]}"}
   local message="${POSITIONAL[0]:-}"
   if [ -z "$message" ]; then
-    echo 'usage: muxpad agent new [--workspace=<id>] [--cwd=<dir>] [--name=<tab name>] [--model=<model>] [--mode=chat|agent] [--backend=claude|codex|cursor|pick] [--deliver=batch|instant] [--detached] "first message"' >&2
+    echo 'usage: muxpad agent new [--workspace=<id>] [--cwd=<dir>] [--name=<tab name>] [--model=<model>] [--mode=chat|agent] [--backend=claude|codex|cursor|antigravity|pick] [--deliver=batch|instant] [--detached] "first message"' >&2
     exit 1
   fi
   # Agent mode (see agent-modes.ts): 'chat' overlays muxpad's terse, decisive
@@ -3767,8 +3767,8 @@ cmd_agent_new() {
   # rather than silently spawn the wrong harness.
   if [ -n "${FLAG_backend:-}" ]; then
     case "$FLAG_backend" in
-      claude|codex|cursor|pick) ;;
-      *) echo "muxpad: --backend must be claude, codex, cursor or pick (got '$FLAG_backend')" >&2; exit 1 ;;
+      claude|codex|cursor|antigravity|pick) ;;
+      *) echo "muxpad: --backend must be claude, codex, cursor, antigravity or pick (got '$FLAG_backend')" >&2; exit 1 ;;
     esac
   fi
   # WHERE THE WORKER LANDS. Two cases, and the first one is nearly every spawn.
@@ -4267,7 +4267,7 @@ cmd_agent_stop() {
 # to type the BARE `muxpad agent` (see the guard below for what that used to do).
 agent_subcommand_usage() {
   case "$1" in
-    new) echo 'usage: muxpad agent new [--workspace=<id>] [--cwd=<dir>] [--name=<tab name>] [--model=<model>] [--mode=chat|agent] [--backend=claude|codex|cursor|pick] [--detached] "first message"' ;;
+    new) echo 'usage: muxpad agent new [--workspace=<id>] [--cwd=<dir>] [--name=<tab name>] [--model=<model>] [--mode=chat|agent] [--backend=claude|codex|cursor|antigravity|pick] [--detached] "first message"' ;;
     list) echo 'usage: muxpad agent list' ;;
     rebase) echo 'usage: muxpad agent rebase [<paneId>] [--mode=chat|agent]   — same chat, fresh context, current instructions' ;;
     respawn) echo 'usage: muxpad agent respawn <paneId> | --all [--backend=<id>]' ;;
@@ -4557,7 +4557,7 @@ cmd_cron_new() {
     cat >&2 <<'USAGE'
 usage: muxpad cron new --name=<name> --at='<cron expr | daily at 09:00 | every 30m>'
          [--pane[=<id|name>] | --new-tab [--workspace=<id>]]
-         [--tz=America/Los_Angeles] [--cwd=<dir>] [--model=<m>] [--backend=claude|codex|cursor]
+         [--tz=America/Los_Angeles] [--cwd=<dir>] [--model=<m>] [--backend=claude|codex|cursor|antigravity]
          [--mode=chat|agent] [--catchup=once|skip|all] [--overlap=skip|queue]
          [--on-context=fire|compact-first|rotate|skip] [--quiet=<mins>]
          [--max-open=<n>] [--no-close] [--once | --repeat]

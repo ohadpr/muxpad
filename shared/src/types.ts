@@ -183,8 +183,8 @@ export const AGENT_MODE_LABELS: Readonly<Record<AgentMode, string>> = {
  *
  *   Chat  = Claude, implicitly. The harness is not a choice you make — the
  *           pane just says "Chat".
- *   Agent = you pick the harness (claude | codex | cursor), plus folder and
- *           model.
+ *   Agent = you pick the harness (claude | codex | cursor | antigravity), plus
+ *           folder and model.
  *
  * So choosing a non-Claude harness IS choosing Agent mode, and that is the
  * whole rule. It is not a restriction bolted onto two free variables; it is
@@ -217,9 +217,30 @@ export function modeForBackend(
   return backendSupportsChatMode(backend) ? requested : BASELINE_AGENT_MODE;
 }
 
-/** Can this backend actually deliver Chat mode? See {@link modeForBackend}. */
+/**
+ * Can this backend actually deliver Chat mode? See {@link modeForBackend}.
+ *
+ * AN ALLOW LIST, and it has to be. This read `backend !== 'codex' && backend
+ * !== 'cursor'` — a deny list, which answers YES for every harness nobody has
+ * named yet. Adding a fourth backend therefore shipped it claiming Chat mode
+ * by default, and the failure is silent: the pane wears the chip, the contract
+ * never reaches the session, and the only symptom is an agent that does not
+ * behave the way its label says.
+ *
+ * Chat mode is built on the in-process `reply` tool, so the question is not
+ * "which harnesses are excluded" but "which one hosts an MCP server in
+ * process". That is Claude. A new backend has to be added HERE to claim it,
+ * which is the direction this mistake should fall.
+ *
+ * TWO VALUES BESIDES CLAUDE STILL PASS, and both mean "no harness yet":
+ * absent ("claude, by omission") and the literal `'pick'`, which is a pane
+ * still showing the chooser. Collapsing those to Agent mode would take the
+ * mode away from a pane BEFORE anybody chose a harness, and then the choice
+ * could not give it back. Three tests caught exactly that; they are the
+ * reason this clause is spelled out rather than implied.
+ */
 export function backendSupportsChatMode(backend: string | null | undefined): boolean {
-  return backend !== 'codex' && backend !== 'cursor';
+  return !backend || backend === 'claude' || backend === 'pick';
 }
 
 /**

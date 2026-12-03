@@ -316,7 +316,7 @@ export const api = {
       cwd?: string;
       // Which agent backend an 'agent' bootstrap runs. 'pick' creates it pending
       // (harness chosen in the chat page); default claude.
-      backend?: 'claude' | 'codex' | 'cursor' | 'pick';
+      backend?: 'claude' | 'codex' | 'cursor' | 'antigravity' | 'pick';
       /** Agent mode for an 'agent' bootstrap. Omitted → the server's
        *  DEFAULT_AGENT_MODE, which is 'chat'. */
       mode?: AgentMode;
@@ -425,7 +425,7 @@ export const api = {
    *  optionally, the folder and model it starts with) and respawns the runner. */
   setAgentBackend: (
     paneId: string,
-    backend: 'claude' | 'codex' | 'cursor',
+    backend: 'claude' | 'codex' | 'cursor' | 'antigravity',
     /** Omit to keep the pane's current mode; pass 'agent' for Agent mode —
      *  the harness exactly as it ships, no house contract on top. */
     mode?: AgentMode,
@@ -434,7 +434,7 @@ export const api = {
     start?: { cwd?: string | undefined; model?: string | undefined },
   ) =>
     req<{
-      backend: 'claude' | 'codex' | 'cursor';
+      backend: 'claude' | 'codex' | 'cursor' | 'antigravity';
       mode: AgentMode;
       /** The folder the session ACTUALLY got. The server snaps the request to
        *  the project root, so echoing our own input can name a different

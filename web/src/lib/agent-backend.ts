@@ -1,7 +1,7 @@
 import { ApiError } from '../api';
 
 // Agent backends a pane can run. Mirrors the server's BackendId allowlist.
-export type AgentBackendId = 'claude' | 'codex' | 'cursor';
+export type AgentBackendId = 'claude' | 'codex' | 'cursor' | 'antigravity';
 
 /**
  * How a failed conversion should be reported.
@@ -44,6 +44,10 @@ export const AGENT_BACKENDS: ReadonlyArray<{ id: AgentBackendId; label: string }
   { id: 'claude', label: 'Claude' },
   { id: 'codex', label: 'Codex' },
   { id: 'cursor', label: 'Cursor' },
+  // Google's `agy`. Named for the product rather than for the model, like
+  // every other row here: you pick a harness, and it picks among the Gemini
+  // models it is entitled to (`agy models`).
+  { id: 'antigravity', label: 'Antigravity' },
 ];
 
 /** Display name for a backend id. One table — AGENT_BACKENDS — so the picker,

@@ -30,8 +30,11 @@ describe('what a new tab opens as', () => {
   });
 
   it('names every backend exactly once', () => {
-    expect(AGENT_BACKENDS.map((b) => b.id)).toEqual(['claude', 'codex', 'cursor']);
+    expect(AGENT_BACKENDS.map((b) => b.id)).toEqual(['claude', 'codex', 'cursor', 'antigravity']);
     expect(backendLabel('codex')).toBe('Codex');
+    // Named for the PRODUCT, not for the model: you pick a harness, and it
+    // picks among the Gemini models it is entitled to.
+    expect(backendLabel('antigravity')).toBe('Antigravity');
   });
 
   it('still recognises a legacy --pick pane', () => {
