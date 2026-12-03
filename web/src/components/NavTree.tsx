@@ -2083,8 +2083,34 @@ export function groupChats(tabs: Tab[]): {
  * a `●` character is sized by the font and would not match the disc the rest
  * of the chrome draws. `blocked` and `dead` keep their glyphs, so the three
  * settled states still differ in SHAPE and not only in hue. */
-function RowMark({ status, className }: { status: PaneStatus | undefined; className?: string }) {
-  const s = status ?? 'idle';
+function RowMark({
+  status,
+  unread,
+  className,
+}: { status: PaneStatus | undefined; unread?: boolean; className?: string }) {
+  // ── A DOT MEANS THERE IS SOMETHING HERE FOR YOU ───────────────────────
+  //
+  // "Visual treatment like bold of unread chats sucks, I can't tell the
+  // difference", with a screenshot of the rail: fourteen white names on
+  // saturated blue, three of them unread, and nothing but weight telling
+  // them apart. At 17px, white on that ground, bold blooms and 500-vs-700
+  // closes up to almost nothing.
+  //
+  // Weight is the only channel the row has, because COLOUR was deliberately
+  // taken away from it: dimming read names measured under AA on four themes
+  // and was reported as a contrast bug (see --nt-ink-read). So the answer
+  // cannot be to dim anything again — it has to be a mark that is either
+  // there or not.
+  //
+  // `unread` and `ready` are not the same field but they are the same NEWS:
+  // `ready` is "a turn finished here", `unread` is that OR you marked it by
+  // hand. The rail already draws a disc for the first. Drawing the same disc
+  // for the second makes the column answer one question — is there anything
+  // here for me — instead of two that happen to overlap.
+  //
+  // Status wins when there is one: `working`, `blocked` and `dead` say more
+  // than "unread" does, and a row that is working is already bold.
+  const s = status && status !== 'idle' ? status : unread ? 'ready' : 'idle';
   // A genuinely absent element, not an empty one: the grid's last track is
   // `auto`, so nothing here means no width and no gutter for the majority of
   // rows, and the name gets it instead.
@@ -2638,7 +2664,7 @@ function TabRow({
               the control every time an agent started or stopped.
               ALWAYS DRAWN — see the desktop row for why suppressing it beside
               a pill made one object speak for two subjects. */}
-          <RowMark status={tab.status} className="navtree-rail-mark" />
+          <RowMark status={tab.status} unread={tab.unread === true} className="navtree-rail-mark" />
         </span>
       ) : null}
       {overlays}
@@ -2878,7 +2904,7 @@ function TabRow({
             title saying `1 ready` (the child). The pill answers for the
             workers now; this answers for the chat, and the two no longer
             overlap. */}
-      {!isEditing && <RowMark status={tab.status} />}
+      {!isEditing && <RowMark status={tab.status} unread={tab.unread === true} />}
       {overlays}
     </div>
   );

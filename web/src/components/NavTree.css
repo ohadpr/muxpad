@@ -3384,8 +3384,17 @@ body.sidenav-resizing iframe {
      defect); with the band square there is nothing to leak through. */
   border-radius: 0;
   color: var(--fg);
-  /* 500: heavy enough to be the page, with 700 still a clear step above it. */
-  font-weight: 500;
+  /* ── 450, BECAUSE 500 vs 700 CLOSED UP ON THIS GROUND ────────────────
+     "I can't tell the difference." 500 was chosen as "heavy enough to be the
+     page, with 700 a clear step above it", and that reasoning is right on a
+     quiet surface and wrong on this one: 17px white on saturated blue blooms,
+     and the two weights converge.
+     The dot in the mark column is the real answer (RowMark) — this only
+     widens the typographic step behind it. It cannot go further than 450
+     without the read rows reading as thin on the same ground, and it must
+     not be solved with colour: dimming read names measured under AA on four
+     themes and was reported as a contrast bug. */
+  font-weight: 450;
 }
 /* ── THE PINNED MARK ON A SHEET ROW ─────────────────────────────────────────
    The same 2px accent bar the desktop row wears, in the same channel, with two
