@@ -56,11 +56,13 @@ import { clockSnapshot } from './tab-clock.js';
 import { orderedTabsForWorkspace } from './tab-list.js';
 import { installPaneOwnerResolver } from './team/access.js';
 import { approvalsRoutes } from './team/approvals.js';
+import { auditMutations } from './team/audit-hooks.js';
 import { githubRoutes } from './team/connectors/github-app.js';
 import { slackBotRoutes } from './team/connectors/slack-bot.js';
 import { teamGuard } from './team/guard.js';
 import { teamAuth, teamAuthConfig } from './team/identity.js';
 import { teamListFilter } from './team/list-filter.js';
+import { publishAttribution } from './team/publish-attribution.js';
 import { teamUserRoutes } from './team/routes.js';
 import type { VoiceSessionManager } from './voice/VoiceSessionManager.js';
 
@@ -303,6 +305,9 @@ export function createApp(deps: AppDeps): Hono {
   app.use('*', teamAuth({ db: resolved.db }));
   // Owner + visibility (M4): read-only for non-owners, 404 for private rows.
   installPaneOwnerResolver();
+  // M6: every act that changes who-runs-what lands in the audit log —
+  // mounted before the guard so its refusals are recorded too.
+  app.use('/api/*', auditMutations({ db: resolved.db }));
   app.use('/api/*', teamGuard({ db: resolved.db }));
   app.route(
     '/api',
@@ -345,6 +350,8 @@ export function createApp(deps: AppDeps): Hono {
   // team-muxpad M4: drop private rows from list responses (inside the etag
   // layer, so it filters plain JSON and the etag covers what was sent).
   app.use('/api/*', teamListFilter({ db: resolved.db }));
+  // M6: who published what; only the publisher or an admin may take it down.
+  app.use('/api/*', publishAttribution({ db: resolved.db }));
   app.get('/api/health', (c) => c.json({ ok: true }));
   // Active-device heartbeat: the web app POSTs this while foregrounded and
   // interacted-with, so push notifications hold off while you're at a device.

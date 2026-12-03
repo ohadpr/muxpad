@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from '../api';
 import { AccountSection } from './AccountSection';
+import { TeamSection, useIsTeamAdmin } from './TeamSection';
 
 import { type PushState, disablePush, enablePush, getPushState, sendTestPush } from '../lib/push';
 import {
@@ -35,7 +36,10 @@ export function SettingsMenu() {
   // and this is a permission the browser grants to a device. Its own section
   // also gives the push state somewhere to explain itself (see PushSection),
   // which a one-line row never had room for.
-  const [section, setSection] = useState<'general' | 'notifications' | 'machines'>('general');
+  const [section, setSection] = useState<'general' | 'notifications' | 'machines' | 'team'>(
+    'general',
+  );
+  const teamAdmin = useIsTeamAdmin();
   useEffect(() => {
     if (!open) return;
     const el = dialog.current;
@@ -116,7 +120,10 @@ export function SettingsMenu() {
             <div className="settings-layout">
               <aside className="settings-sidebar">
                 <nav aria-label="Settings sections">
-                  {(['general', 'notifications', 'machines'] as const).map((item) => (
+                  {(teamAdmin
+                    ? (['general', 'notifications', 'machines', 'team'] as const)
+                    : (['general', 'notifications', 'machines'] as const)
+                  ).map((item) => (
                     <button
                       key={item}
                       type="button"
@@ -140,6 +147,11 @@ export function SettingsMenu() {
                   <AccountSection />
                   <ThemePicker chosen={themeInForce(settings)} />
                 </section>
+                {teamAdmin && (
+                  <section hidden={section !== 'team'} aria-label="Team">
+                    {section === 'team' && <TeamSection />}
+                  </section>
+                )}
                 <section hidden={section !== 'notifications'} aria-label="Notification settings">
                   <PushSection />
                 </section>

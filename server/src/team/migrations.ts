@@ -100,6 +100,25 @@ export const TEAM_MIGRATIONS: TeamMigration[] = [
       db.exec('CREATE INDEX IF NOT EXISTS approvals_pending ON approvals(state, owner_id)');
     },
   },
+  {
+    // M6: who published each artifact. Keyed by the full slug; the latest
+    // publisher of a republished slug wins, the first one is kept too.
+    version: 4,
+    apply: (db) => {
+      db.exec(`CREATE TABLE IF NOT EXISTS publishes (
+        slug TEXT PRIMARY KEY,
+        first_by TEXT,
+        first_email TEXT,
+        last_by TEXT,
+        last_email TEXT,
+        pane_id TEXT,
+        tab_id TEXT,
+        url TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      )`);
+    },
+  },
 ];
 
 export function runTeamMigrations(db: Database.Database): void {

@@ -7,6 +7,7 @@ import { WorkspaceStore } from '../store/WorkspaceStore.js';
 import { UserStore } from './UserStore.js';
 import { canActOnTab, canSeeTab } from './access.js';
 import { actorUserId } from './actor.js';
+import { listAudit } from './audit.js';
 import { isAdmin, principalOf, principalUser, teamAuthConfig } from './identity.js';
 import { isVisibility } from './ownership.js';
 
@@ -36,6 +37,30 @@ export function teamUserRoutes(deps: {
   });
 
   app.get('/users', (c) => c.json({ users: users.list() }));
+
+  /**
+   * The audit log (M6), newest first. Admins and the install only: it names
+   * every person's acts, including refused ones. `?user=<email|id>`,
+   * `?verb=<prefix>` (e.g. `slack.`), `?before=<id>` to page, `?limit=`.
+   */
+  app.get('/audit', (c) => {
+    const p = principalOf(c);
+    if (!isAdmin(p))
+      return c.json({ error: { code: 'forbidden', message: 'the audit log is for admins' } }, 403);
+    const who = c.req.query('user');
+    const userId = who ? (who.includes('@') ? (users.byEmail(who)?.id ?? '-') : who) : undefined;
+    const before = Number(c.req.query('before') ?? 0) || undefined;
+    const limit = Number(c.req.query('limit') ?? 100) || 100;
+    const rows = listAudit(deps.db, {
+      userId,
+      verb: c.req.query('verb') || undefined,
+      before,
+      limit,
+    });
+    return c.json({
+      entries: rows.map((r) => ({ ...r, detail: r.detail ? JSON.parse(r.detail) : null })),
+    });
+  });
 
   /**
    * What the caller may do with one chat — the web UI's read-only switch.

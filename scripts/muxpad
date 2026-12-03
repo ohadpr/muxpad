@@ -1283,6 +1283,21 @@ EOF
   esac
 }
 
+# ─── audit (admins) ────────────────────────────────────────────────────────
+#
+# team-muxpad: the append-only log of who did what. Admins and the install only.
+cmd_audit() {
+  reset_flags user verb limit before
+  parse_flags user verb limit before -- "$@"
+  local qs="limit=${FLAG_limit:-50}"
+  [ -n "${FLAG_user:-}" ] && qs="$qs&user=$(jq -rn --arg v "$FLAG_user" '$v|@uri')"
+  [ -n "${FLAG_verb:-}" ] && qs="$qs&verb=$(jq -rn --arg v "$FLAG_verb" '$v|@uri')"
+  [ -n "${FLAG_before:-}" ] && qs="$qs&before=${FLAG_before}"
+  local out; out="$(http_request GET "/api/audit?$qs")"
+  if [ "$JSON_OUTPUT" = 1 ]; then printf '%s\n' "$out"; return; fi
+  jq -r '.entries[] | "\(.id)  \(.at / 1000 | strftime("%Y-%m-%d %H:%M:%S"))  \(.user_email // .actor_kind)  \(.verb)  \(.target // "")\(if .outcome == "ok" then "" else "  [" + .outcome + "]" end)"' <<<"$out"
+}
+
 # ─── say ───────────────────────────────────────────────────────────────────
 #
 # ADDRESS THE PERSON. Everything an agent does inside a scheduled fire is
@@ -5439,6 +5454,7 @@ team connectors (no approval for safe actions):
   slack post|read|react|channels     the team Slack bot, signed with the owner's name
   github pr|comment|setup-git        the team GitHub App (PRs, comments, git push)
   approval request "<what>"          ask the chat's owner before a RISKY action
+  audit [--user=] [--verb=] [--limit=]   the audit log (admins)
 
 HTTP CLI (requires the daemon; defaults read from MUXPAD_*_ID env):
   workspace new [--name=<name>]
@@ -5786,7 +5802,7 @@ USAGE
 # into the HTTP branch.
 needs_http() {
   case "$1" in
-    workspace|tab|pane|open|watch|search|publish|app|slack|github|approval) return 0 ;;
+    workspace|tab|pane|open|watch|search|publish|app|slack|github|approval|audit) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -5851,6 +5867,7 @@ case "$VERB" in
   slack) cmd_slack "${ARGS[@]:1}" ;;
   github) cmd_github "${ARGS[@]:1}" ;;
   approval) cmd_approval "${ARGS[@]:1}" ;;
+  audit) cmd_audit "${ARGS[@]:1}" ;;
   _agent-hook) cmd_agent_hook ;;
   # Internal: print which tailscale binary this script would use, or nothing.
   # The only seam onto find_tailscale, so tailscale-bin.test.ts can check the

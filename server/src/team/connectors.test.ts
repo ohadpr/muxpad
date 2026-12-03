@@ -159,7 +159,10 @@ describe('GitHub App', () => {
 
   it('signs an RS256 app JWT with the app id as issuer', () => {
     const jwt = appJwt({ appId: '123', privateKey: pem }, 1_700_000_000_000);
-    const [h, p] = jwt.split('.').slice(0, 2).map((s) => JSON.parse(Buffer.from(s, 'base64url').toString()));
+    const [h, p] = jwt
+      .split('.')
+      .slice(0, 2)
+      .map((s) => JSON.parse(Buffer.from(s, 'base64url').toString()));
     expect(h).toMatchObject({ alg: 'RS256', typ: 'JWT' });
     expect(p.iss).toBe('123');
     expect(p.exp - p.iat).toBeLessThanOrEqual(660);

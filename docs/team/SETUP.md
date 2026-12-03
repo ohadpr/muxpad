@@ -14,6 +14,7 @@ all of them go in `~muxpad/.config/muxpad/env` on the VM (see `LINUX.md`), then
 | 4. Slack bot | Slack workspace admin | `MUXPAD_SLACK_BOT_TOKEN` |
 | 5. GitHub App | GitHub org owner (trayoai) | `MUXPAD_GITHUB_APP_*` |
 | 6. Publish domain | DNS owner | `MUXPAD_PUBLIC_BASE_URL` |
+| 7. Admins | anyone in `MUXPAD_ADMINS` | Settings → Team, audit log |
 
 ---
 
@@ -196,3 +197,58 @@ write access cannot reach `main` without a person. Commits and PRs appear as
 an admin, and the agent blocks until someone decides. Only a signed-in person
 can decide. In `MUXPAD_AUTH_MODE=off` (single-user/dev), the install itself
 decides, so approvals there are a prompt, not a gate.
+
+## 6. Publish domain (artifacts on a Trayo-owned domain)
+
+`muxpad publish` copies an artifact into `~/.muxpad/public/` and serves it
+from a separate **static-only** listener, `127.0.0.1:7778`. That listener has
+no API and no WebSocket, and every response is sandboxed. The main app on
+:7777 must never be exposed this way. The links use the domain in
+`MUXPAD_PUBLIC_BASE_URL`.
+
+With Cloudflare (Trayo's DNS owner), on the VM as `muxpad`:
+
+```sh
+# cloudflared: https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/
+cloudflared tunnel login                      # pick the trayo zone
+cloudflared tunnel create muxpad-pub
+cloudflared tunnel route dns muxpad-pub pub.trayo.ai
+cat > ~/.cloudflared/config.yml <<'YML'
+tunnel: muxpad-pub
+credentials-file: /home/muxpad/.cloudflared/<tunnel-id>.json
+ingress:
+  - hostname: pub.trayo.ai
+    service: http://127.0.0.1:7778          # the PUBLIC port, never 7777
+  - service: http_status:404
+YML
+```
+
+Run it as a user unit like oauth2-proxy (`ExecStart=/usr/local/bin/cloudflared
+tunnel run muxpad-pub`), then in `~/.config/muxpad/env`:
+
+```sh
+MUXPAD_PUBLIC_BASE_URL=https://pub.trayo.ai
+MUXPAD_NO_FUNNEL=1          # never fall back to a Tailscale Funnel on the ts.net name
+```
+
+Restart muxpad. To check it, publish a file from a pane (`muxpad publish /tmp/x.html`); the link
+should start with `https://pub.trayo.ai/`.
+
+**Who published what.** Every publish records its publisher (the person, or
+the chat owner when an agent publishes). Settings → Team shows it in the audit
+log, and `GET /api/publish` lists a `publisher` per artifact. Only the
+publisher or an admin can delete an artifact or change its lifespan. Only
+admins can change the publish base or tunnel.
+
+## 7. Admins and the audit log (no setup)
+
+People listed in `MUXPAD_ADMINS` become admins on their next sign-in. An admin
+can promote others in Settings → Team. That same page holds the audit log:
+- sign-ins are not logged
+- chat sends, pane spawns, cron, app and tab changes, visibility changes,
+  publishes, Slack and GitHub actions, approvals, and refused attempts are
+  logged
+
+`muxpad audit [--user=email] [--verb=slack.]` prints the same log.
+The SQLite triggers refuse UPDATE and DELETE on `audit_log`. To keep a copy
+off the VM, back up `~/.muxpad/db.sqlite` (`sqlite3 ~/.muxpad/db.sqlite ".backup /path"`).

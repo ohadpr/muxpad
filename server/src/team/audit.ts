@@ -69,7 +69,12 @@ export function recordAudit(db: Database.Database, input: AuditInput): void {
 
 export function listAudit(
   db: Database.Database,
-  opts: { limit?: number; before?: number; userId?: string; verb?: string } = {},
+  opts: {
+    limit?: number | undefined;
+    before?: number | undefined;
+    userId?: string | undefined;
+    verb?: string | undefined;
+  } = {},
 ): AuditRow[] {
   const where: string[] = [];
   const args: unknown[] = [];

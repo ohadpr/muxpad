@@ -1,0 +1,82 @@
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { TeamSection } from './TeamSection';
+
+/** Settings → Team (team-muxpad): people + the audit log, for admins. */
+let root: ReturnType<typeof createRoot>;
+let host: HTMLDivElement;
+const calls: string[] = [];
+
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  calls.length = 0;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo, init?: RequestInit) => {
+      const url = String(input);
+      calls.push(`${init?.method ?? 'GET'} ${url}`);
+      const body = url.startsWith('/api/users')
+        ? { users: [{ id: 'u1', email: 'ana@trayo.ai', name: 'Ana', role: 'member' }] }
+        : {
+            entries: [
+              {
+                id: 2,
+                at: 1,
+                actor_kind: 'user',
+                user_email: 'bo@trayo.ai',
+                pane_id: null,
+                verb: 'tab.delete',
+                target: 't1',
+                outcome: 'refused',
+              },
+              {
+                id: 1,
+                at: 1,
+                actor_kind: 'pane',
+                user_email: 'ana@trayo.ai',
+                pane_id: 'p1',
+                verb: 'slack.post',
+                target: 'C1',
+                outcome: 'ok',
+              },
+            ],
+          };
+      return new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }),
+  );
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  vi.unstubAllGlobals();
+});
+
+describe('TeamSection', () => {
+  it('lists people and the audit log, refusals marked', async () => {
+    await act(async () => root.render(<TeamSection />));
+    await act(async () => {});
+    expect(host.textContent).toContain('ana@trayo.ai');
+    const rows = host.querySelectorAll('.settings-team-audit tr');
+    expect(rows).toHaveLength(2);
+    expect(rows[0]?.getAttribute('data-outcome')).toBe('refused');
+    expect(rows[0]?.textContent).toContain('tab.delete');
+  });
+
+  it('changes a role through PATCH /api/users/:id', async () => {
+    await act(async () => root.render(<TeamSection />));
+    await act(async () => {});
+    const select = host.querySelector('select') as HTMLSelectElement;
+    await act(async () => {
+      select.value = 'admin';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(calls).toContain('PATCH /api/users/u1');
+  });
+});

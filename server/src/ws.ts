@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { Server } from 'node:http';
 import type { Duplex } from 'node:stream';
 import {
@@ -83,6 +84,8 @@ import { TabStore } from './store/TabStore.js';
 import { TabActivity } from './tab-activity.js';
 import { tabLifecycle } from './tab-clock.js';
 import { canActOnPane, canSeePane } from './team/access.js';
+import { runAs } from './team/actor.js';
+import { recordAudit } from './team/audit.js';
 import { filterEventFor } from './team/event-filter.js';
 import { principalForNodeHeaders } from './team/identity.js';
 
@@ -3909,6 +3912,21 @@ export function attachWsServer(deps: {
             return;
           }
           if (msg.t !== 'send' || typeof msg.text !== 'string' || !msg.text.trim()) return;
+          // team-muxpad M6: a person typing into a chat is an act on record
+          // (hash + size only — the transcript already holds the words).
+          if (upgradePrincipal?.kind === 'user') {
+            const text = msg.text;
+            runAs(upgradePrincipal, () =>
+              recordAudit(deps.db, {
+                verb: 'chat.send',
+                target: chatPaneId,
+                detail: {
+                  bytes: text.length,
+                  sha256: createHash('sha256').update(text).digest('hex'),
+                },
+              }),
+            );
+          }
           // Ack receipt immediately. The client arms a watchdog on send: with
           // no ack/error/turn-start coming back it knows the socket was dead
           // and restores the composer instead of spinning forever.

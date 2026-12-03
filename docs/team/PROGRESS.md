@@ -260,3 +260,73 @@ SETUP.md §4–5); `git push` through the credential helper against github.com.
   so there an approval is a prompt, not a gate.
 - The banner polls every 5s while the page is visible; it is not on the
   event bus yet.
+
+---
+
+## M6 — Audit log; publish attribution on a Trayo domain
+
+**What changed**
+
+- `team/audit-hooks.ts`: one middleware on `/api/*`, mounted before the
+  visibility guard, records every act that changes who-runs-what:
+  - workspaces, tabs and panes: create, delete, archive, merge, spawn,
+    respawn, send, stop
+  - agent launch
+  - crons: CRUD and run
+  - apps: CRUD, start and stop
+  - visibility changes, role changes
+  - publish: create, delete, lifespan, base
+
+  A 2xx is `ok`; the guard's 403/404 is `refused`, so attempts on someone
+  else's private chat are visible. Request bodies are stored only as
+  sha256 + size, never content.
+- A person typing into a chat over the WebSocket is recorded as `chat.send`
+  (hash + size). M5's Slack, GitHub and approval lines go in the same table.
+- `GET /api/audit` (admins and the install; `?user=`, `?verb=` prefix,
+  `?before=`, `?limit=`), `muxpad audit`, and a new admin-only **Settings → Team** page:
+  people with a role switch, plus the audit log with a verb filter. Refusals
+  and failures are shown in red.
+- Publish attribution (`team/publish-attribution.ts`, team schema v4
+  `publishes`):
+  - each publish records its publisher (the person, or the owner of the
+    publishing chat) and the chat it came from
+  - `GET /api/publish` gains `publisher`
+  - only the publisher or an admin can delete an artifact or change its
+    lifespan
+  - only admins can change the publish base or tunnel
+
+  Upstream's publish routes are wrapped, not edited.
+- Trayo domain: no code was needed. `MUXPAD_PUBLIC_BASE_URL` already outranks
+  every discovered base. `SETUP.md` §6 is the Cloudflare named-tunnel recipe
+  (`pub.trayo.ai` → the static-only public port 7778, `MUXPAD_NO_FUNNEL=1`). §7
+  covers admins and the audit log.
+
+**Verified**:
+- `team/audit.test.ts`: audit rule mapping; ok and refused lines through the
+  real app; body hashed, not stored; audit readable by admins only; publish
+  with `publicBaseUrl=https://pub.trayo.ai`; publisher listed; a teammate's
+  delete refused by both full and short name; a member refused on the base
+  PUT; the publisher's delete accepted.
+- `TeamSection.test.tsx`: people + log render, refusals marked, role PATCH.
+- Server unit (247 files / 4,155), web (253 / 4,225) and serial (41 files /
+  453) suites are green.
+- **Live** isolated instance (:7801, public port 7802,
+  `MUXPAD_PUBLIC_BASE_URL=https://pub.trayo.ai`, `MUXPAD_NO_FUNNEL=1`):
+  `muxpad publish` printed `https://pub.trayo.ai/audit-check-…/`, `--rm`
+  removed it, and `muxpad audit` showed both lines.
+
+**Note**: an earlier live check here ran without `MUXPAD_NO_FUNNEL=1`, and its
+publish may have issued `tailscale funnel --bg --https=8443
+http://127.0.0.1:7778`. That is identical to the live install's existing mapping
+(an idempotent no-op), and the file went to the isolated data dir, not the live
+public dir. Isolated checks now always set `MUXPAD_NO_FUNNEL=1` and their own
+`MUXPAD_PUBLIC_PORT`.
+
+**Untested**: the Cloudflare tunnel itself; the Team page against a real
+oauth2-proxy session.
+
+**Assumptions**:
+- Sign-ins are not logged (oauth2-proxy logs them).
+- Reads are not logged (watching is the team default).
+- The audit log has no retention limit and no export beyond backing up
+  `db.sqlite`.
