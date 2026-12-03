@@ -511,13 +511,18 @@ describe('msgvault goes through the broker, holding nothing', () => {
     // agent-token permission set has no contacts scope at all. A verb the CLI
     // offers and the tool refuses is a dialog asking for something that
     // cannot happen.
-    // `draft` — composing a NEW email — went the same way for the same
-    // reason, measured rather than assumed: a Gmail source answers
-    // msgvault's `draft-compose` with `draft_disabled` while `draft-reply`
-    // creates a real draft in the thread.
-    // The draft verbs are four now — create, read, update, delete — and they
-    // ride the same msgvault approval as the reads, because none of them can
-    // send. `draft-compose` is still absent for the reason above.
+    // `draft-compose` IS here now, and it has its own endpoint rather than
+    // riding `run`. It cannot work through the argv path and never could:
+    // msgvault refuses a compose with no destination, and the argv gate
+    // refuses `--account`/`--from`/`--source-id` from an agent on purpose —
+    // so every spelling was refused by one side or the other and came back
+    // as a bare `invalid_args`. The typed route lets the broker fill the
+    // mailbox in from config. Whether the SOURCE then honours it is a
+    // separate matter: a Gmail source answers `draft_disabled`, and that
+    // refusal is passed back verbatim.
+    // The draft verbs are five now — compose, reply, read, update, delete —
+    // and they ride the same msgvault approval as the reads, because none of
+    // them can send.
     expect([...called].sort()).toEqual([
       'attachment',
       // Every attachment on one message, in one approval. A content hash is
@@ -529,7 +534,8 @@ describe('msgvault goes through the broker, holding nothing', () => {
       'calendar-delete',
       'calendar-freebusy',
       'calendar-update',
-      // draft-compose/-edit/-delete go through `run` (msgvault_run_argv).
+      'draft-compose',
+      // draft-edit/-delete go through `run` (msgvault_run_argv).
       'draft-get',
       'draft-reply',
       'message',

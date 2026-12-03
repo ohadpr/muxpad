@@ -974,12 +974,14 @@ json_string() {
 # written here becomes a flag over there. That is also why there is no
 # `--anything` escape: an escape would be the pass-through again.
 #
-# THERE IS ONE WRITE, AND IT IS A DRAFT REPLY. No send verb, no calendar
-# write, no invite, no SQL, no bulk export — not refused, absent: there is no
-# action name for them, so there is nothing here to ask for and nothing there
-# to answer. Composing a NEW email has no action name either, for a different
-# reason: msgvault's own Gmail path refuses `draft-compose` (`draft_disabled`)
-# while `draft-reply` creates a real draft in the thread.
+# THE WRITES ARE DRAFTS. No send verb, no invite, no SQL, no bulk export —
+# not refused, absent: there is no action name for them, so there is nothing
+# here to ask for and nothing there to answer. A NEW email does have one
+# (`msgvault.draft-compose`, routed below), and whether the archive honours
+# it depends on the source: measured against msgvault 0.22, a Gmail source
+# answers compose with `draft_disabled` while `draft-reply` writes a real
+# draft in the thread. The refusal is passed back verbatim rather than
+# dressed up as the verb not existing.
 #
 # AND THREE READS DO NOT EXIST EITHER. `list-senders`, `meetings` and
 # `person` were advertised here and cannot work against msgvault 0.22.0 —
@@ -1069,9 +1071,25 @@ msgvault_run_argv() {
   done
   local args=("$verb" "--json" ${flags[@]+"${flags[@]}"})
   [ "${#pos[@]}" -eq 0 ] || args+=("--" "${pos[@]}")
-  slack_call POST /api/msgvault/run "$(printf '%s\n' "${args[@]}" | jq -Rn \
+  # ── ONE ARGUMENT STAYS ONE ARGUMENT, NEWLINES AND ALL ────────────────────
+  #
+  # This piped the array through `printf '%s\n' | jq -Rn [inputs]`, which
+  # splits on NEWLINES — so any value containing one became several arguments,
+  # and a BLANK line in it became an EMPTY argument. msgvault is cobra, which
+  # reads an empty argument as a positional:
+  #
+  #     Error: unknown command "" for "msgvault draft-compose"
+  #
+  # Reported as draft-compose failing every time with a multi-line --body,
+  # three attempts, no draft written. draft-reply escaped it only because the
+  # bodies tried against it happened to be one line.
+  #
+  # NUL is the separator, because it is the one byte an argv value cannot
+  # contain. `jq --args` was the obvious fix and is not one: jq keeps parsing
+  # its OWN options, so a value like `--body=…` is read as an unknown jq flag.
+  slack_call POST /api/msgvault/run "$(printf '%s\0' "${args[@]}" | jq -Rs \
     --arg pane "$MUXPAD_PANE_ID" --arg key "$MUXPAD_PANE_KEY" \
-    '{pane:$pane,key:$key,args:[inputs]}')"
+    '{pane:$pane,key:$key,args:(./"\u0000"|.[:-1])}')"
 }
 
 cmd_msgvault() {
@@ -1222,10 +1240,43 @@ cmd_msgvault() {
     # still cannot send: the grant carries draft permissions and no send
     # permission at all. It goes through the same approval as every read and
     # cannot be approved for a duration — see the broker.
+    # ── A NEW EMAIL ─────────────────────────────────────────────────────
     #
-    # There is no `draft` verb for a new email: msgvault's draft-compose is
-    # refused by a Gmail source (`draft_disabled`), so it would be a verb
-    # that asks for approval and then fails.
+    # THE TYPED ROUTE, NOT THE ARGV ONE, AND THAT IS THE WHOLE BUG REPORT.
+    # This verb used to fall through to `msgvault_run_argv` with everything
+    # else in the draft lifecycle, and it could never have worked there:
+    # msgvault refuses a compose with no destination ("--account or
+    # --source-id is required"), and the argv gate refuses `--account`,
+    # `--from` and `--source-id` from an agent on purpose — which identity a
+    # mail appears to come from is the owner's choice. So every spelling an
+    # agent could write was refused by one side or the other, and what came
+    # back was msgvault's `invalid_args` with nothing naming the cause.
+    #
+    # `/api/msgvault/draft-compose` has existed the whole time, and the
+    # broker fills in `--account` itself from config. Routing here is the
+    # fix; the dialog still names the mailbox before anything is written.
+    draft-compose)
+      local cto=() csubject="" cbody=""
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --to=*) cto+=("${1#*=}") ;;
+          --to) shift; [ $# -gt 0 ] || { echo 'muxpad: --to needs an address' >&2; return 1; }; cto+=("$1") ;;
+          --subject=*) csubject="${1#*=}" ;;
+          --subject) shift; csubject="${1:-}" ;;
+          --body=*) cbody="${1#*=}" ;;
+          --body) shift; cbody="${1:-}" ;;
+          --json) ;;
+          *) echo "muxpad: unknown option: $1" >&2; return 1 ;;
+        esac
+        shift
+      done
+      [ ${#cto[@]} -gt 0 ] || { echo 'muxpad: draft-compose needs --to=' >&2; return 1; }
+      [ -n "$csubject" ] || { echo 'muxpad: draft-compose needs --subject=' >&2; return 1; }
+      [ -n "$cbody" ] || { echo 'muxpad: draft-compose needs --body=' >&2; return 1; }
+      slack_call POST /api/msgvault/draft-compose "$(printf '%s\0' "${cto[@]}" | jq -Rs \
+        --arg pane "$MUXPAD_PANE_ID" --arg key "$MUXPAD_PANE_KEY" \
+        --arg subject "$csubject" --arg body "$cbody" \
+        '{pane:$pane,key:$key,subject:$subject,body:$body,to:(./"\u0000"|.[:-1])}')" ;;
     draft-reply)
       [ -n "${1:-}" ] || msgvault_usage
       local id="$1"; shift
@@ -1260,9 +1311,10 @@ cmd_msgvault() {
     # stops guessing at flags.
     run)
       [ -n "${1:-}" ] || { echo 'muxpad: run needs the msgvault arguments' >&2; return 1; }
-      slack_call POST /api/msgvault/run "$(printf '%s\n' "$@" | jq -Rn \
+      # Same newline split as msgvault_run_argv had — see the note there.
+      slack_call POST /api/msgvault/run "$(printf '%s\0' "$@" | jq -Rs \
         --arg pane "$MUXPAD_PANE_ID" --arg key "$MUXPAD_PANE_KEY" \
-        '{pane:$pane,key:$key,args:[inputs]}')" ;;
+        '{pane:$pane,key:$key,args:(./"\u0000"|.[:-1])}')" ;;
     # THE CALENDAR READS. Same window for both; `freebusy` answers "when are
     # you busy", `conflicts` "what overlaps".
     calendar-freebusy|calendar-conflicts)
@@ -1399,7 +1451,7 @@ cmd_msgvault() {
     # The approval dialog shows the literal argv, which is BETTER here, not
     # worse: `--source-id 3` on screen is exactly the thing that would have
     # caught the misdirected draft before it was written.
-    draft-delete|draft-edit|draft-reply|draft-compose)
+    draft-delete|draft-edit|draft-reply)
       msgvault_run_argv "$verb" "$@" ;;
     *) msgvault_usage ;;
   esac
