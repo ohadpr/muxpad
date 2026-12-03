@@ -274,7 +274,21 @@ describe('subagent stall reaper — the production sweep, end to end', () => {
     expect(lastSessionRoster(fx)).toEqual(['toolu_live']);
     // 4. The pane still reads working, because work IS still running.
     expect(fx.status()).toBe('working');
-  }, 60_000);
+    // ── 180s, AND THE 60s IT REPLACES WAS MEASURED AS TOO TIGHT ─────────
+    //
+    // vitest.workspace.ts raised the serial project's timeout to 180s for
+    // THIS test, citing it by name: it spends 57.2s on an otherwise idle
+    // machine, which is 4.7% of headroom away from its budget. The raise
+    // never reached it — an inline per-test timeout overrides the project's,
+    // so the one test the change was written for kept its 60s and went on
+    // failing under load. Caught again on a machine that was also running a
+    // build and a browser.
+    //
+    // Its siblings in this file already sit at 120s and 180s. This is the
+    // same number for the same reason, and it does not make a hanging test
+    // expensive to find — the file is named in the failure either way. It
+    // stops a BUSY machine from being reported as a broken one.
+  }, 180_000);
 
   it('a reaped row that resumes real progress comes back, with a fresh window', async () => {
     // THE INVERSE SAFETY PROPERTY, and the thing that makes reaping a row that
