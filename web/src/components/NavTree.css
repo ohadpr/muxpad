@@ -1268,7 +1268,7 @@
    other row, which is what selection should cost.
 
    Still no left-rail — it floated disconnected in the indent, and that is
-   unchanged. Weight is 640, which sits clearly under the unread 700, so "you
+   unchanged. Weight is 550, which sits clearly under the unread 600, so "you
    are here" and "unread" stay separable without a second colour. */
 /* ─── THE SELECTED ROW IS THE PANEL, NOT A HIGHLIGHT ON THE LIST ────────────
    It takes the CONTENT surface and runs into it: no right-hand radius, no gap,
@@ -1526,7 +1526,7 @@
 
 .navtree-tab-row[data-active="true"] .navtree-name-text {
   color: var(--fg);
-  font-weight: 640;
+  font-weight: 550;
 }
 /* ── PINNED IS AN EDGE, AND THE INK IS LEFT ALONE ──────────────────────────
    Pinned was an ink, and ink is the wrong channel for it however carefully the
@@ -2628,7 +2628,18 @@
   .navtree-tab-row[data-working="true"]
   .navtree-name-text,
 .navtree-pane-row[data-unread="true"] .navtree-pane-label {
-  font-weight: 700;
+  /* ── 600, NOT 700: THE WEIGHT STOPPED HAVING TO CARRY THIS ───────────
+     It was 700 because weight was the ONLY channel — the colour step had
+     been removed (dimming read names failed AA on four themes), so the
+     stroke was doing all the work and still was not enough: "I can't tell
+     the difference", twice.
+     The answer was not more weight. It was two channels that are either
+     there or not — the mark column's dot, and a wash across the whole row —
+     and once those carry the signal, 700 is a shout nobody needs. Asked for
+     directly: "less strong font for unread".
+     600 against read's 450 is still a clear step for anyone reading the
+     names alone; it just no longer tries to be the whole answer. */
+  font-weight: 600;
   /* The colour is half the signal — see --nt-ink-read. Weight alone at 13px,
      with both rows the same ink, is the thing that was "not strong enough". */
   color: var(--fg);
@@ -3378,7 +3389,7 @@ body.sidenav-resizing iframe {
   font-size: 0.9375rem;
   /* The one place in the rail that is heavier than a chat name at rest. It is
      a title, not a row. */
-  font-weight: 640;
+  font-weight: 550;
 }
 .navtree-bar-caret {
   flex: 0 0 auto;
@@ -3671,11 +3682,14 @@ body.sidenav-resizing iframe {
   position: absolute;
   inset: 0;
 }
-/* Unread = "done, unreviewed". On this rail it is also how `ready` is told at
-   all, which is why the weight step is a big one: 400 → 700, not 500 → 600. */
+/* Unread = "done, unreviewed". The step used to be a big one — "400 → 700,
+   not 500 → 600" — because weight was the only channel this row had. It is
+   not any more: the mark column draws a dot and the row carries a wash, both
+   of which are either there or not. So the stroke steps back to 600 over
+   read's 450. See the desktop rule above for the whole argument. */
 .navtree[data-variant="sheet"] .navtree-tab-row[data-unread="true"] .navtree-name-text,
 .navtree[data-variant="sheet"] .navtree-tab-row[data-working="true"] .navtree-name-text {
-  font-weight: 700;
+  font-weight: 600;
   color: var(--fg);
 }
 
@@ -3754,8 +3768,8 @@ body.sidenav-resizing iframe {
 .navtree[data-variant="sheet"] .navtree-tab-row[data-active="true"] .navtree-name-text {
   color: var(--fg);
   /* A step of weight, not a colour: "you are here" and "unread" must stay
-     distinguishable, and 640 sits clearly under the unread 700. */
-  font-weight: 640;
+     distinguishable, and 550 sits clearly under the unread 600. */
+  font-weight: 550;
 }
 /* …AND THE ROW THAT IS BOTH. The rule above states the invariant — 640 sits
    under the unread 700 so the two stay distinguishable — and on this surface
@@ -3773,7 +3787,12 @@ body.sidenav-resizing iframe {
 .navtree[data-variant="sheet"]
   .navtree-tab-row[data-active="true"][data-unread="true"]
   .navtree-name-text {
-  font-weight: 700;
+  /* 600, with the rest of the ladder — this arm exists to make unread WIN
+     over selection on this surface, and it only does that if it carries the
+     unread weight rather than a number of its own. It said 700 after the
+     others stepped down to 600, which is the same bug this arm was written
+     to fix, in the opposite direction. */
+  font-weight: 600;
 }
 
 /* Long-press acknowledgment. Kept below the selection rule so a press on the
@@ -3824,7 +3843,7 @@ body.sidenav-resizing iframe {
   user-select: none;
 }
 .navtree-wspick-row[data-active="true"] .navtree-name-text {
-  font-weight: 640;
+  font-weight: 550;
 }
 /* The picker's tail marks sit beside a name that GROWS (this list has no bidi
    column to protect — every row is one workspace name, and the × is the fixed

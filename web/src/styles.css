@@ -1458,7 +1458,19 @@
    band's own rule uses; this one stops reaching into it. */
 [data-theme="riso"] .navtree-tab-row[data-active="true"] .navtree-name-text {
   color: var(--fg);
-  font-weight: 700;
+  /* ── 550: THIS WAS INVERTING THE RAIL'S WEIGHT LADDER ────────────────
+     The rail's ladder is read < selected < unread (450 / 550 / 600), and
+     NavTree.css declares an explicit arm so that a row which is BOTH gets
+     the unread weight — "you are here" is already told by the fill, and the
+     louder signal should be the one you have not dealt with.
+     This override hardcoded 700 for selection, so on riso alone the ladder
+     ran backwards: a selected row outweighed an unread one, and a row that
+     was both was indistinguishable from a row that was merely open. It only
+     stayed invisible while unread WAS 700 and the two happened to tie.
+     Found by measuring the live rail after the ladder stepped down, not by
+     reading the file: this rule lives in styles.css, nowhere near the one
+     it contradicts. */
+  font-weight: 550;
 }
 
 @media (prefers-reduced-motion: reduce), (prefers-contrast: more) {

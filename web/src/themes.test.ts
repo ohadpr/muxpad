@@ -923,12 +923,12 @@ describe('every theme’s tree reads, rail and phone', () => {
   });
 
   it('read and unread are told apart by WEIGHT, not by fading the read row', () => {
-    // Same ink on both — the step is 450/400 → 700. A regression that dims the
+    // Same ink on both — the step is 450/400 → 600. A regression that dims the
     // read row again passes the ratios above and fails here.
     expect(decl(NAV, '.navtree', '--nt-ink-read')).toBe('var(--fg)');
     expect(Number(decl(NAV, '.navtree-tab-row', 'font-weight'))).toBeLessThanOrEqual(450);
     expect(
       Number(decl(NAV, '.navtree-tab-row[data-unread="true"] .navtree-name-text', 'font-weight')),
-    ).toBe(700);
+    ).toBe(600);
   });
 });

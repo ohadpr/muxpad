@@ -47,6 +47,7 @@ import { describe, expect, it } from 'vitest';
 
 const read = (name: string) => readFileSync(join(import.meta.dirname, name), 'utf8');
 const NAV_CSS = read('NavTree.css');
+const NAV_TSX = read('NavTree.tsx');
 const STATE_CSS = read('StateChip.css');
 const CHIP_CSS = read('ChatChip.css');
 const APP_CSS = readFileSync(join(import.meta.dirname, '..', 'styles.css'), 'utf8');
@@ -476,19 +477,21 @@ describe('what the quiet selection HANDS BACK to the row', () => {
   });
 
   it('the name is the rail’s own ink, and selection is told by WEIGHT', () => {
-    // Weight is the one step that costs no contrast. 640 sits clearly under the
-    // unread 700, which is the distinction the sheet already ships — so "you
-    // are here" and "unread" stay separable without a second colour.
+    // Weight is the one step that costs no contrast, and the LADDER is the
+    // invariant rather than the numbers: read < selected < unread. The whole
+    // ladder stepped down (450 / 550 / 600) once unread stopped carrying its
+    // signal alone — it has a dot and a row wash now — but the ORDER is what
+    // keeps "you are here" and "unread" separable without a second colour.
     const body = ruleBody(NAV_CSS, `${RAIL_ACTIVE} .navtree-name-text`);
     expect(decl(body, 'color')).toBe('var(--fg)');
-    expect(decl(body, 'font-weight')).toBe('640');
+    expect(decl(body, 'font-weight')).toBe('550');
     const unread = ruleBody(NAV_CSS, `.navtree-tab-row[data-unread="true"] .navtree-name-text`);
-    expect(Number(decl(unread, 'font-weight'))).toBeGreaterThan(640);
+    expect(Number(decl(unread, 'font-weight'))).toBeGreaterThan(550);
   });
 
   it('…and on a row that is BOTH, unread still wins — on BOTH surfaces', () => {
-    // The assertion above compares the two NUMBERS and is satisfied by 700 >
-    // 640. That is not the invariant. The invariant is which one a row that is
+    // The assertion above compares the two NUMBERS and is satisfied by 600 >
+    // 550. That is not the invariant. The invariant is which one a row that is
     // selected AND unread actually gets, and the numbers cannot see it: the
     // sheet's unread rule and its active rule are both (0,5,0), so the winner
     // was decided by SOURCE ORDER — and the active rule is declared second, so
@@ -512,7 +515,7 @@ describe('what the quiet selection HANDS BACK to the row', () => {
           </div>
         </div>`;
       const weight = getComputedStyle(document.getElementById('name') as HTMLElement).fontWeight;
-      expect({ variant, weight }).toEqual({ variant, weight: '700' });
+      expect({ variant, weight }).toEqual({ variant, weight: '600' });
     }
   });
 });
@@ -561,16 +564,40 @@ describe('unread has to be visible from across the room', () => {
   // and unread. The owner's next ask — "give me better contrast in all
   // themes", against Slack's mobile list, where the hierarchy is weight and
   // size and nothing is faded — put read names back on full ink. The step is
-  // now weight alone, and it is a wide one: 450 → 700.
-  it('read and unread share the ink and differ in WEIGHT', () => {
+  // now weight alone, and it is a wide one: 450 → 700. (No longer alone —
+  // see the dot and the row wash — and the step is 450 → 600.)
+  it('read and unread share the ink, and unread has THREE channels', () => {
+    // ── THE 250-POINT WEIGHT GAP IS GONE, AND THAT IS THE POINT ────────
+    //
+    // This demanded a step of at least 250 because weight was the ONLY
+    // channel: colour had been taken away (dimming read names failed AA on
+    // four themes), so the stroke had to do everything. It still was not
+    // enough — "I can't tell the difference", twice — and the answer was
+    // never a heavier stroke. It was two signals that are either there or
+    // not: the mark column's dot, and a wash across the whole row.
+    //
+    // With those carrying it, 700 was a shout: "less strong font for
+    // unread". So the gap narrows to 150 and the test changes shape with
+    // it — a narrow step is only allowed BECAUSE the other two exist, so it
+    // now asserts all three. Losing any one of them fails here.
     const base = ruleBody(NAV_CSS, '.navtree-tab-row');
     const unread = ruleBody(NAV_CSS, `.navtree-tab-row[data-unread="true"] .navtree-name-text`);
     expect(decl(base, 'color')).toBe('var(--nt-ink-read)');
     expect(NT_TOKENS['--nt-ink-read']).toBe('var(--fg)');
     expect(decl(unread, 'color')).toBe('var(--fg)');
+    // 1 · still a real typographic step.
     expect(
       Number(decl(unread, 'font-weight')) - Number(decl(base, 'font-weight')),
-    ).toBeGreaterThanOrEqual(250);
+    ).toBeGreaterThanOrEqual(100);
+    // 2 · the row itself is washed — and with background-COLOR, never the
+    //     shorthand, which would reset the state tint painted as an image.
+    const wash = ruleBody(
+      NAV_CSS,
+      '.navtree-tab-row[data-unread="true"]:not([data-active="true"])',
+    );
+    expect(decl(wash, 'background-color')).toContain('var(--accent)');
+    // 3 · and the mark column answers for it (RowMark, NavTree.tsx).
+    expect(NAV_TSX).toMatch(/unread \? 'ready' : 'idle'/);
   });
 
   it('A CHILD ROW IS NOT EXEMPT — the cascade, not the rule, is the test', () => {
@@ -593,7 +620,7 @@ describe('unread has to be visible from across the room', () => {
       </div>`;
     const kid = getComputedStyle(document.getElementById('kid') as HTMLElement);
     const read = getComputedStyle(document.getElementById('read') as HTMLElement);
-    expect(kid.fontWeight).toBe('700');
+    expect(kid.fontWeight).toBe('600');
     expect(read.fontWeight).toBe('450');
   });
 
