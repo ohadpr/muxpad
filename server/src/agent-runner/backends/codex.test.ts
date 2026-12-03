@@ -337,7 +337,7 @@ describe('codex backend', () => {
     expect(calls[2]!.args.slice(0, 3)).toEqual(['exec', 'resume', 'thr-instr']);
     const resumed = calls[2]!.args.at(-1) as string;
     expect(resumed.endsWith('again')).toBe(true);
-    expect(resumed).toContain('muxpad slack post');
+    expect(resumed).toContain('muxpad agent new');
     // …and NOT the whole 33 KB document, which would pay for the rules in the
     // context pressure that lost them.
     expect(resumed).not.toContain('use muxpad publish');
@@ -352,7 +352,7 @@ describe('codex backend', () => {
     b.send('plain');
     await tick();
     const sent = calls[1]!.args.at(-1) as string;
-    expect(sent).toContain('muxpad slack post');
+    expect(sent).toContain('muxpad agent new');
     expect(sent.endsWith('plain')).toBe(true);
   });
 
@@ -380,7 +380,7 @@ describe('codex backend', () => {
     await tick();
     const second = calls[2]!.args.at(-1) as string;
     expect(second).not.toContain('use muxpad publish');
-    expect(second).toContain('muxpad slack post');
+    expect(second).toContain('muxpad agent new');
   });
 
   // ── Chat mode ───────────────────────────────────────────────────────────

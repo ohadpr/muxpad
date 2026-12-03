@@ -1,7 +1,6 @@
 import { Link, createRootRoute, createRoute, createRouter, redirect } from '@tanstack/react-router';
 import { AppLayout } from './components/AppLayout';
 import { WorkspaceLayout } from './components/WorkspaceLayout';
-import { noticeCaptureNonce } from './lib/slack-notice-diagnostic';
 import { ActivityView } from './pages/ActivityView';
 import { CardsView } from './pages/CardsView';
 import { ChatListFallback } from './pages/ChatListFallback';
@@ -93,11 +92,9 @@ const tabRoute = createRoute({
     search: Record<string, unknown>,
   ): {
     pane?: string | undefined;
-    slackNoticeCapture?: string | undefined;
     embed?: '1' | undefined;
   } => ({
     pane: typeof search.pane === 'string' && search.pane ? search.pane : undefined,
-    slackNoticeCapture: noticeCaptureNonce(search.slackNoticeCapture),
     // ── `embed` HAS TO SURVIVE THIS FUNCTION ──────────────────────────────
     // Unlisted params are DROPPED, and TabView rewrites the search on mount
     // to reflect the active pane. So `?embed=1` lived exactly until the first

@@ -41,7 +41,6 @@ import { publishRoutes } from './routes/publish.js';
 import { pushRoutes } from './routes/push.js';
 import { reviewRoutes } from './routes/review.js';
 import { archiveRoutes, searchRoutes } from './routes/search.js';
-import { connectorRoutes } from './routes/slack.js';
 import { summaryRoutes } from './routes/summary.js';
 import { tabsRoutes } from './routes/tabs.js';
 import { tasksRoutes } from './routes/tasks.js';
@@ -170,18 +169,6 @@ export interface AppDeps {
   ) => Promise<
     Array<{ nodeId: string; name: string; hits: unknown[]; fallback: boolean; error?: string }>
   >;
-  /**
-   * Ask a host to prove the connector call it is relaying is its own.
-   *
-   * Optional, like every other host-shaped dep here: an install with no hosts
-   * simply never has a proof to offer, and every connector call is local.
-   */
-  signOrigin?: (
-    nodeId: string,
-    callId: string,
-    action: string,
-    payload: unknown,
-  ) => Promise<unknown | null>;
   /**
    * Publish deps (routes/publish.ts): the funnel manager that ensures the
    * public Tailscale Funnel on publish. Optional so tests can omit it — the
@@ -359,9 +346,6 @@ export function createApp(deps: AppDeps): Hono {
       ...(resolved.onNodesChanged ? { onChanged: resolved.onNodesChanged } : {}),
     }),
   );
-  // Slack lives on the SERVER now, not in the CLI: this process holds the
-  // token and decides, and the caller's identity comes from its process
-  // ancestry rather than from an environment variable it can set.
   // `muxpad say` — the key that tells an invocation from a mention of one.
   // Set before any transcript is read, because a reader with no key leaves the
   // marker as raw tool output rather than guessing.
@@ -372,17 +356,6 @@ export function createApp(deps: AppDeps): Hono {
   setSayKey(theSayKey);
   app.get('/api/say/key', (c) => c.json({ key: theSayKey }));
 
-  const connectors = connectorRoutes({
-    db: resolved.db,
-    dataDir: resolved.dataDir,
-    // A connector call relayed from a host can be PROVEN to come from that
-    // host, which is what lets a remote machine hold a timed approval at all.
-    ...(resolved.signOrigin ? { signOrigin: resolved.signOrigin } : {}),
-  });
-  app.route('/api/slack', connectors.slack);
-  // Its own top-level path: the archive is not part of Slack, and the two
-  // only share the approval funnel behind them.
-  app.route('/api/msgvault', connectors.archive);
   // ONE request for the sidebar's first two rungs, fired by an inline script
   // in index.html while the bundle is still downloading. See routes/boot.ts
   // for the cold-load trace that justifies it.

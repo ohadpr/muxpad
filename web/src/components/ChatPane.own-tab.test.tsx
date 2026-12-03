@@ -29,7 +29,6 @@ vi.mock('@tanstack/react-router', async (original) => ({
   ...(await original<object>()),
   useNavigate: () => () => {},
 }));
-vi.mock('./SlackApprovalAlert', () => ({ SlackApprovalAlert: () => null }));
 
 class Socket {
   static instances: Socket[] = [];

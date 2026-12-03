@@ -7,7 +7,7 @@ import { sendPath } from './send-files.js';
 
 /** One call this host is relaying, remembered only while it is in flight. */
 interface InFlightCall {
-  /** What the in-pane CLI said the call is for — `slack.post`, `msgvault.search`. */
+  /** What the in-pane CLI said the call is for — `card.set`, `publish`. */
   action: string;
   /** Every value the call actually carried, stringified. The host refuses to
    *  sign a payload that does not contain all of them. */
@@ -312,7 +312,7 @@ export class LinkServer {
    * The third one was missing, and without it the second was worth less than
    * its comment claimed. "The host signs what its own caller asked for" was
    * true of the ACTION and false of the REQUEST: any payload at all could be
-   * signed while some call for that action was in flight. A `msgvault.search`
+   * signed while some call for that action was in flight. A read-only call
    * the VM ran for "dinner" would mint a proof for a search of anything, and
    * a `slack.post` to one channel would mint a proof for a post to another.
    * That matters because a proof is what lets a timed grant be SPENT — so
@@ -415,7 +415,7 @@ export class LinkServer {
     method: string,
     path: string,
     body: string | undefined,
-    /** What the caller says this call is for — `slack.post`, `msgvault.search`.
+    /** What the caller says this call is for — `card.set`, `publish`.
      *  A label from the in-pane CLI, used for ONE thing: refusing to sign an
      *  action the caller did not ask for. */
     declaredAction?: string,

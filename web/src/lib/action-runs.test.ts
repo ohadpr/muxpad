@@ -14,18 +14,14 @@ const act = (kind: string, over: Partial<ChatAction> = {}): ChatAction =>
 
 describe('consecutive reads fold into one row', () => {
   it('folds a run of reads', () => {
-    const runs = actionRuns([
-      act('msgvault.search'),
-      act('msgvault.search'),
-      act('msgvault.show-message'),
-    ]);
+    const runs = actionRuns([act('slack.search'), act('slack.search'), act('slack.read')]);
     expect(runs).toHaveLength(1);
     expect(runs[0]?.folded).toBe(true);
-    expect(runSummary(runs[0]!)).toBe('3 reads · your mail');
+    expect(runSummary(runs[0]!)).toBe('3 reads · Slack');
   });
 
   it('a single read is not a run — a fold there costs a click and saves nothing', () => {
-    const runs = actionRuns([act('msgvault.stats')]);
+    const runs = actionRuns([act('slack.channels')]);
     expect(runs).toHaveLength(1);
     expect(runs[0]?.folded).toBe(false);
   });
@@ -34,11 +30,11 @@ describe('consecutive reads fold into one row', () => {
     // The card exists because an outbound effect needs a durable record.
     // Burying it would delete the only reason it was built.
     const runs = actionRuns([
-      act('msgvault.search'),
-      act('msgvault.search'),
+      act('slack.search'),
+      act('slack.search'),
       act('slack.post'),
-      act('msgvault.search'),
-      act('msgvault.search'),
+      act('slack.search'),
+      act('slack.search'),
     ]);
     expect(runs.map((r) => [r.actions.length, r.folded])).toEqual([
       [2, true],
@@ -52,11 +48,11 @@ describe('consecutive reads fold into one row', () => {
     // A pending approval is the one card here you might need to act on, and a
     // fold is where a reader stops looking.
     const runs = actionRuns([
-      act('msgvault.search'),
-      act('msgvault.search'),
-      act('msgvault.search', { state: 'pending' }),
-      act('msgvault.search'),
-      act('msgvault.search'),
+      act('slack.search'),
+      act('slack.search'),
+      act('slack.search', { state: 'pending' }),
+      act('slack.search'),
+      act('slack.search'),
     ]);
     expect(runs.map((r) => [r.actions.length, r.folded])).toEqual([
       [2, true],
@@ -69,19 +65,8 @@ describe('consecutive reads fold into one row', () => {
     );
   });
 
-  it('names both systems when a run spans them, rather than picking one', () => {
-    const runs = actionRuns([act('msgvault.search'), act('slack.search')]);
-    expect(runSummary(runs[0]!)).toBe('2 reads · your mail · Slack');
-  });
-
-  it('never says "archive" — that is muxpad\'s word, not the data\'s', () => {
-    const runs = actionRuns([act('msgvault.search'), act('msgvault.stats')]);
-    expect(runSummary(runs[0]!)).not.toMatch(/archive/i);
-    expect(runSummary(runs[0]!)).toContain('your mail');
-  });
-
   it('a failed read still folds — it is a read that did not happen, not an effect', () => {
-    const runs = actionRuns([act('msgvault.search', { state: 'failed' }), act('msgvault.search')]);
+    const runs = actionRuns([act('slack.search', { state: 'failed' }), act('slack.search')]);
     expect(runs[0]?.folded).toBe(true);
   });
 });

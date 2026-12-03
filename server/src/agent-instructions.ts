@@ -101,14 +101,9 @@ export const STANDING_RULES = `## muxpad's standing rules
 These hold in every chat and terminal, on every turn, whatever else you have
 been told.
 
-- **Slack goes out AS THE USER, and only with approval.** \`muxpad slack post
-  <@user|#channel> "text"\` — that is the only route. It sends under their
-  name, prefixed, and waits for a passkey approval. There is no bot identity
-  and no flag that asks for one: a bot DM lands in the recipient's private
-  conversation with "muxpad", which the user is not in and cannot see.
 - **NEVER reach a service by reading its credentials off disk.** A token in a
-  file is not permission; the approval is the permission. If the brokered
-  route fails or lacks scopes, say so and stop — never go around it.
+  file is not permission. Use the connector provided for it; if that fails or
+  lacks scopes, say so and stop — never go around it.
 - **Delegate with \`muxpad agent new\`, never \`codex exec\` / \`claude -p\`.** A
   sub-agent is a chat the user can see: a transcript, a status, something
   they can read and interrupt. A shelled-out CLI is a process nobody can see.
@@ -216,10 +211,6 @@ stories in those pages got written.
 | \`mentions\` | an \`@other-chat\` handed to you as context |
 | \`turns\` | what a turn costs, and how to wait without burning tokens |
 | \`tasks\` | work that outlives your turn: \`muxpad task\`, and what continues it |
-<!--cap:msgvault-->| \`msgvault\` | the user's own mail and calendar, approved per use |
-<!--/cap:msgvault-->
-<!--cap:slack-->| \`slack\` | the company Slack, sent AS THE USER, approved per use |
-<!--/cap:slack-->
 
 \`muxpad help\` with no topic lists them.
 
@@ -229,7 +220,7 @@ stories in those pages got written.
  * THE MANUAL, WHICH IS NOT INJECTED.
  *
  * These pages used to sit inside {@link AGENT_INSTRUCTIONS_SEED}, which meant
- * every chat about CSS opened with the full flag reference for Slack, mail,
+ * every chat about CSS opened with the full flag reference for
  * payments, cards, crons and the browser — measured at 12.8k tokens, of which
  * about 550 were the rules an agent has to know BEFORE it acts. The rest is
  * documentation, and documentation belongs where you look it up.
@@ -322,229 +313,6 @@ export const INSTRUCTION_TOPICS: Readonly<Record<string, string>> = {
   \`thing2\`/\`thing3\`/\`thing-v2\` — a numbered pile of near-identical slugs
   means the user has to guess which one is current, which is precisely the
   problem \`--update\` exists to prevent.
-`,
-  msgvault: `<!--cap:msgvault-->
-- \`muxpad msgvault\` — the user's own mail and calendar, APPROVED PER USE.
-
-  READS: \`search '<gmail-like query>' [--limit=N]\` (max 200),
-  \`show-message <id>\`, \`show-thread <id>\`, \`stats\`.
-  ATTACHMENTS: \`attachments <message-id> [--out=DIR]\` saves EVERY attachment
-  on a message, in ONE approval, each under its own name — prefer it, because
-  the per-file verb needs a \`content_hash\` you can only get from a separate
-  approved read. \`attachment <content_hash> [--out=PATH]\` is that per-file
-  verb, for when you want one of several; the hash is in \`show-message\`'s
-  \`attachments\` list, and \`--out\` takes a file path OR a directory.
-  Both save as YOU, not as the broker. Read the saved files with your own tools.
-  DRAFTS: \`draft-compose --to=<addr> --subject="…" --body="…"\` writes a NEW
-  email; \`draft-reply <message-id> --body="…" [--all]\` answers an archived one;
-  \`draft-get <id>\`, \`draft-edit <id> --body="…"\` and \`draft-delete <id>\`
-  work on it afterwards. \`--all\` answers everyone on the thread instead of
-  the sender. **Nothing here can send** — which is why drafts ride the same
-  msgvault approval as the reads rather than stopping for one of their own.
-
-  **A NEW EMAIL IS \`draft-compose\`; A REPLY IS \`draft-reply\`.** Compose was
-  absent for a while because a Gmail source was measured refusing it
-  (\`draft_disabled\`); it is offered now, and if the source still refuses,
-  that refusal comes back verbatim rather than being hidden. Prefer
-  \`draft-reply\` when there IS a thread — it keeps the conversation
-  threaded — and compose when there is not.
-
-  **WHAT A SEARCH ACTUALLY RETURNS, because this costs an agent ten minutes
-  if nobody says it.** One result set holds MAIL AND CALENDAR EVENTS
-  together, newest first by \`sent_at\`. Calendar events are dated in the
-  FUTURE, so a plain \`newer_than:2d\` comes back led by next year's
-  meetings and the actual mail is far down the list. Two facts sort it out:
-
-  · a calendar event has **empty \`labels\`**; mail carries Gmail labels
-    (\`CATEGORY_*\`, \`UNREAD\`, \`SENT\`, \`SPAM\`);
-  · a calendar event still has a \`from_name\`/\`from_email\` — the
-    ORGANIZER — so "it has a sender" does not mean it is mail.
-
-  Each row carries \`id\`, \`sent_at\`, \`from_name\`, \`from_email\`,
-  \`subject\`, \`snippet\`, \`labels\`, \`conversation_id\`. The \`id\`
-  is what \`show-message\`, \`show-thread\` and \`draft-reply\` take.
-
-  **THE THREE QUESTIONS PEOPLE ACTUALLY ASK**, so you do not rediscover them:
-
-  · *latest incoming mail* — \`search 'after:YYYY/MM/DD'\` over the last day
-    or two, keep rows whose \`labels\` are non-empty, drop \`SENT\`,
-    \`SPAM\` and \`TRASH\`, take the newest \`sent_at\`;
-  · *what is on the calendar for a day* — \`search 'after:YYYY/MM/DD
-    before:YYYY/MM/DD'\` across that day, keep the rows with EMPTY labels,
-    sort by \`sent_at\`; the time is in \`sent_at\`, the title in
-    \`subject\`, the organizer in \`from_name\`;
-  · *everything about a person* — \`search 'their@address'\` and
-    \`show-thread\` on the thread you want. There is NO contact lookup (see
-    below), so an address you cannot find in mail is an address you do not
-    have.
-
-  Dates are Gmail's: \`after:2026/11/09 before:2026/11/11\`,
-  \`newer_than:7d\`, \`from:\`, \`subject:\`, \`has:attachment\`.
-
-  **ONLY WHEN ASKED.** This is years of the user's email and calendar — their
-  whole life, not a corpus to browse. Go when a task needs it ("when did I
-  last hear from X", "what's on my calendar Thursday", "find that receipt");
-  never read it for background nobody requested, and never sweep it to "get
-  context".
-
-  **APPROVAL IS INLINE AND AUTOMATIC, exactly like Slack.** Run the command
-  and wait for its final result. The dialog is raised for you; the command waits
-  and continues once it is approved, or fails if it is not. Do not narrate the
-  approval, ask the user to click anything, or end the task while it is
-  pending. Never claim a call was approved, refused or pending without a
-  result that says so.
-
-  **EVERYTHING RIDES AN APPROVAL ALREADY GIVEN, DRAFTS INCLUDED.** If the
-  user approved msgvault for a stretch of time, searches AND draft work just
-  answer with no dialog: \"these are just drafts they are not sent
-  automatically\". With no approval in force, the first call still stops and
-  asks, and a draft still shows its text. A request
-  the user does not answer within five minutes expires and the command fails
-  saying so; that is not a bug and not a refusal, and re-running it is fine.
-
-  **FROM A CHAT, NOT A TERMINAL.** The dialog appears in the chat that asked,
-  so a call from a terminal is refused up front — there would be nowhere to show
-  it. If you are driving a terminal, ask the chat to make the call.
-
-  **AND IF THE VERB YOU WANT IS NOT HERE: \`muxpad msgvault run <args…>\`.**
-  It sends your arguments to msgvault as-is. The broker reviews them against
-  that subcommand's OWN \`--help\` and refuses three things: commands that
-  administer the archive (connecting accounts, tokens, imports, sync), flags
-  that change whose call it is (\`--home\`, \`--config\`, \`--agent-*\`), and
-  flags that reach another person (\`--attendees\`, \`--send-updates\`,
-  \`--reminder\`). Everything else runs as you asked.
-
-  Read the tool's own usage first — \`msgvault <command> --help\` opens no
-  database, needs no approval, and is the way to stop guessing at flags.
-
-  A \`run\` is approved ONCE, with the exact command on screen, and never
-  rides a timed grant: the named verbs above are fixed and described, so they
-  can ride one; free-form argv is read by a person each time.
-
-  **YOU NEVER HOLD THE KEY.** The grant lives with the broker under an account
-  you cannot read, and the broker — not you — composes the command line from
-  the verb and arguments you asked for. So write the arguments plainly; there
-  are no flags to pass through, and a flag inside a query string is just text.
-  Quote a query that contains spaces, exactly as you would for msgvault
-  itself: \`muxpad msgvault search 'from:x@y.com newer_than:30d'\`.
-
-  CALENDAR — \`--account\` MUST NAME AN ACCOUNT THAT HAS CALENDAR CONTROL,
-  and that is the whole rule. A mail address that happens to exist is not one.
-
-  Written here twice, wrongly, in one day. The first version said nothing
-  about the account's shape and agents guessed. The second said the bare
-  address "always comes back 403" and that a slash form was required — then
-  an audit of the archive found every calendar call that has ever WORKED used
-  the bare account, and every failure used a different address that has no
-  calendar control. Both versions were written from one failure each, by
-  someone who had not looked at the successes.
-
-  So: do not guess, and do not infer the form from this paragraph. **OMIT
-  \`--account\` ENTIRELY** and muxpad uses the account the owner configured —
-  that is now the normal way to call these, and the only one you can be sure
-  of. There is no accounts listing for you to discover an account with, and a
-  wrong guess returns \`403 calendar operation denied: enabled calendar source
-  is required\` — which reads like a permissions problem and is not one. It is
-  "that account cannot drive a calendar". Pass \`--account\` only when the
-  owner has told you, in words, which one to use.
-
-  If nothing is configured the refusal says so and names the file; that is a
-  message for the owner, not something to work around.
-
-  \`--calendar=<id>\` names WHICH calendar of that account, and defaults to
-  the primary one.
-
-  \`calendar-freebusy\` and \`calendar-conflicts\` ask when the owner
-  is busy and what overlaps (\`--start --end --tz\`);
-  \`calendar-create --summary="…"\` puts an event in their own calendar, and
-  \`calendar-update --event=<id>\` / \`calendar-delete --event=<id>\` fix or
-  remove one. **No guests, no reminders, no notifications** — every flag that
-  would email somebody is refused, so none of this reaches another person.
-  Inviting people stays something the owner does themselves. A delete removes
-  ONE occurrence, never a series.
-
-  **WHAT DOES NOT EXIST.** No send verb, no calendar INVITES, no SQL, no bulk
-  export, no \`list-accounts\`, no sender list, no meetings verb — and **no
-  contact lookup**: the archive holds the user's contacts,
-  but every \`person\` verb is refused to a delegated agent and no contacts
-  permission exists, so an agent cannot read them at all. Say that plainly
-  when asked for someone's details rather than implying the data is missing.
-  These are not refusals you can work around by another route — there is no
-  action name for them. Do not look for the archive's files either: they are
-  owned by a service account precisely so that agents cannot read them.
-
-  **IT IS NOT ON EVERY MACHINE.** An error naming \`integrations.json\` means
-  this host has no archive declared — report that rather than hunting for it.
-  If the owner asks you to SET ONE UP, or asks how any connector or the broker
-  is installed, the answer is \`docs/connectors.md\` in this repository: it has
-  the install, the grant, the verification step for each, and the failures that
-  have actually happened with their exact error text. Read it before inferring
-  anything from a binary or a config file.
-
-<!--/cap:msgvault-->
-`,
-  slack: `<!--cap:slack-->
-- \`muxpad slack\` — the company Slack, read/write, from any chat or terminal
-  and any harness. \`slack read <channel-name|conversationID> [--since=2h]\`, \`slack search
-  "<query>"\`, \`slack post <channel-name|conversationID> "<text>"\`,
-  \`slack unpost <channelID> <ts>\`, \`slack channels\`.
-
-  **ONLY WHEN ASKED.** Reading reaches the user's DMs and every private channel
-  they are in — it is their whole working life, not a public corpus. Go when a
-  task actually needs it ("what did a teammate say about X", "post the result to
-  #eng"); do not browse it for context nobody requested.
-
-  **IT IS SCOPED TO ONE MACHINE, AND IT MAY NOT BE THIS ONE.** Connectors are
-  host-scoped: Slack belongs to the work machine, the mail archive to the
-  personal one, and the split exists so that work chats cannot read personal
-  mail and personal chats cannot post to Slack. A refusal here names the rule
-  and the machine that may — report it and move on. It is not a fault, not
-  something to retry, and not something to route around by asking another chat
-  to do it for you: who DIRECTED a call is checked as well as who made it.
-
-  **THREE RULES, AND THEY ARE ENFORCED ON THE SERVER, NOT TRUSTED TO YOU.**
-
-  **1 · Every message goes out as the USER.** There is no bot identity and no
-  flag to ask for one. A bot DM does not land in the user's conversation with
-  that person — it lands in THEIR separate DM with "muxpad", which the user
-  cannot see and, if the timestamp is lost, cannot delete. So a message muxpad
-  sends is a message the user sent: their name, their conversation, their
-  audit log.
-
-  **2 · Every message is prefixed 🤖.** Added by the server, not by you.
-  Sending under the user's name is right about where it lands and who owns it;
-  it is not a claim that they typed it, and the reader is owed that.
-
-  **3 · SLACK REQUIRES HUMAN APPROVAL.** Every workspace can request Slack;
-  the protected broker requires a passkey approval or an active timed grant.
-  Workspace settings never authorize Slack access.
-
-  **APPROVAL IS INLINE AND AUTOMATIC.** Run the requested command and wait
-  for its final tool result. muxpad opens the approval dialog in this chat;
-  the command waits and continues after approval. Do not narrate the approval
-  process, ask the user to click the dialog, or end the task while it is pending.
-  Never claim a request is pending, approved, expired or sent without a tool
-  result establishing that state. A failed command is not a pending approval.
-  Bare channel names and #channel names both use an exact approved lookup.
-  Use exact @username for DMs (approval-controlled user lookup then DM open; no fuzzy match).
-  Also: \`slack user <@username|userID>\`, \`slack thread <channel|@user|ID> <ts>\`,
-  \`slack post <channel|@user|ID> "text" --thread=<ts>\`,
-  \`slack react <channel|@user|ID> <ts> <emoji> [--remove]\`,
-  \`slack edit <channel|@user|ID> <ts> "text"\`,
-  \`slack upload <channel|@user|ID> <file> [--text="message"] [--thread=ts]\`.
-  Edits are limited to the last 500 messages recorded as sent by muxpad. Uploads
-  snapshot at most 10 MiB; the exact content hash and destination are approved.
-  Missing Slack scopes require a token update, never a credentials fallback.
-  Never resubmit an uncertain send: it could duplicate a message.
-
-  **THERE IS NO SLACK TOKEN FOR YOU TO FIND.** The isolated broker holds it;
-  the CLI presents a proof the server issued to this chat
-  (\`MUXPAD_PANE_KEY\`), and the server checks workspace access. Neither
-  changing folders nor declaring a workspace grants access. For an actual
-  refusal, report the concrete error briefly. Do not switch chats, change
-  workspace permissions, or look for credentials to bypass it.
-
-<!--/cap:slack-->
 `,
   mentions: `## \`@mentions\` — a chat handed to you as CONTEXT
 
@@ -1320,8 +1088,8 @@ export function helpTopicPath(dataDir: string, topic: string): string {
  * One manual page, as it is read rather than as it is stored.
  *
  * Two differences from the raw topic. The capability fences are for the
- * INJECTED copy — a reader who typed `muxpad help slack` has already decided
- * to read about Slack, and an HTML comment in their terminal is noise. And a
+ * INJECTED copy — a reader who typed `muxpad help <topic>` has
+ * already decided to read about it, and an HTML comment in their terminal is noise. And a
  * page that begins mid-bullet, as the connector pages do, gets a title, so
  * `muxpad help` can list it and a reader knows what they opened.
  */
@@ -1361,9 +1129,8 @@ function dropFences(text: string): string {
 /**
  * CUT WHAT THIS CHAT IS NOT ALLOWED TO USE.
  *
- * A fenced block names a capability the broker decides on, per machine
- * (connectors/scope.ts: Slack is scoped to the work machine, the mail archive
- * to the personal one). Injecting its manual anyway advertises a capability
+ * A fenced block (`<!--cap:x-->…<!--/cap:x-->`) names a capability that may
+ * be unavailable on a given machine (e.g. a connector with no token). Injecting its manual anyway advertises a capability
  * to exactly the context that must never have it — the migration note at
  * store/migrations.ts:1363 records that happening once already, and a chat
  * found out by trying.

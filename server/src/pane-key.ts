@@ -105,6 +105,6 @@ export function withPaneKey(
   const key = paneKeyFor(paneId);
   // Codex shell policies can strip names containing KEY/SECRET/TOKEN. Carry
   // the same pane-only bearer proof under a compatible name as well. This
-  // grants no Slack authority: server verification and passkey approval remain.
+  // grants no connector authority on its own.
   return { ...(env ?? {}), ...(key ? { MUXPAD_PANE_KEY: key, MUXPAD_PANE_PROOF: key } : {}) };
 }

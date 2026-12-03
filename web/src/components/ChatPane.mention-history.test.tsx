@@ -12,7 +12,6 @@ vi.mock('@tanstack/react-router', async (original) => ({
   ...(await original<object>()),
   useNavigate: () => () => {},
 }));
-vi.mock('./SlackApprovalAlert', () => ({ SlackApprovalAlert: () => null }));
 
 /**
  * `@` REACHES FINISHED HISTORY. The shared corpus carries live chats only, so a

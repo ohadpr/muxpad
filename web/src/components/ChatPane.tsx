@@ -235,7 +235,6 @@ import { isMobileLayout } from '../lib/mobile-layout';
 import { MOBILE_BREAKPOINT } from '../lib/mobile-layout';
 import { useDismissable } from '../lib/use-dismissable';
 import { useMediaQuery } from '../use-media-query';
-import { SlackApprovalAlert } from './SlackApprovalAlert';
 import './ChatPane.css';
 import {
   escapeClearsJump,
@@ -5476,7 +5475,6 @@ export const ChatPane = memo(function ChatPane({
         data-slack-active={active}
         data-slack-session={false}
       >
-        {active && <SlackApprovalAlert paneId={paneId} />}
         <div className="chat-empty chat-harness-pick">
           <p className="chat-empty-title">What do you want to open?</p>
           <p className="chat-empty-hint">Pick an agent, or open a terminal / web view</p>
@@ -5872,7 +5870,6 @@ export const ChatPane = memo(function ChatPane({
           </>
         ) : null}
         {/* Keep approval reachable while the chat transport is still connecting. */}
-        {active && !composerOpen && <SlackApprovalAlert paneId={paneId} />}
         {/* Fixed-position, draws nothing until you take the wheel. Mounted here
           rather than beside a card because the card that opened it may scroll
           away — or be unmounted by a poll — while the modal is still open. */}
@@ -6388,8 +6385,6 @@ export const ChatPane = memo(function ChatPane({
               height is a constant in the stylesheet and it cannot wrap
               (ChatPane.statusline.test.tsx pins both), so it cannot move the
               composer whatever it says. */}
-            {/* In the measured wrap: reserves transcript space and follows the keyboard. */}
-            {active && <SlackApprovalAlert paneId={paneId} />}
             <div className="chat-composer">
               {/* No `capture` attribute, deliberately: with one, iOS goes straight
                 to the camera. Without it — and with an `accept` that is not

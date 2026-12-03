@@ -27,14 +27,14 @@ function mount(actions: ChatAction[]) {
 
 describe('a run of reads is one row until you open it', () => {
   const reads = [
-    act_('msgvault.search', 'Searched your mail for "Ada Lovelace"'),
-    act_('msgvault.search', 'Searched your mail for "dinner plans"'),
-    act_('msgvault.show-message', 'Read one email (150889)'),
+    act_('slack.search', 'Searched Slack for "Ada Lovelace"'),
+    act_('slack.search', 'Searched Slack for "dinner plans"'),
+    act_('slack.read', 'Read #eng'),
   ];
 
   it('says how many and where, and shows no card until opened', () => {
     const h = mount(reads);
-    expect(h.textContent).toContain('3 reads · your mail');
+    expect(h.textContent).toContain('3 reads · Slack');
     // The wall this removes: the individual lines are not on screen.
     expect(h.textContent).not.toContain('Ada Lovelace');
     expect(h.querySelector('[aria-expanded="false"]')).toBeTruthy();
@@ -44,7 +44,7 @@ describe('a run of reads is one row until you open it', () => {
     const h = mount(reads);
     act(() => (h.querySelector('button') as HTMLButtonElement).click());
     expect(h.textContent).toContain('Ada Lovelace');
-    expect(h.textContent).toContain('Read one email (150889)');
+    expect(h.textContent).toContain('Read #eng');
   });
 
   it('carries a mark, because these left the machine and a Bash call did not', () => {
@@ -59,10 +59,7 @@ describe('a run of reads is one row until you open it', () => {
   });
 
   it('counts failures on the closed row, so a fold cannot hide one', () => {
-    const h = mount([
-      act_('msgvault.search', 'a'),
-      act_('msgvault.search', 'b', { state: 'failed' }),
-    ]);
+    const h = mount([act_('slack.search', 'a'), act_('slack.search', 'b', { state: 'failed' })]);
     expect(h.textContent).toContain('1 failed');
   });
 });

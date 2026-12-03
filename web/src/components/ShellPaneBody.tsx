@@ -5,7 +5,6 @@ import { type LivenessReason, isMixedContentUrl, probeUrlLive } from '../lib/fac
 import { isSelfOriginUrl, setPaneFace, usePaneFace } from '../lib/pane-face';
 import { initialWebFaceHealth, stepWebFaceHealth, webDeadMessage } from '../lib/web-face-health';
 import { ChatPane } from './ChatPane';
-import { SlackApprovalAlert } from './SlackApprovalAlert';
 /**
  * THE TERMINAL EMULATOR IS NOT ON THE CHAT'S CRITICAL PATH.
  *
@@ -166,7 +165,6 @@ export function ShellPaneBody({
       data-slack-active={paneActive}
       data-slack-face={showWeb ? 'web' : showChat ? 'chat' : 'terminal'}
     >
-      {paneActive && !showChat && !showWeb && <SlackApprovalAlert key={pane.id} paneId={pane.id} />}
       <div className="shell-pane-face" hidden={showWeb || showChat}>
         <Suspense fallback={null}>
           <XtermPane

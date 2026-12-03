@@ -16,7 +16,7 @@ import { SettingsMenu } from './SettingsMenu';
 import { ThemeSwitch } from './ThemeSwitch';
 import './DestinationRail.css';
 
-const REPO_URL = 'https://github.com/ohadpr/muxpad';
+const REPO_URL = 'https://github.com/trayoai/muxpad-team';
 
 /**
  * THE LEFT RAIL — Home, Unread, Activity, Artifacts, Apps: an icon with its

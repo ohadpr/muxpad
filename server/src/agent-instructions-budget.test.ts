@@ -81,10 +81,9 @@ describe('what every session is handed', () => {
   it('moved the manual rather than deleting it', () => {
     // Each page is still the text it was. These are the load-bearing lines of
     // four different topics; if a move quietly dropped one, this fails.
-    expect(ALL_INSTRUCTION_TEXT).toContain('SLACK REQUIRES HUMAN APPROVAL');
     expect(ALL_INSTRUCTION_TEXT).toContain('THE SLUG IS NOT THE NAME YOU ASKED FOR');
     expect(ALL_INSTRUCTION_TEXT).toContain('muxpad cron');
-    expect(ALL_INSTRUCTION_TEXT.length).toBeGreaterThan(40_000);
+    expect(ALL_INSTRUCTION_TEXT.length).toBeGreaterThan(25_000);
   });
 });
 

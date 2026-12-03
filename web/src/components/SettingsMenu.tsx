@@ -14,7 +14,6 @@ import {
   useSettings,
 } from '../settings';
 import { MachinesSettings } from './MachinesSettings';
-import { SlackPasskeySettings } from './SlackPasskeySettings';
 import './SettingsMenu.css';
 
 export function SettingsMenu() {
@@ -35,9 +34,7 @@ export function SettingsMenu() {
   // and this is a permission the browser grants to a device. Its own section
   // also gives the push state somewhere to explain itself (see PushSection),
   // which a one-line row never had room for.
-  const [section, setSection] = useState<'general' | 'notifications' | 'integrations' | 'machines'>(
-    'general',
-  );
+  const [section, setSection] = useState<'general' | 'notifications' | 'machines'>('general');
   useEffect(() => {
     if (!open) return;
     const el = dialog.current;
@@ -118,18 +115,16 @@ export function SettingsMenu() {
             <div className="settings-layout">
               <aside className="settings-sidebar">
                 <nav aria-label="Settings sections">
-                  {(['general', 'notifications', 'integrations', 'machines'] as const).map(
-                    (item) => (
-                      <button
-                        key={item}
-                        type="button"
-                        aria-current={section === item ? 'page' : undefined}
-                        onClick={() => setSection(item)}
-                      >
-                        {item.charAt(0).toUpperCase() + item.slice(1)}
-                      </button>
-                    ),
-                  )}
+                  {(['general', 'notifications', 'machines'] as const).map((item) => (
+                    <button
+                      key={item}
+                      type="button"
+                      aria-current={section === item ? 'page' : undefined}
+                      onClick={() => setSection(item)}
+                    >
+                      {item.charAt(0).toUpperCase() + item.slice(1)}
+                    </button>
+                  ))}
                 </nav>
               </aside>
               {/* NO SECTION HEADING. It printed the selected nav item back at
@@ -146,7 +141,6 @@ export function SettingsMenu() {
                 <section hidden={section !== 'notifications'} aria-label="Notification settings">
                   <PushSection />
                 </section>
-                <SlackPasskeySettings active={open} section={section} />
               </div>
             </div>
           </dialog>,
