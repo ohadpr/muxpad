@@ -685,17 +685,28 @@
   margin-left: auto;
   /* The hit box is the 44px row's full height; the ink inside it is small. */
   align-self: stretch;
-  padding: 0 10px;
-  border: 0;
+  /* ── LOUD ENOUGH TO BE FOUND AT THE MOMENT OF LEAVING ──────────────
+     It shipped as dim 13px text beside the settings gear, and the owner had
+     to ask where it was — which is the only review that counts for a control
+     whose whole job is to be there when you decide to leave.
+     Full ink and a hairline pill: it reads as the second EXIT next to Back,
+     which is what it is, rather than as a caption on the title bar. It is
+     not accent-coloured — the accent is for the thing you came to do, and
+     this is the quieter of two ways out. */
+  margin-block: 7px;
+  padding: 0 11px;
+  border: 1px solid var(--rail-border, var(--border));
+  border-radius: 999px;
   background: none;
-  color: var(--rail-ink-dim, var(--fg-dim));
+  color: var(--rail-ink, var(--fg));
   font: inherit;
-  font-size: 0.8125rem;
+  font-size: 0.875rem;
+  font-weight: 600;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
 .mobile-chat-unread:active {
-  color: var(--fg);
+  background: var(--rail-hover, var(--bg-hover));
 }
 .mobile-chat-unread-glyph {
   font-size: 0.625rem;
