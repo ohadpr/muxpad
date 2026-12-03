@@ -216,6 +216,27 @@
   overscroll-behavior: contain;
   padding-block: 4px 12px;
 }
+/* ── WHAT A SWIPED ROW SLIDES OVER, ON *THIS* SURFACE ───────────────────
+   Reported as "status activity and unread views are fucked in terms of
+   colors": white names and lavender previews on a cream ground, i.e. the
+   rail's INK on the pane's SURFACE, unreadable.
+
+   SwipeRow paints its face `var(--swipe-surface, var(--bg))` and says why in
+   its own comment — "a component that hardcodes its parent's background is
+   wrong the first time it's mounted somewhere else". It was right. The token
+   is declared on `.navtree[data-variant="sheet"]`, and when Unread and
+   Activity got the swipe tray their rows were NOT inside a navtree, so the
+   fallback took over: `--bg` is the pane's ground, and `.mobile-chat-list`
+   rebinds the whole rail palette but not that one. Home was unaffected
+   because Home IS the navtree.
+
+   Scoped to the phone's list rather than to `.mcl-scroll` outright: the
+   desktop Activity page renders the same scroller with no swipe at all, and
+   a rail-coloured token there would be a wrong answer waiting for someone to
+   turn swiping on. */
+.mobile-chat-list .mcl-scroll {
+  --swipe-surface: var(--rail-surface);
+}
 
 /* ─── A row in Unread / Activity: name over its last message ──────────── */
 
