@@ -1174,3 +1174,15 @@
   font: inherit;
   font-size: 0.75rem;
 }
+.settings-team-note {
+  margin: 0 0 6px;
+  font-size: 0.75rem;
+  opacity: 0.75;
+}
+.settings-team-cap {
+  width: 6em;
+  font: inherit;
+}
+.settings-team-usage tr[data-over] td {
+  color: var(--status-dead);
+}

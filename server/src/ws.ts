@@ -54,6 +54,7 @@ import { TranscriptTail, identityNormalize, muxpadLocate } from './chat/Transcri
 import { agentPaneHasMessages } from './chat/has-messages.js';
 import { shouldContinue } from './chat/task-continue.js';
 import { remoteHostName } from './chat/transcript-access.js';
+import { CronStore } from './cron/CronStore.js';
 import type { EventBus } from './events.js';
 import type { HostLinks } from './node-link/HostLinks.js';
 import { readNodeTokenFor } from './node-link/NodeLinks.js';
@@ -86,6 +87,7 @@ import { tabLifecycle } from './tab-clock.js';
 import { canActOnPane, canSeePane } from './team/access.js';
 import { runAs } from './team/actor.js';
 import { recordAudit } from './team/audit.js';
+import { capBreachForPane, onSpend, recordUsage } from './team/costs.js';
 import { filterEventFor } from './team/event-filter.js';
 import { principalForNodeHeaders } from './team/identity.js';
 
@@ -1934,6 +1936,9 @@ export function attachWsServer(deps: {
     if (!t) return { status: 'rejected', reason: 'empty message' };
     const pane = panes.getById(paneId);
     if (!pane) return { status: 'rejected', reason: ROW_NOT_FOUND };
+    // team-muxpad M7: over a cost cap, nothing new starts here.
+    const overCap = capBreachForPane(deps.db, paneId);
+    if (overCap) return { status: 'rejected', reason: `cost cap reached — ${overCap.message}` };
     // An attempted send is attention even when rejected, but only accepted
     // work may revive the chat or open a worker round. Record recency here;
     // noteUserMessage below runs after relay/enqueue, before turn-start.
@@ -2638,6 +2643,20 @@ export function attachWsServer(deps: {
             } else {
               if (typeof frame.delta !== 'string' || !frame.delta) return;
               bcast({ t: 'speak-delta', id: frame.id, delta: frame.delta });
+            }
+          } else if (frame.t === 'usage') {
+            // team-muxpad M7: spend for the cost caps (team/costs.ts).
+            if (typeof frame.session === 'string' && typeof frame.total_usd === 'number') {
+              if (
+                recordUsage(deps.db, {
+                  paneId,
+                  session: frame.session,
+                  totalUsd: frame.total_usd,
+                }) > 0
+              )
+                onSpend(deps.db, paneId, {
+                  disableCron: (id) => new CronStore(deps.db).setEnabled(id, false),
+                });
             }
           } else if (frame.t === 'turn-done') {
             conn.turnActive = false;

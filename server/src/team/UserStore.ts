@@ -12,6 +12,8 @@ export interface UserRow {
   role: UserRole;
   created_at: number;
   last_seen_at: number;
+  /** M7: this person's own 24h spend cap; null = the team default. */
+  daily_cap_usd?: number | null;
 }
 
 /** Don't write `last_seen_at` on every request — once a minute is plenty. */
@@ -73,6 +75,12 @@ export class UserStore {
       )
       .run(next);
     return next;
+  }
+
+  /** M7: a person's own 24h spend cap; null returns them to the team default. */
+  setDailyCap(id: string, usd: number | null): UserRow | null {
+    this.db.prepare('UPDATE users SET daily_cap_usd = ? WHERE id = ?').run(usd, id);
+    return this.get(id);
   }
 
   setRole(id: string, role: UserRole): UserRow | null {

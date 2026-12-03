@@ -330,3 +330,60 @@ oauth2-proxy session.
 - Reads are not logged (watching is the team default).
 - The audit log has no retention limit and no export beyond backing up
   `db.sqlite`.
+
+---
+
+## M7 — Per-agent and per-user cost caps
+
+**What changed**
+
+- Runner: after every SDK `result`, the Claude backend emits
+  `{t:'usage', session, total_usd}`. The SDK's `total_cost_usd` is a
+  **running total per session** (per `sdk.d.ts`), so the server takes deltas
+  against the last total it saw for that session (team schema v5:
+  `usage_sessions`). A total that drops (a `/clear`) counts as new spend;
+  a zeroed crash result counts as nothing.
+- `team/costs.ts`:
+  - each turn's spend is attributed to the chat and its owner at that moment
+    (`usage_events`)
+  - caps over a rolling 24h: `MUXPAD_COST_CAP_USER_USD` (per person),
+    `MUXPAD_COST_CAP_AGENT_USD` (per chat), and a per-person override
+    `users.daily_cap_usd` that only admins can set (`PATCH /api/users/:id`)
+- Enforcement:
+  - `submitSend` refuses new work for a chat over either cap, with a message
+    naming the cap and the spend
+  - the cron scheduler switches off (and notifies about) a cron whose owner
+    or target chat is over a cap, instead of firing it into a refusal
+  - the first breach in a window leaves a `cost.cap` card in the chat and a
+    line in the audit log, and switches off the crons that would keep
+    spending against it
+- `GET /api/team/usage` (the whole team can see it), `muxpad usage`, and a
+  spend table with per-person cap inputs on Settings → Team.
+  `SETUP.md` §8.
+
+**Verified**: `team/costs.test.ts` (7):
+- deltas, repeats, crash zeros and `/clear` resets
+- the 24h window
+- no cap when unconfigured
+- the agent cap blocks only that chat
+- the user cap spans chats, with a per-person override
+- a breach leaves one card and one audit line per window and disables the
+  owner's crons
+- the usage route; the cap PATCH is admin-only and validated
+
+`chat-voice.test.ts` now asserts that the runner emits the `usage` frame with
+session and total. `TeamSection.test.tsx` covers the spend table.
+
+Suites: server unit (248 files), web (253) and serial (41 files / 453) green.
+
+**Untested**: real SDK cost numbers end to end (needs a live model call on an
+isolated instance — not spent here); the cron-scheduler cap branch is covered
+by `capBreach` unit tests, not a scheduler e2e.
+
+**Assumptions**:
+- A rolling 24h window rather than calendar days: no timezone to agree on, no
+  midnight stampede.
+- "Per-agent" means per chat (a tab and its panes); sub-chats count
+  separately.
+- Queued messages accepted before a breach still drain.
+- Codex and Cursor report no cost and are not capped.

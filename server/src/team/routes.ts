@@ -8,6 +8,7 @@ import { UserStore } from './UserStore.js';
 import { canActOnTab, canSeeTab } from './access.js';
 import { actorUserId } from './actor.js';
 import { listAudit } from './audit.js';
+import { usageSummary } from './costs.js';
 import { isAdmin, principalOf, principalUser, teamAuthConfig } from './identity.js';
 import { isVisibility } from './ownership.js';
 
@@ -86,19 +87,47 @@ export function teamUserRoutes(deps: {
     if (!isAdmin(principalOf(c))) {
       return c.json({ error: { code: 'forbidden', message: 'admins only' } }, 403);
     }
-    const body = (await c.req.json().catch(() => null)) as { role?: unknown } | null;
+    const body = (await c.req.json().catch(() => null)) as {
+      role?: unknown;
+      daily_cap_usd?: unknown;
+    } | null;
+    const id = c.req.param('id');
+    if (!users.get(id))
+      return c.json({ error: { code: 'not_found', message: 'no such user' } }, 404);
     const role = body?.role;
-    if (role !== 'member' && role !== 'admin') {
+    const cap = body?.daily_cap_usd;
+    if (role === undefined && cap === undefined)
+      return c.json(
+        { error: { code: 'invalid_request', message: 'send role and/or daily_cap_usd' } },
+        400,
+      );
+    if (role !== undefined && role !== 'member' && role !== 'admin') {
       return c.json(
         { error: { code: 'invalid_request', message: 'role must be member|admin' } },
         400,
       );
     }
-    const row = users.setRole(c.req.param('id'), role);
-    return row
-      ? c.json(row)
-      : c.json({ error: { code: 'not_found', message: 'no such user' } }, 404);
+    if (cap !== undefined && cap !== null && !(typeof cap === 'number' && cap > 0 && cap < 1e6)) {
+      return c.json(
+        {
+          error: {
+            code: 'invalid_request',
+            message: 'daily_cap_usd must be a positive number, or null for the team default',
+          },
+        },
+        400,
+      );
+    }
+    if (role !== undefined) users.setRole(id, role);
+    if (cap !== undefined) users.setDailyCap(id, cap as number | null);
+    return c.json(users.get(id));
   });
+
+  /**
+   * Model spend over the last 24h (M7), per person and per chat, with the caps
+   * in force. Visible to the whole team: one shared account pays for it all.
+   */
+  app.get('/team/usage', (c) => c.json(usageSummary(deps.db)));
 
   /**
    * Team-visible ⇄ private (M4). The guard (guard.ts) has already checked

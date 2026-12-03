@@ -119,6 +119,33 @@ export const TEAM_MIGRATIONS: TeamMigration[] = [
       )`);
     },
   },
+  {
+    // M7: model spend, per turn, attributed to the chat and its owner at the
+    // moment it was spent; plus each SDK session's running total so a delta
+    // can be taken (the SDK reports a cumulative number). Per-person cap
+    // overrides live on the user.
+    version: 5,
+    apply: (db) => {
+      db.exec(`CREATE TABLE IF NOT EXISTS usage_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        at INTEGER NOT NULL,
+        pane_id TEXT,
+        tab_id TEXT,
+        owner_id TEXT,
+        session_id TEXT,
+        cost_usd REAL NOT NULL
+      )`);
+      db.exec('CREATE INDEX IF NOT EXISTS usage_owner_at ON usage_events(owner_id, at)');
+      db.exec('CREATE INDEX IF NOT EXISTS usage_tab_at ON usage_events(tab_id, at)');
+      db.exec(`CREATE TABLE IF NOT EXISTS usage_sessions (
+        session_id TEXT PRIMARY KEY,
+        last_total REAL NOT NULL,
+        updated_at INTEGER NOT NULL
+      )`);
+      if (!hasColumn(db, 'users', 'daily_cap_usd'))
+        db.exec('ALTER TABLE users ADD COLUMN daily_cap_usd REAL');
+    },
+  },
 ];
 
 export function runTeamMigrations(db: Database.Database): void {

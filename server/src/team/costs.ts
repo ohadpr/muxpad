@@ -1,0 +1,257 @@
+import type Database from 'better-sqlite3';
+import { ChatActionStore } from '../store/ChatActionStore.js';
+import { recordAudit } from './audit.js';
+
+/**
+ * PER-AGENT AND PER-PERSON COST CAPS (milestone 7).
+ *
+ * One shared Trayo model account pays for every agent (DECISIONS), so the
+ * brake is here. The Claude runner reports the SDK's `total_cost_usd` after
+ * every turn — a RUNNING total per SDK session, not a per-turn figure — and
+ * this file turns it into per-turn spend, attributed to the chat and to the
+ * chat's owner at that moment.
+ *
+ * Caps are over a ROLLING 24 HOURS (no timezone to agree on, no midnight
+ * stampede):
+ *
+ *   MUXPAD_COST_CAP_USER_USD   per person, summed over all their chats.
+ *                              A person's own `daily_cap_usd` (set by an
+ *                              admin) overrides it.
+ *   MUXPAD_COST_CAP_AGENT_USD  per chat (tab: a chat and its own panes).
+ *
+ * Unset or 0 = no cap. Over a cap, new sends to the chat are refused with a
+ * message that says which cap and how much, the owner's crons that would spend
+ * against it are switched off, and the chat gets a card. A turn that is
+ * already running is not interrupted — the cap is checked at the door.
+ *
+ * The numbers are the SDK's ESTIMATE, not a bill. Codex/Cursor backends do not
+ * report cost and are not counted.
+ */
+export const WINDOW_MS = 24 * 60 * 60_000;
+
+export interface CapConfig {
+  userUsd: number | null;
+  agentUsd: number | null;
+}
+
+const num = (v: string | undefined): number | null => {
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? n : null;
+};
+
+export function capConfig(env: NodeJS.ProcessEnv = process.env): CapConfig {
+  return {
+    userUsd: num(env.MUXPAD_COST_CAP_USER_USD),
+    agentUsd: num(env.MUXPAD_COST_CAP_AGENT_USD),
+  };
+}
+
+const hasUsage = (db: Database.Database) =>
+  !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'usage_events'").get();
+
+/**
+ * Record one turn's spend from the session's running total. Returns the delta
+ * actually added (0 for a repeat, a zeroed crash result, or an unknown pane).
+ */
+export function recordUsage(
+  db: Database.Database,
+  input: { paneId: string; session: string; totalUsd: number; now?: number },
+): number {
+  if (!hasUsage(db) || !Number.isFinite(input.totalUsd) || input.totalUsd <= 0) return 0;
+  const now = input.now ?? Date.now();
+  const prev = db
+    .prepare('SELECT last_total FROM usage_sessions WHERE session_id = ?')
+    .get(input.session) as { last_total: number } | undefined;
+  // A running total that went DOWN was reset (a /clear): everything in it is new.
+  const delta = !prev
+    ? input.totalUsd
+    : input.totalUsd >= prev.last_total
+      ? input.totalUsd - prev.last_total
+      : input.totalUsd;
+  db.prepare(
+    `INSERT INTO usage_sessions (session_id, last_total, updated_at) VALUES (?, ?, ?)
+     ON CONFLICT(session_id) DO UPDATE SET last_total = excluded.last_total, updated_at = excluded.updated_at`,
+  ).run(input.session, input.totalUsd, now);
+  if (delta <= 0) return 0;
+  const row = db
+    .prepare(
+      'SELECT t.id AS tab_id, t.owner_id FROM panes p JOIN tabs t ON t.id = p.tab_id WHERE p.id = ?',
+    )
+    .get(input.paneId) as { tab_id: string; owner_id: string | null } | undefined;
+  db.prepare(
+    'INSERT INTO usage_events (at, pane_id, tab_id, owner_id, session_id, cost_usd) VALUES (?, ?, ?, ?, ?, ?)',
+  ).run(now, input.paneId, row?.tab_id ?? null, row?.owner_id ?? null, input.session, delta);
+  return delta;
+}
+
+export function spentByUser(db: Database.Database, userId: string, now = Date.now()): number {
+  if (!hasUsage(db)) return 0;
+  return (
+    (
+      db
+        .prepare('SELECT SUM(cost_usd) AS s FROM usage_events WHERE owner_id = ? AND at > ?')
+        .get(userId, now - WINDOW_MS) as { s: number | null }
+    ).s ?? 0
+  );
+}
+
+export function spentByTab(db: Database.Database, tabId: string, now = Date.now()): number {
+  if (!hasUsage(db)) return 0;
+  return (
+    (
+      db
+        .prepare('SELECT SUM(cost_usd) AS s FROM usage_events WHERE tab_id = ? AND at > ?')
+        .get(tabId, now - WINDOW_MS) as { s: number | null }
+    ).s ?? 0
+  );
+}
+
+export interface CapBreach {
+  scope: 'user' | 'agent';
+  spent: number;
+  cap: number;
+  message: string;
+}
+
+const usd = (n: number) => `$${n.toFixed(2)}`;
+
+function userCap(db: Database.Database, userId: string, cfg: CapConfig): number | null {
+  const own = (
+    db.prepare('SELECT daily_cap_usd FROM users WHERE id = ?').get(userId) as
+      | { daily_cap_usd: number | null }
+      | undefined
+  )?.daily_cap_usd;
+  return typeof own === 'number' && own > 0 ? own : cfg.userUsd;
+}
+
+/** Is spending blocked for this owner / chat right now? Null = go ahead. */
+export function capBreach(
+  db: Database.Database,
+  who: { ownerId?: string | null; tabId?: string | null },
+  opts: { cfg?: CapConfig; now?: number } = {},
+): CapBreach | null {
+  if (!hasUsage(db)) return null;
+  const cfg = opts.cfg ?? capConfig();
+  const now = opts.now ?? Date.now();
+  if (who.tabId && cfg.agentUsd) {
+    const spent = spentByTab(db, who.tabId, now);
+    if (spent >= cfg.agentUsd)
+      return {
+        scope: 'agent',
+        spent,
+        cap: cfg.agentUsd,
+        message: `this chat has spent ${usd(spent)} in the last 24h, over its ${usd(cfg.agentUsd)} cap (MUXPAD_COST_CAP_AGENT_USD). It accepts work again as the window rolls; an admin can raise the cap.`,
+      };
+  }
+  if (who.ownerId) {
+    const cap = userCap(db, who.ownerId, cfg);
+    if (cap) {
+      const spent = spentByUser(db, who.ownerId, now);
+      if (spent >= cap)
+        return {
+          scope: 'user',
+          spent,
+          cap,
+          message: `the owner's agents have spent ${usd(spent)} in the last 24h, over their ${usd(cap)} cap. It accepts work again as the window rolls; an admin can raise the cap (Settings → Team).`,
+        };
+    }
+  }
+  return null;
+}
+
+/** The breach, if any, for a send to this pane. */
+export function capBreachForPane(db: Database.Database, paneId: string): CapBreach | null {
+  if (!hasUsage(db)) return null;
+  const row = db
+    .prepare(
+      'SELECT t.id AS tab_id, t.owner_id FROM panes p JOIN tabs t ON t.id = p.tab_id WHERE p.id = ?',
+    )
+    .get(paneId) as { tab_id: string; owner_id: string | null } | undefined;
+  if (!row) return null;
+  return capBreach(db, { ownerId: row.owner_id, tabId: row.tab_id });
+}
+
+/**
+ * After a turn's spend is recorded: if it pushed the chat or its owner over a
+ * cap for the first time in this window, say so ONCE — a card in the chat and
+ * an audit line — and switch off the crons that would keep spending against
+ * it. Returns the ids of crons it disabled.
+ */
+export function onSpend(
+  db: Database.Database,
+  paneId: string,
+  deps: { disableCron?: (id: string, why: string) => void } = {},
+): string[] {
+  const breach = capBreachForPane(db, paneId);
+  if (!breach) return [];
+  const row = db
+    .prepare(
+      'SELECT t.id AS tab_id, t.owner_id FROM panes p JOIN tabs t ON t.id = p.tab_id WHERE p.id = ?',
+    )
+    .get(paneId) as { tab_id: string; owner_id: string | null };
+  // Once per window per scope: has a card for this breach been written since
+  // the spend that caused it started counting?
+  const since = Date.now() - WINDOW_MS;
+  const key =
+    breach.scope === 'agent' ? `cost.cap:agent:${row.tab_id}` : `cost.cap:user:${row.owner_id}`;
+  const already = db
+    .prepare("SELECT 1 FROM audit_log WHERE verb = 'cost.cap' AND target = ? AND at > ?")
+    .get(key, since);
+  if (already) return [];
+  recordAudit(db, {
+    verb: 'cost.cap',
+    target: key,
+    detail: { spent: breach.spent, cap: breach.cap, pane: paneId },
+  });
+  try {
+    new ChatActionStore(db).record({
+      pane_id: paneId,
+      kind: 'cost.cap',
+      title:
+        breach.scope === 'agent' ? 'This chat hit its cost cap' : "The owner's cost cap was hit",
+      body: breach.message,
+      state: 'failed',
+    });
+  } catch {
+    /* the cap holds whether or not the card could be written */
+  }
+  // The crons that would keep spending against the breached cap.
+  const crons = (
+    breach.scope === 'agent'
+      ? db
+          .prepare(
+            'SELECT c.id FROM crons c JOIN panes p ON p.id = c.target_pane WHERE p.tab_id = ? AND c.enabled = 1',
+          )
+          .all(row.tab_id)
+      : db.prepare('SELECT id FROM crons WHERE owner_id = ? AND enabled = 1').all(row.owner_id)
+  ) as { id: string }[];
+  for (const c of crons) deps.disableCron?.(c.id, breach.message);
+  return crons.map((c) => c.id);
+}
+
+/** For Settings → Team and `muxpad usage`. */
+export function usageSummary(db: Database.Database, now = Date.now()) {
+  const cfg = capConfig();
+  if (!hasUsage(db)) return { window_hours: 24, caps: cfg, users: [], agents: [] };
+  const since = now - WINDOW_MS;
+  const users = db
+    .prepare(
+      `SELECT u.id, u.email, u.daily_cap_usd, COALESCE(SUM(e.cost_usd), 0) AS spent
+       FROM users u LEFT JOIN usage_events e ON e.owner_id = u.id AND e.at > ?
+       GROUP BY u.id ORDER BY spent DESC`,
+    )
+    .all(since) as { id: string; email: string; daily_cap_usd: number | null; spent: number }[];
+  const agents = db
+    .prepare(
+      `SELECT e.tab_id, t.name, u.email AS owner, SUM(e.cost_usd) AS spent
+       FROM usage_events e LEFT JOIN tabs t ON t.id = e.tab_id LEFT JOIN users u ON u.id = e.owner_id
+       WHERE e.at > ? GROUP BY e.tab_id ORDER BY spent DESC LIMIT 50`,
+    )
+    .all(since) as { tab_id: string; name: string | null; owner: string | null; spent: number }[];
+  return {
+    window_hours: 24,
+    caps: cfg,
+    users: users.map((u) => ({ ...u, cap: u.daily_cap_usd ?? cfg.userUsd })),
+    agents: agents.map((a) => ({ ...a, cap: cfg.agentUsd })),
+  };
+}

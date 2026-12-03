@@ -2559,6 +2559,10 @@ export function createClaudeBackend(host: RunnerHost, opts: BackendOptions): Age
             if (!msg.error && msg.message.model !== '<synthetic>') answeredThisTurn = true;
           }
         } else if (msg.type === 'result') {
+          // team-muxpad M7: report the running cost for the team's caps.
+          if (typeof msg.total_cost_usd === 'number' && msg.session_id) {
+            emit({ t: 'usage', session: msg.session_id, total_usd: msg.total_cost_usd });
+          }
           if (quotaPaused) {
             inTurn = false;
             // A PARKED CLI THAT FINALLY ANSWERS CLEARS THE SAVED COPY.

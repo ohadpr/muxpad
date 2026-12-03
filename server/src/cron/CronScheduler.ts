@@ -20,6 +20,9 @@ import { AgentQueueStore } from '../store/AgentQueueStore.js';
 import { PaneStore } from '../store/PaneStore.js';
 import { TabStore } from '../store/TabStore.js';
 import type { TabActivity } from '../tab-activity.js';
+import { UserStore } from '../team/UserStore.js';
+import { runAs } from '../team/actor.js';
+import { recordAudit } from '../team/audit.js';
 // The tick. ONE `setInterval` over PERSISTED state — never N in-memory timers.
 //
 // That choice is the whole feature: `crons.next_due_at` lives in SQLite, so a
@@ -34,8 +37,7 @@ import type { TabActivity } from '../tab-activity.js';
 // are all inherited for free, and its return value is the ONLY honest answer to
 // "did that land?". Ignoring that return value would rebuild silent failure one
 // layer up, which is the entire thing this replaces (§6 risk 1).
-import { UserStore } from '../team/UserStore.js';
-import { runAs } from '../team/actor.js';
+import { capBreach } from '../team/costs.js';
 import type { Principal } from '../team/identity.js';
 import { CronStore } from './CronStore.js';
 import { capturedResult } from './say-capture.js';
@@ -497,6 +499,24 @@ export class CronScheduler {
     const text = renderCronMarker(marker, withWatchReading(cron.prompt, watched));
     // team-muxpad: a fire acts AS the cron's owner, so the tab it opens is
     // theirs (and audited as theirs). An unowned cron fires as the install.
+    // team-muxpad M7: a cron whose owner (or target chat) is over a cost cap
+    // is switched off instead of fired — it would only be refused, three
+    // times, before the failure streak said the same thing less clearly.
+    const targetTab = cron.target_pane
+      ? (this.panes.getById(cron.target_pane)?.tab_id ?? null)
+      : null;
+    const breach = capBreach(this.deps.db, { ownerId: cron.owner_id ?? null, tabId: targetTab });
+    if (breach) {
+      this.store.setEnabled(cron.id, false);
+      emitCronTabUpdate(this.deps, cron.target_pane);
+      this.deps.notify?.(`cron ${cron.name} paused — cost cap`, breach.message);
+      recordAudit(this.deps.db, {
+        verb: 'cron.cost-cap',
+        target: cron.id,
+        detail: { spent: breach.spent, cap: breach.cap, scope: breach.scope },
+      });
+      return { outcome: 'error', detail: `cost cap reached (${breach.scope})` };
+    }
     const owner = cron.owner_id ? new UserStore(this.deps.db).get(cron.owner_id) : null;
     const as: Principal = owner ? { kind: 'user', user: owner } : { kind: 'system' };
     return runAs(

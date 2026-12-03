@@ -1298,6 +1298,24 @@ cmd_audit() {
   jq -r '.entries[] | "\(.id)  \(.at / 1000 | strftime("%Y-%m-%d %H:%M:%S"))  \(.user_email // .actor_kind)  \(.verb)  \(.target // "")\(if .outcome == "ok" then "" else "  [" + .outcome + "]" end)"' <<<"$out"
 }
 
+# ─── usage (model spend) ───────────────────────────────────────────────────
+#
+# team-muxpad: the last 24h of model spend per person and per chat, with caps.
+cmd_usage() {
+  local out; out="$(http_request GET /api/team/usage)"
+  if [ "$JSON_OUTPUT" = 1 ]; then printf '%s\n' "$out"; return; fi
+  jq -r '
+    def usd: if . == null then "—" else "$" + ((. * 100 | round) / 100 | tostring) end;
+    "caps: \(.caps.userUsd | usd) per person, \(.caps.agentUsd | usd) per chat (rolling 24h)",
+    "",
+    "people:",
+    (.users[] | "  \(.email)  \(.spent | usd)\(if .cap != null then " of " + (.cap | usd) else "" end)\(if .cap != null and .spent >= .cap then "  OVER CAP" else "" end)"),
+    "",
+    "chats:",
+    (.agents[] | "  \(.name // .tab_id)  \(.spent | usd)  \(.owner // "")")
+  ' <<<"$out"
+}
+
 # ─── say ───────────────────────────────────────────────────────────────────
 #
 # ADDRESS THE PERSON. Everything an agent does inside a scheduled fire is
@@ -5455,6 +5473,7 @@ team connectors (no approval for safe actions):
   github pr|comment|setup-git        the team GitHub App (PRs, comments, git push)
   approval request "<what>"          ask the chat's owner before a RISKY action
   audit [--user=] [--verb=] [--limit=]   the audit log (admins)
+  usage                              model spend in the last 24h, and the caps
 
 HTTP CLI (requires the daemon; defaults read from MUXPAD_*_ID env):
   workspace new [--name=<name>]
@@ -5802,7 +5821,7 @@ USAGE
 # into the HTTP branch.
 needs_http() {
   case "$1" in
-    workspace|tab|pane|open|watch|search|publish|app|slack|github|approval|audit) return 0 ;;
+    workspace|tab|pane|open|watch|search|publish|app|slack|github|approval|audit|usage) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -5868,6 +5887,7 @@ case "$VERB" in
   github) cmd_github "${ARGS[@]:1}" ;;
   approval) cmd_approval "${ARGS[@]:1}" ;;
   audit) cmd_audit "${ARGS[@]:1}" ;;
+  usage) cmd_usage "${ARGS[@]:1}" ;;
   _agent-hook) cmd_agent_hook ;;
   # Internal: print which tailscale binary this script would use, or nothing.
   # The only seam onto find_tailscale, so tailscale-bin.test.ts can check the

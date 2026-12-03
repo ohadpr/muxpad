@@ -15,6 +15,7 @@ all of them go in `~muxpad/.config/muxpad/env` on the VM (see `LINUX.md`), then
 | 5. GitHub App | GitHub org owner (trayoai) | `MUXPAD_GITHUB_APP_*` |
 | 6. Publish domain | DNS owner | `MUXPAD_PUBLIC_BASE_URL` |
 | 7. Admins | anyone in `MUXPAD_ADMINS` | Settings → Team, audit log |
+| 8. Cost caps | an admin | `MUXPAD_COST_CAP_*` |
 
 ---
 
@@ -252,3 +253,26 @@ can promote others in Settings → Team. That same page holds the audit log:
 `muxpad audit [--user=email] [--verb=slack.]` prints the same log.
 The SQLite triggers refuse UPDATE and DELETE on `audit_log`. To keep a copy
 off the VM, back up `~/.muxpad/db.sqlite` (`sqlite3 ~/.muxpad/db.sqlite ".backup /path"`).
+
+## 8. Cost caps (one shared model account)
+
+Every agent bills the one Trayo model account. Caps are in USD over a
+**rolling 24 hours**. They use the Claude SDK's cost estimate; Codex and
+Cursor chats are not counted.
+
+```sh
+MUXPAD_COST_CAP_USER_USD=50     # per person, across all their chats
+MUXPAD_COST_CAP_AGENT_USD=20    # per chat (one agent and its own panes)
+```
+
+Unset or 0 = no cap. An admin can give one person a different cap in Settings
+→ Team (blank returns them to the default).
+
+What happens over a cap:
+- the chat refuses new messages, with a message naming the cap and the spend
+- the owner's crons that would spend against the cap are switched off
+  (`muxpad cron resume <name>` once there is room)
+- a card appears in the chat and a `cost.cap` line in the audit log
+
+A turn already running is not stopped. `muxpad usage` and Settings → Team show
+spend per person and per chat.
