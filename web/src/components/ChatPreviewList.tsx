@@ -1,9 +1,12 @@
+import type { Tab } from '@muxpad/shared';
 import { Link } from '@tanstack/react-router';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { type TabPreview, api } from '../api';
 import { shortAgo } from '../lib/chat-sections';
 import type { SearchableTab } from '../lib/nav-search';
+import { tabRowActions } from '../lib/tab-row-actions';
 import { StatusMark } from './StatusMark';
+import { SwipeRow } from './SwipeRow';
 // The row's styles live with the phone list that introduced them; the desktop
 // Activity page re-scales them under its own root (ActivityView.css) rather
 // than keeping a second copy of every rule.
@@ -104,6 +107,7 @@ export function PreviewList({
   empty,
   explainAbsent = false,
   activeTabId = null,
+  swipe = false,
 }: {
   rows: SearchableTab[];
   active: boolean;
@@ -116,6 +120,16 @@ export function PreviewList({
   explainAbsent?: boolean;
   /** The chat you are on, marked as the rail marks it (the desktop rail). */
   activeTabId?: string | null;
+  /**
+   * Give every row the sheet's swipe tray — pin, read/unread, archive.
+   *
+   * OPT-IN, because the tray is a TOUCH affordance and these rows also render
+   * in the desktop rail, where the same three actions already live in the
+   * context menu (which is the keyboard path; a closed tray is deliberately
+   * inert to AT — see SwipeRow). The phone's Unread and Activity lists turn it
+   * on; nothing else does.
+   */
+  swipe?: boolean;
 }) {
   // The cache is module-level (see PREVIEWS); this is only how a landing
   // reaches the screen.
@@ -191,6 +205,7 @@ export function PreviewList({
                 preview={PREVIEWS.get(t.tabId) ?? null}
                 explainAbsent={explainAbsent}
                 active={t.tabId === activeTabId}
+                swipe={swipe}
               />
             ))}
     </div>
@@ -267,16 +282,19 @@ export function ChatRow({
   preview,
   explainAbsent = false,
   active = false,
+  swipe = false,
 }: {
   tab: SearchableTab;
   preview: TabPreview | null;
   explainAbsent?: boolean;
   active?: boolean;
+  /** See PreviewList's `swipe`. */
+  swipe?: boolean;
 }) {
   const now = Date.now();
   const second = previewLine(preview, tab.headline, explainAbsent);
   const status = tab.status ?? 'idle';
-  return (
+  const row = (
     <Link
       to="/w/$wsSlug/t/$tabSlug"
       params={{ wsSlug: tab.workspaceSlug, tabSlug: tab.tabSlug }}
@@ -314,6 +332,48 @@ export function ChatRow({
         )}
       </span>
     </Link>
+  );
+  if (!swipe) return row;
+  return <SwipeChatRow tab={tab}>{row}</SwipeChatRow>;
+}
+
+/**
+ * ── THE SAME TRAY THE SHEET HAS, ON THE PHONE'S OTHER TWO LISTS ─────────
+ *
+ * Asked for as: "when I look at the unread list I would like to be able to
+ * swipe to mark as read". The gesture, the tray, the three actions and the
+ * one-open-at-a-time rule already existed for the Home sheet's rows
+ * (SwipeRow) — what did not exist was any per-row action AT ALL on the
+ * Unread and Activity lists, where the row was a bare link. So this is the
+ * same component with the same handlers rather than a mark-read button: a
+ * chat row should not answer the same swipe differently depending on which
+ * list you are looking at it in.
+ *
+ * The actions come from `tabRowActions`, which is the one place these writes
+ * and their refresh sets live — three hand-written copies is how two of them
+ * end up disagreeing (see that file). It takes a workspace and a `Tab`;
+ * these rows carry a `SearchableTab`, which has the ids and the name but is
+ * a different shape, so the two fields the actions actually read are passed
+ * explicitly rather than the row being cast to something it is not.
+ */
+function SwipeChatRow({ tab, children }: { tab: SearchableTab; children: ReactNode }) {
+  const actions = useMemo(() => tabRowActions({ id: tab.workspaceId }), [tab.workspaceId]);
+  const subject = useMemo(
+    () => ({ id: tab.tabId, name: tab.tabName }) as Tab,
+    [tab.tabId, tab.tabName],
+  );
+  return (
+    <SwipeRow
+      id={tab.tabId}
+      label={`chat ${tab.tabName}`}
+      pinned={tab.pinned === true}
+      unread={tab.unread === true}
+      onPin={() => void actions.setPinned(subject, tab.pinned !== true)}
+      onSetUnread={(want) => actions.setUnread(subject, want)}
+      onArchive={() => void actions.archive(subject)}
+    >
+      {children}
+    </SwipeRow>
   );
 }
 

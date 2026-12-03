@@ -650,3 +650,33 @@
      hard line; 18% reads as the same edge at the same strength. */
   border-top-color: color-mix(in srgb, var(--fg) 18%, transparent);
 }
+
+/* ─── Mark unread, from inside the chat ───────────────────────────────────
+   Right edge of the chat header, opposite Back. Deliberately a labelled
+   button rather than a bare glyph: this is the one control on this bar whose
+   effect is not undone by tapping it again (it navigates away), so it has to
+   say what it does before you touch it. */
+.mobile-chat-unread {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  margin-left: auto;
+  /* The hit box is the 44px row's full height; the ink inside it is small. */
+  align-self: stretch;
+  padding: 0 10px;
+  border: 0;
+  background: none;
+  color: var(--rail-ink-dim, var(--fg-dim));
+  font: inherit;
+  font-size: 0.8125rem;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.mobile-chat-unread:active {
+  color: var(--fg);
+}
+.mobile-chat-unread-glyph {
+  font-size: 0.625rem;
+  line-height: 1;
+}

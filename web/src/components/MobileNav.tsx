@@ -1,4 +1,4 @@
-import type { PaneStatus, Workspace } from '@muxpad/shared';
+import type { PaneStatus, Tab, Workspace } from '@muxpad/shared';
 import { Link, useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
 import {
   type ReactNode,
@@ -15,6 +15,7 @@ import { trackKeyboardInset } from '../lib/keyboard-inset';
 import { CHAT_LIST_PATH, backToList, trackListEntry } from '../lib/mobile-nav';
 import { readSection, subscribeSection, writeSection } from '../lib/mobile-section';
 import { toSearchableTabs } from '../lib/nav-search';
+import { tabRowActions } from '../lib/tab-row-actions';
 import { useAllChats } from '../lib/use-all-chats';
 import { useUnreadCorpus } from '../lib/use-unread';
 import { useTabs } from '../tabs';
@@ -156,7 +157,7 @@ export function MobileChatList({
         </KeptScroll>
         {visited.has('unread') && (
           <KeptScroll visible={shown('unread')} selector=".mcl-scroll">
-            <PreviewList rows={unread} active={shown('unread')} empty={<CaughtUp />} />
+            <PreviewList rows={unread} active={shown('unread')} empty={<CaughtUp />} swipe={true} />
           </KeptScroll>
         )}
         {visited.has('activity') && (
@@ -164,6 +165,7 @@ export function MobileChatList({
             <PreviewList
               rows={activity}
               active={shown('activity')}
+              swipe={true}
               empty={
                 <div className="mcl-empty">
                   <p className="mcl-empty-title">Nothing recent</p>
@@ -561,6 +563,63 @@ export function useBackToList(): () => void {
  * top bar rather than as a row under it; the bar's other occupants (the
  * terminal face slot and settings) follow it.
  */
+/**
+ * ── MARK UNREAD, FROM INSIDE THE CHAT ───────────────────────────────────
+ *
+ * Asked for as: "I'm on the unread list, I click into a chat, I click back,
+ * and then I don't have an easy way to mark as unread." The mark existed in
+ * three places and all three were on a ROW — the desktop context menu, the
+ * long-press menu, the swipe tray — so the one moment you want it, having
+ * just read something you are not ready to deal with, was the one moment you
+ * could not reach it.
+ *
+ * ── AND IT HAS TO LEAVE, WHICH IS NOT A SHORTCUT ───────────────────────
+ *
+ * Marking and STAYING cannot work, and the reason is in lib/tab-unread: the
+ * chat you are looking at is being marked seen continuously while you look
+ * at it (TabView acks on a 300ms debounce, re-armed by every pane event), so
+ * a mark applied in place survives until the next thing the agent does and
+ * then quietly disappears. A button whose effect expires on a timer is worse
+ * than no button.
+ *
+ * So this is one action — mark it and go back to the list — which is also
+ * what Slack's "Mark unread" does from inside a conversation, and what the
+ * request literally describes. The navigation goes FIRST: leaving tears down
+ * the ack effect and cancels its pending debounce, so the write lands with
+ * nothing left to undo it. The other order races.
+ *
+ * It is not a toggle. Inside the chat the mark is always "off" (you are
+ * reading it), so there is no second state for the button to show, and
+ * undoing it is the thing you already know how to do: open the chat again.
+ */
+function MarkUnreadAndLeave({
+  workspaceId,
+  tab,
+  onLeave,
+}: { workspaceId: string; tab: Tab; onLeave: () => void }) {
+  const actions = useMemo(() => tabRowActions({ id: workspaceId }), [workspaceId]);
+  return (
+    <button
+      type="button"
+      className="mobile-chat-unread"
+      aria-label={`Mark ${tab.name} unread and go back`}
+      title="Mark unread"
+      onClick={() => {
+        onLeave();
+        actions.setUnread(tab, true);
+      }}
+    >
+      {/* The status rail's filled disc is `ready` — "finished, waiting for
+          you" — which is the state this produces, and it is the same glyph
+          the swipe tray's Unread action uses. One idea, one shape. */}
+      <span className="mobile-chat-unread-glyph" aria-hidden="true">
+        ●
+      </span>
+      <span className="mobile-chat-unread-label">Unread</span>
+    </button>
+  );
+}
+
 export function MobileChatHeader({
   workspace,
   tabSlug,
@@ -616,6 +675,9 @@ export function MobileChatHeader({
           {name}
         </span>
       </span>
+      {tab && workspace && (
+        <MarkUnreadAndLeave workspaceId={workspace.id} tab={tab} onLeave={onBack} />
+      )}
     </div>
   );
 }
