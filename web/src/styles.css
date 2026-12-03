@@ -2655,3 +2655,40 @@ select:focus {
   background: #f59e0b;
   box-shadow: 0 0 0 2px var(--bg, #111827);
 }
+
+/* ─── An unmatched route ──────────────────────────────────────────────────
+   The router had no notFound component, so a wrong path rendered an empty
+   document — which is how two separate navigation bugs both arrived as "a
+   blank page called src… or about… something". Naming it is most of the fix:
+   a wrong address is recognisable, a blank screen is not. */
+.route-missing {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 60vh;
+  padding: 24px;
+  text-align: center;
+  color: var(--fg-dim);
+}
+.route-missing-title {
+  margin: 0;
+  font-size: 1.0625rem;
+  font-weight: 700;
+  color: var(--fg);
+}
+.route-missing-path {
+  /* The literal path, in the mono face, so a long one wraps rather than
+     pushing the page sideways on a phone. */
+  margin: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.8125rem;
+}
+.route-missing-back {
+  color: var(--accent);
+  font-size: 0.9375rem;
+  text-decoration: none;
+}

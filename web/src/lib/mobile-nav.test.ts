@@ -128,11 +128,16 @@ describe('back from a chat goes BACK to the list, not forward to a new one', () 
     expect(backToList(list, 1)).toEqual({ kind: 'go', delta: -1 });
   });
 
-  it('walks past several chats opened in a row (the palette, a mention)', () => {
+  it('REPLACES after several chats opened in a row, rather than walking back two', () => {
+    // This expected `{ go, -2 }`. The walk is capped at one entry now — see
+    // backToList — so anything deeper lands on the list by replacing the
+    // current entry instead. The destination is identical; what is given up
+    // is a back entry pointing at the chat you just left, on the phone's
+    // root, which is the thing the walk existed to avoid in the first place.
     let list = trackListEntry(null, '/chats', 2);
     list = trackListEntry(list, '/w/a/t/one', 3);
     list = trackListEntry(list, '/w/b/t/two', 4);
-    expect(backToList(list, 4)).toEqual({ kind: 'go', delta: -2 });
+    expect(backToList(list, 4)).toEqual({ kind: 'replace' });
   });
 
   it('replaces a cold-opened chat with the list, so the root has nothing behind it', () => {
@@ -180,18 +185,28 @@ describe('backToList never walks out of the app', () => {
     expect(backToList(0, 5, 2)).toEqual({ kind: 'replace' });
   });
 
-  it('allows a walk that fits', () => {
-    expect(backToList(0, 2, 2)).toEqual({ kind: 'go', delta: -2 });
-    expect(backToList(3, 5, 9)).toEqual({ kind: 'go', delta: -2 });
+  it('allows the one-entry walk, which is the only length there is', () => {
+    expect(backToList(1, 2, 2)).toEqual({ kind: 'go', delta: -1 });
+    expect(backToList(4, 5, 9)).toEqual({ kind: 'go', delta: -1 });
   });
 
-  it('allows exactly the last available entry, and not one past it', () => {
-    expect(backToList(0, 3, 3)).toEqual({ kind: 'go', delta: -3 });
+  it('refuses every walk longer than one, bound or no bound', () => {
+    // THE BOUND WAS NOT ENOUGH, and that is why this changed: it was shipped
+    // and the blank page came back. `history.length - 1` counts the entries
+    // belonging to whatever the tab held BEFORE this app, so a delta can be
+    // within the bound and still step over muxpad's first entry.
+    expect(backToList(0, 2, 2)).toEqual({ kind: 'replace' });
+    expect(backToList(3, 5, 9)).toEqual({ kind: 'replace' });
+    expect(backToList(0, 3, 3)).toEqual({ kind: 'replace' });
     expect(backToList(0, 3, 2)).toEqual({ kind: 'replace' });
   });
 
-  it('is unbounded when the caller does not say — the old behaviour', () => {
-    expect(backToList(0, 99)).toEqual({ kind: 'go', delta: -99 });
+  it('an unbounded caller is still capped at one — the cap is not the bound', () => {
+    // `entriesBehind` is optional, and the cap deliberately does not depend
+    // on it: a caller that cannot count the stack must not thereby get the
+    // unlimited walk back.
+    expect(backToList(0, 99)).toEqual({ kind: 'replace' });
+    expect(backToList(98, 99)).toEqual({ kind: 'go', delta: -1 });
   });
 
   it('still replaces when there is no list entry to go back to', () => {

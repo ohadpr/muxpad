@@ -120,5 +120,21 @@ export function backToList(
   // that exist is refused, and refusing costs nothing — `replace` lands on
   // the same list, only without the back entry.
   if (entriesBehind !== undefined && -delta > entriesBehind) return { kind: 'replace' };
+  // ── AND THE WALK IS NEVER LONGER THAN ONE ENTRY ───────────────────────
+  //
+  // The bound above was not enough: it was shipped, and the blank page came
+  // back. That is the answer to whether the drift theory was right — bounding
+  // the delta by `history.length - 1` only refuses a walk LONGER than the
+  // whole stack, and the stack behind this app's own entries belongs to
+  // whatever the tab held before it. A walk of exactly the right length by
+  // that measure can still step over muxpad's first entry and out of the app.
+  //
+  // So the length is capped at one, which no amount of index drift can get
+  // wrong, and anything further goes through `replace`. Nothing is lost by it:
+  // a multi-step walk existed to preserve a back entry on arrival, and the
+  // arrival is the LIST — the phone's root, where a back entry pointing into
+  // the chat you just left is the thing the original comment calls out as
+  // wrong in the first place.
+  if (delta < -1) return { kind: 'replace' };
   return { kind: 'go', delta };
 }

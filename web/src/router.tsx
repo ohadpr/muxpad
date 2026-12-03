@@ -1,4 +1,4 @@
-import { createRootRoute, createRoute, createRouter, redirect } from '@tanstack/react-router';
+import { Link, createRootRoute, createRoute, createRouter, redirect } from '@tanstack/react-router';
 import { AppLayout } from './components/AppLayout';
 import { WorkspaceLayout } from './components/WorkspaceLayout';
 import { noticeCaptureNonce } from './lib/slack-notice-diagnostic';
@@ -11,7 +11,38 @@ import { PopoutView } from './pages/PopoutView';
 import { RootRedirect } from './pages/RootRedirect';
 import { UnreadView } from './pages/UnreadView';
 
-const rootRoute = createRootRoute();
+/**
+ * ── AN UNMATCHED PATH IS A PAGE, NOT A MYSTERY ──────────────────────────
+ *
+ * There was no notFound component, so any path the tree does not match
+ * rendered NOTHING — a blank screen whose only identity was the URL in the
+ * title bar. That is how two different navigation bugs reached the owner in
+ * the same words: "a nonexistent virtual page called src… or about…
+ * something". The blankness is what made them indistinguishable from each
+ * other and from a crash.
+ *
+ * Both causes are fixed (lib/mobile-nav caps the history walk;
+ * ChatCards refuses a link that resolves to nowhere). This is the net under
+ * them, and it earns its keep by naming what happened — a wrong address is a
+ * recognisable thing, and one tap gets you out.
+ */
+function NotFound() {
+  const path = typeof window === 'undefined' ? '' : window.location.pathname;
+  return (
+    <div className="route-missing">
+      <p className="route-missing-title">No such page</p>
+      {/* The path, because a wrong address is only diagnosable if you can see
+          it — and these have twice now been a navigation bug rather than a
+          typo. */}
+      <p className="route-missing-path">{path}</p>
+      <Link className="route-missing-back" to="/">
+        Back to muxpad
+      </Link>
+    </div>
+  );
+}
+
+const rootRoute = createRootRoute({ notFoundComponent: NotFound });
 
 // Pathless layout: persistent chrome (brand + actions + the tab bar
 // when inside a workspace).

@@ -231,6 +231,45 @@ export const SELF_MEASURE = `
   // a pixel or two, and it is invisible in testing because a warm cache has
   // the font before first paint.
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(send);
+  // ── A LINK THAT GOES NOWHERE MUST NOT OPEN A TAB ────────────────────────
+  //
+  // Reported twice, as "a blank page called about… something" and as "a
+  // nonexistent virtual page like src…". Both are the same string:
+  // about:srcdoc, which is this document's own URL.
+  //
+  // The <base> above carries target="_blank" and no href, deliberately —
+  // it is what sends a card's links out to a new tab instead of replacing the
+  // 90px frame with the page. But a base with no href leaves the base URL as
+  // the document's, and a srcdoc document's URL is about:srcdoc. So every
+  // anchor whose href is missing, empty, a bare fragment, or a RELATIVE path
+  // resolves against that and opens a new tab showing a blank page titled
+  // about:srcdoc. Agents write <a href="#"> and bare file paths
+  // constantly, so this was not a rare shape.
+  //
+  // Giving the base a real href was the other option and is worse: it would
+  // turn every relative href in agent-written markup into a real request to
+  // the app's own origin, which is a wider blast radius than the bug.
+  //
+  // So: a fragment scrolls inside the card, where it meant to point; anything
+  // that does not resolve to a URL a new tab could usefully show does
+  // nothing. Capture phase, so it runs before anything in the card.
+  addEventListener('click', function (e) {
+    var a = e.target && e.target.closest ? e.target.closest('a') : null;
+    if (!a) return;
+    var raw = a.getAttribute('href');
+    if (raw === null || raw === '') { e.preventDefault(); return; }
+    if (raw.charAt(0) === '#') {
+      e.preventDefault();
+      var id = raw.slice(1);
+      var t = id ? (document.getElementById(id) || document.getElementsByName(id)[0]) : null;
+      if (t && t.scrollIntoView) t.scrollIntoView({ block: 'start' });
+      return;
+    }
+    // a.href is the RESOLVED url. Against an about: base a relative path
+    // does not resolve to anything a tab can show, so this is the one test
+    // that covers relative paths, javascript:, and about: alike.
+    if (!/^(https?|mailto|tel):/i.test(a.href || '')) e.preventDefault();
+  }, true);
 </script>`;
 
 function HtmlCard({

@@ -263,6 +263,16 @@ function CaughtUp() {
   );
 }
 
+/**
+ * THE BAR'S OWN ORDER: the destinations, then Cards, then Search.
+ *
+ * Derived from CHAT_SECTIONS rather than retyped, so a new section appears on
+ * the bar by being added in one place — and `search` is named once, here, as
+ * the thing that goes last.
+ */
+const BAR_SECTIONS: readonly ChatSection[] = CHAT_SECTIONS.filter((s) => s !== 'search');
+const TAIL_SECTIONS: readonly ChatSection[] = CHAT_SECTIONS.filter((s) => s === 'search');
+
 const SECTION_LABEL: Record<ChatSection, string> = {
   home: 'Home',
   unread: 'Unread',
@@ -352,7 +362,14 @@ function SectionBar({
       // wants focus afterwards — you are leaving for another view.
       onMouseDown={(e) => e.preventDefault()}
     >
-      {CHAT_SECTIONS.map((s) => (
+      {/* ─── THE ORDER, AND WHY SEARCH IS LAST ──────────────────────────
+          Asked for directly: Cards and Search swap places. Search goes to the
+          far end because it is the one entry that is not a destination — it
+          raises a keyboard and takes over the view — and the destinations
+          read better unbroken. The sections are still declared in
+          CHAT_SECTIONS order; only this bar reorders, because the union's
+          order means nothing to anything else. */}
+      {BAR_SECTIONS.map((s) => (
         <button
           key={s}
           type="button"
@@ -371,6 +388,7 @@ function SectionBar({
           <span className="mcl-tab-label">{SECTION_LABEL[s]}</span>
         </button>
       ))}
+      {/* Cards sits between the destinations and Search — see BAR_SECTIONS. */}
       {/* ─── CARDS, AND WHY IT IS NOT A SECTION ──────────────────────────
           The four above switch which VIEW this list is showing; the URL does
           not change and `ChatSection` is their union. Cards is a PAGE at
@@ -386,6 +404,20 @@ function SectionBar({
         </span>
         <span className="mcl-tab-label">Cards</span>
       </Link>
+      {TAIL_SECTIONS.map((s) => (
+        <button
+          key={s}
+          type="button"
+          className="mcl-tab"
+          aria-current={s === section ? 'page' : undefined}
+          onClick={() => onPick(s)}
+        >
+          <span className="mcl-tab-icon">
+            <SectionIcon section={s} filled={s === section} />
+          </span>
+          <span className="mcl-tab-label">{SECTION_LABEL[s]}</span>
+        </button>
+      ))}
     </nav>
   );
 }
