@@ -299,10 +299,33 @@ export function mountStaticWeb(app: Hono, webRoot: string): void {
   // a real 404 instead.
   app.notFound((c) => {
     const path = c.req.path;
+    // ── A PERSON TYPING A PATH IS NOT A SCRIPT TAG ASKING FOR A CHUNK ────
+    //
+    // The extension test below is right about assets and wrong about
+    // NAVIGATIONS, and the difference reached the owner twice as "it takes me
+    // to a nonexistent virtual page like src…". An agent writes a file path in
+    // chat (`web/src/components/ChatPane.tsx`), markdown makes it a link, a tap
+    // navigates the tab to /web/src/components/ChatPane.tsx — which has an
+    // extension, so this answered `not found` as PLAIN TEXT. In a browser that
+    // is a blank page whose only identity is the URL in the title bar, which is
+    // precisely what was reported, and why the client's own notFound component
+    // never got a chance: the app was never served, so it never booted.
+    //
+    // `Sec-Fetch-Dest: document` is the browser saying "this is a top-level
+    // navigation", sent by every engine that matters and never sent for a
+    // script, style or image. Accept is the fallback for anything older. A
+    // hashed chunk is still a hard 404 whatever asks for it — that answer is
+    // load-bearing for a client racing a deploy — and so is any asset request,
+    // because serving HTML with a JS content-type is what MIME sniffing breaks
+    // on.
+    const isNavigation = (ctx: typeof c) =>
+      ctx.req.header('sec-fetch-dest') === 'document' ||
+      (ctx.req.header('sec-fetch-dest') === undefined &&
+        (ctx.req.header('accept') ?? '').includes('text/html'));
     if (path.startsWith('/api/') || path.startsWith('/ws/')) {
       return c.json({ error: { code: 'not_found', message: 'route not found' } }, 404);
     }
-    if (path.startsWith(HASHED_PREFIX) || /\.[a-zA-Z0-9]+$/.test(path)) {
+    if (path.startsWith(HASHED_PREFIX) || (/\.[a-zA-Z0-9]+$/.test(path) && !isNavigation(c))) {
       // A missing hashed chunk is the signature of a client that raced a
       // deploy. Make absolutely sure this answer is never cached.
       c.header('Cache-Control', 'no-store');

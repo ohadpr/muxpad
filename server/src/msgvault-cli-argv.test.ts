@@ -84,15 +84,49 @@ describe('muxpad msgvault <draft verb> hands msgvault argv it can parse', () => 
     expect(body.args).toEqual(['draft-delete', '--json', '--revision=3', '--', 'draft-abc']);
   });
 
-  it('draft-compose has no positional, so no `--` at all', () => {
-    const { body } = sent('msgvault', 'draft-compose', '--to=a@b.co', '--subject=Hi', '--body=x');
-    expect(body.args).toEqual([
+  /**
+   * ── draft-compose LEFT THE ARGV PATH, AND HAD TO ──────────────────────
+   *
+   * This asserted the argv it sent. The argv was never the problem and could
+   * never have worked: msgvault refuses a compose with no destination, and
+   * the broker's argv gate refuses `--account`, `--from` and `--source-id`
+   * from a caller on purpose — which identity a mail appears to come from is
+   * the owner's choice. Every spelling was refused by one side or the other
+   * and came back as a bare `invalid_args`.
+   *
+   * So the verb posts to its own endpoint and the BROKER composes the argv,
+   * filling the mailbox in from root-owned config. What this pins now is
+   * that shape: the real fields, and no `args` array at all — an argv here
+   * would mean the verb had quietly fallen back to the path that cannot
+   * work.
+   */
+  it('draft-compose posts the fields, and sends NO argv — the broker builds it', () => {
+    const { path, body } = sent(
+      'msgvault',
       'draft-compose',
-      '--json',
       '--to=a@b.co',
+      '--to=c@d.co',
       '--subject=Hi',
       '--body=x',
-    ]);
+    );
+    expect(path).toContain('/api/msgvault/draft-compose');
+    expect(body.args).toBeUndefined();
+    expect(body.to).toEqual(['a@b.co', 'c@d.co']);
+    expect(body.subject).toBe('Hi');
+    expect(body.body).toBe('x');
+  });
+
+  it('keeps a multi-line body in ONE field — the bug that started all this', () => {
+    // `printf '%s\n'` split a body on newlines and turned a blank line into
+    // an empty argument, which msgvault read as a verb: `unknown command ""`.
+    const { body } = sent(
+      'msgvault',
+      'draft-compose',
+      '--to=a@b.co',
+      '--subject=Hi',
+      '--body=line one\n\nline three',
+    );
+    expect(body.body).toBe('line one\n\nline three');
   });
 
   it('an explicit `--` from the caller still ends the flags', () => {

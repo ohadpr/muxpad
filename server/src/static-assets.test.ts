@@ -221,6 +221,49 @@ describe('serving', () => {
     expect(res.headers.get('cache-control')).toBe('no-store');
   });
 
+  /**
+   * ── THE "NONEXISTENT VIRTUAL PAGE LIKE src…" ─────────────────────────
+   *
+   * Reported twice. An agent writes a file path in chat
+   * (`web/src/components/ChatPane.tsx`), markdown turns it into a link, a tap
+   * navigates the tab there — and because the path has an extension this
+   * answered `not found` as PLAIN TEXT. In a browser that is a blank page
+   * whose only identity is the URL in the title bar.
+   *
+   * The client has had a notFound component since c971c049 and it could never
+   * have run: the app was never served, so it never booted. Measured against
+   * the running server before this changed — 45s waiting for a root that
+   * never appeared, status 404.
+   */
+  it('serves the app for a NAVIGATION to a path with an extension', async () => {
+    const res = await get('/src/components/ChatPane.tsx', { 'sec-fetch-dest': 'document' });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toMatch(/text\/html/);
+  });
+
+  it('falls back to Accept where Sec-Fetch-Dest is absent', async () => {
+    const res = await get('/notes/2026.md', { accept: 'text/html,application/xhtml+xml' });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toMatch(/text\/html/);
+  });
+
+  it('still hard-404s an ASSET request for the same path', async () => {
+    // Serving HTML with a JS content-type is what MIME sniffing breaks on, so
+    // the discriminator has to be what the browser says it is FETCHING, not
+    // the shape of the path.
+    const res = await get('/src/components/ChatPane.tsx', { 'sec-fetch-dest': 'script' });
+    expect(res.status).toBe(404);
+    expect(res.headers.get('content-type')).toMatch(/text\/plain/);
+  });
+
+  it('still hard-404s a missing hashed chunk even on a navigation', async () => {
+    // A client racing a deploy depends on this answer, and a chunk is never
+    // a page: the shell here would be cached HTML under a .js URL.
+    const res = await get('/assets/index-NOTBUILT.js', { 'sec-fetch-dest': 'document' });
+    expect(res.status).toBe(404);
+    expect(res.headers.get('cache-control')).toBe('no-store');
+  });
+
   it('keeps /api and /ws 404s machine-readable', async () => {
     const res = await get('/api/nope');
     expect(res.status).toBe(404);
