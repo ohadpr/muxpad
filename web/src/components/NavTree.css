@@ -2580,7 +2580,11 @@
    solid fill) still wins outright, which matters because a row can be both.
    One rule, both surfaces: the selector names the row, not the variant. */
 .navtree-tab-row[data-unread="true"]:not([data-active="true"]) {
-  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  /* background-COLOR, not the shorthand — and a test caught me using the
+     shorthand here. The row's state tint is painted as a background-IMAGE
+     (StateChip.css), and `background:` resets it, so a `working` row that
+     was also unread would have lost its tint to this one. */
+  background-color: color-mix(in srgb, var(--accent) 8%, transparent);
 }
 .navtree-tab-row[data-unread="true"] .navtree-name-text,
 /* ── AND A CHAT THAT IS STILL GOING ───────────────────────────────────────
