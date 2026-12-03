@@ -679,35 +679,40 @@
    say what it does before you touch it. */
 .mobile-chat-unread {
   display: inline-flex;
+  /* ── ICON OVER A SMALL CAPTION, LIKE THE BAR AT THE BOTTOM ───────────
+     Four attempts: dim 13px text beside the gear that could not be found;
+     full ink in a hairline pill, which read as a BADGE the title was
+     wearing; "Mark unread" at 15px, 127px against a 78px chat name; then
+     one small word.
+     The idiom was on screen the whole time. Every entry in the bottom bar
+     is a glyph over a caption, and one of them is Unread wearing this exact
+     glyph — so the control borrows a shape the eye has already learned on
+     this screen instead of inventing a fifth one. */
+  flex-direction: column;
   align-items: center;
+  justify-content: center;
+  gap: 1px;
   flex: 0 0 auto;
   margin-left: auto;
-  /* The hit box is the 44px row's full height; the ink inside it is small. */
   align-self: stretch;
-  /* ── A BAR BUTTON, WHICH IS WORDS ─────────────────────────────────────
-     Three goes at this. Dim 13px text beside the gear, which the owner could
-     not find; then full ink in a hairline pill, which he could find and
-     which "looks like crap" — a bordered chip on a coloured bar reads as a
-     BADGE, something the title is wearing, rather than as the second way
-     out of the screen.
-     So: the platform's own idiom. A navigation bar's buttons are plain words
-     in the bar's ink, no border and no fill — which is what Back already is
-     at the other end of the same bar.
-     AND SMALL. At 15px it measured 127px against a 78px chat name: the
-     control shouting over the thing it is attached to. 13px and one word
-     halves it. What made the first attempt impossible to find was that it
-     was DIM, not that it was small — so this keeps full ink and gives the
-     size back. */
-  padding: 0 11px 0 7px;
+  padding: 0 9px;
   border: 0;
   background: none;
   color: var(--rail-ink, var(--fg));
   font: inherit;
-  font-size: 0.8125rem;
-  font-weight: 600;
-  white-space: nowrap;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
+}
+.mobile-chat-unread-glyph {
+  display: block;
+}
+.mobile-chat-unread-label {
+  /* 10px, the bottom bar's caption size. Small enough that the glyph leads
+     and the chat's name still owns the row. */
+  font-size: 0.625rem;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.01em;
 }
 .mobile-chat-unread:active {
   opacity: 0.55;

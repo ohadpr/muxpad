@@ -609,16 +609,19 @@ function MarkUnreadAndLeave({
         actions.setUnread(tab, true);
       }}
     >
-      {/* ── WORDS, NO GLYPH ────────────────────────────────────────────
-          It carried the rail's filled disc, to match the swipe tray's Unread
-          action. At this size, beside text, on a coloured bar, the dot did
-          not read as that idea — it read as a stray mark, and the pill it
-          sat in read as a badge rather than as a control. A nav bar's
-          buttons are words.
-          Small: it sits on the title's row and must not out-weigh the chat's
-          own name. "Mark unread" was 127px against a 78px name — the control
-          shouting over the thing it is attached to. */}
-      Unread
+      {/* ── THE SAME GLYPH THE UNREAD TAB USES, OVER A SMALL LABEL ─────
+          Four goes at this: dim text nobody could find, a bordered pill that
+          read as a badge, big words that out-measured the chat's own name,
+          then small words — "make icon with small text or something".
+          So borrow the idiom that is ALREADY on this screen. The bar at the
+          bottom is icon-over-caption, and one of its five entries is Unread
+          wearing exactly this glyph. Reusing it means the control does not
+          have to teach anything: it is the thing you already tap to see
+          unread chats, here, as a verb.
+          Narrow by construction — a 10px caption under an 18px icon is the
+          bottom bar's own proportion, and it leaves the title its row. */}
+      <NavGlyph name="unread" size={18} weight={2} className="mobile-chat-unread-glyph" />
+      <span className="mobile-chat-unread-label">Unread</span>
     </button>
   );
 }
