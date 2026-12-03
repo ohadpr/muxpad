@@ -577,7 +577,7 @@ const SPEC = {
    * service account with the agent layer out of the way:
    *
    *   [[gmail.drafts]] source_id=1 enabled=true
-   *   source 1 = me@ohad.com, type gmail, 326,067 messages
+   *   source 1 = owner@example.com, type gmail, 326,067 messages
    *   draft-compose --source-id 1 …  →  Error: draft_disabled
    *
    * So the grant is present, enabled, and on the right source, and compose is
@@ -592,7 +592,7 @@ const SPEC = {
    * argument error from three layers up, and because the capability appears
    * the moment the same mailbox is added over IMAP with an `[[imap.drafts]]`
    * grant — at which point {@link ownerDraftSourceId} is what tells the two
-   * `me@ohad.com` sources apart, since `--account` could not.
+   * `owner@example.com` sources apart, since `--account` could not.
    */
   /**
    * ── A CALENDAR EVENT, AND THE ONE LINE THAT KEEPS IT A DRAFT-SHAPED ACT ─

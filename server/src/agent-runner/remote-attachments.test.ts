@@ -47,8 +47,8 @@ describe('findAttachmentRefs', () => {
   it.each([
     [
       'the default data dir',
-      'what is /Users/ohadpr/.muxpad/attachments/08951e42.png',
-      '/Users/ohadpr/.muxpad/attachments/08951e42.png',
+      'what is /Users/owner/.muxpad/attachments/08951e42.png',
+      '/Users/owner/.muxpad/attachments/08951e42.png',
     ],
     ['a custom data dir', '/tmp/md/attachments/x.png', '/tmp/md/attachments/x.png'],
     ['a trailing comma', 'see /tmp/md/attachments/x.png, then', '/tmp/md/attachments/x.png'],

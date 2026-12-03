@@ -149,7 +149,7 @@ can traverse.
 
 CHECKED: the binary has auth modes `loopback` and `anonymous loopback`. Today's daemon
 reports `auth_fingerprint: none` (review 2). The whole design assumes that once
-`api_key` is set, a keyless loopback request from `ohadpr` is refused.
+`api_key` is set, a keyless loopback request from `owner` is refused.
 
 I could not verify that without starting a daemon. If any route stays open to
 anonymous loopback, every agent reads the archive and nothing else in the plan matters.
@@ -291,11 +291,11 @@ Say "accident guard" in the plan, not "scoping".
 ### 9. MEDIUM: D's durability and running cost
 
 CHECKED:
-- `ohadpr` is in `admin`; `sudo` needs a password.
+- `owner` is in `admin`; `sudo` needs a password.
 - `/usr/local/bin` and `/Library/muxpad-broker` are `root:wheel` 0755.
 - msgvault links `/opt/homebrew/opt/duckdb/lib/libduckdb.dylib` (agent-writable) and
   is ad-hoc signed (review 2).
-- The archive is a 27.8 GB `msgvault.db`, owned by `ohadpr`, mode 0644.
+- The archive is a 27.8 GB `msgvault.db`, owned by `owner`, mode 0644.
 
 REASONED consequences:
 - **Relocation.** Copy the binary and libduckdb, rewrite the load path, re-sign ad
@@ -303,8 +303,8 @@ REASONED consequences:
   with an absolute path.
 - **Every upgrade** (msgvault moves fast and has offline `migrate`) becomes a
   trusted-admin ceremony. That means the separate admin account README step 1
-  demands. `ohadpr`'s shell rc files are agent-writable, so a `sudo` typed in an
-  `ohadpr` terminal can be wrapped to capture the password. A `sudo` typed in a
+  demands. `owner`'s shell rc files are agent-writable, so a `sudo` typed in an
+  `owner` terminal can be wrapped to capture the password. A `sudo` typed in a
   muxpad terminal pane leaves a ticket that any agent can ride by
   `muxpad pane send`-ing into that tty within the timeout.
 - **`msgvault update` and `brew upgrade`** stop affecting the real install. That is

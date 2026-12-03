@@ -274,15 +274,15 @@ describe('a remote pane gets its own machine’s shell', () => {
     // `safeCwd(null)` answers with this machine's home — a /Users path on a
     // Linux box — and a pty spawned into a directory that does not exist dies
     // instantly. The null branch the first cwd fix did not cover.
-    const { trayo, router } = routerWith({ shell: '/bin/bash', home: '/home/ohad' });
+    const { trayo, router } = routerWith({ shell: '/bin/bash', home: '/home/owner' });
     const tab = new TabStore(db).create({ name: 'T', layout: '', workspace_id: ws }).id;
     const p = new PaneStore(db).create({ tab_id: tab, shell: '/bin/zsh' }).id;
     db.prepare('UPDATE panes SET node_id = ?, cwd = NULL WHERE id = ?').run('trayo', p);
-    await router.ensurePane({ id: p, shell: '/bin/zsh', cwd: '/Users/ohadpr' });
+    await router.ensurePane({ id: p, shell: '/bin/zsh', cwd: '/Users/owner' });
     expect(
       (trayo.ensurePane as unknown as { mock: { calls: PaneRuntimeSpec[][] } }).mock.calls[0]?.[0]
         ?.cwd,
-    ).toBe('/home/ohad');
+    ).toBe('/home/owner');
   });
 
   it('never touches a LOCAL pane’s shell', async () => {

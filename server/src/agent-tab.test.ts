@@ -251,15 +251,15 @@ describe('nodeForBootstrap', () => {
     // filesystem — between them, a pty that dies the instant it starts.
     const h = harness(0);
     nodes(h).add({ id: 'trayo', name: 'VM', endpoint: 'ws://vm:7797' });
-    nodes(h).setCapabilities('trayo', { shell: '/bin/bash', home: '/home/ohad' });
+    nodes(h).setCapabilities('trayo', { shell: '/bin/bash', home: '/home/owner' });
     const created = await bootstrapTab(h, {
       workspace_id: h.wsId,
       name: 'VM chat',
       bootstrap: 'agent',
       node_id: 'trayo',
-      cwd: '/home/ohad/work',
+      cwd: '/home/owner/work',
     });
     expect(created.pane?.shell).toBe('/bin/bash');
-    expect(created.pane?.cwd).toBe('/home/ohad/work');
+    expect(created.pane?.cwd).toBe('/home/owner/work');
   });
 });

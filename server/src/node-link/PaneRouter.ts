@@ -184,8 +184,8 @@ export class PaneRouter implements PaneOps {
     //
     // `safeCwd()` stats a path on THIS machine and falls back to this
     // machine's home when it is missing. For a remote pane that is always
-    // wrong: /home/ohad/work does not exist on a mac, so the spec arrived
-    // asking a Linux host to spawn a shell in /Users/ohadpr — which does not
+    // wrong: /home/owner/work does not exist on a mac, so the spec arrived
+    // asking a Linux host to spawn a shell in /Users/owner — which does not
     // exist THERE, so the pty died instantly. That is what
     // "the pty exited immediately after starting" was.
     //

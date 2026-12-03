@@ -33,14 +33,14 @@ around it.
 `ls -l ~/.msgvault` (metadata only):
 
 ```
-drwx------ ohadpr  ~/.msgvault
--rw-r--r-- ohadpr  msgvault.db, msgvault.db-wal      (world-readable)
--rw------- ohadpr  config.toml, client_secret.json
-drwxr-xr-x ohadpr  analytics/                        (the Parquet cache `query` reads)
-lrwxr-xr-x ohadpr  /opt/homebrew/bin/msgvault
+drwx------ owner  ~/.msgvault
+-rw-r--r-- owner  msgvault.db, msgvault.db-wal      (world-readable)
+-rw------- owner  config.toml, client_secret.json
+drwxr-xr-x owner  analytics/                        (the Parquet cache `query` reads)
+lrwxr-xr-x owner  /opt/homebrew/bin/msgvault
 ```
 
-Every agent on the mini runs as `ohadpr`. Any one of them can run
+Every agent on the mini runs as `owner`. Any one of them can run
 `/opt/homebrew/bin/msgvault query "SELECT …"` or `sqlite3
 ~/.msgvault/msgvault.db` and never go through `muxpad msgvault`. It can also
 read the OAuth client secret and config. With the archive in this state, these
@@ -56,7 +56,7 @@ and its credentials live under an account the agents are not, with the daemon
 reachable only by agent token. Until then, the docstrings should say that this
 is the future boundary, not the current one. **Fix:** move msgvault's home to a
 separate OS user (or at least chmod `msgvault.db*` to 0600 and accept that
-`ohadpr` still reads it). Treat everything below as "correct once that is true".
+`owner` still reads it). Treat everything below as "correct once that is true".
 
 ### 2. HIGH — `judgeArgv`'s "first bare token is the subcommand" is false under cobra — CHECKED
 
@@ -235,7 +235,7 @@ and test the belt by injecting a doctored rule.
 
 - `--log-file=<any path>` makes msgvault write a log to an arbitrary path, and
   `--log-sql` puts query text in the logs. Neither is forbidden. On the mini
-  the agent can write as `ohadpr` anyway; on any future separated account this
+  the agent can write as `owner` anyway; on any future separated account this
   is a file-write primitive.
 - Environment variables: `MSGVAULT_HOME` (named in `--help`), plus `HOME`,
   `XDG_*`. They re-point the tool exactly like `--home`, and no code yet

@@ -327,8 +327,8 @@ export function panesTabScopedRoutes(deps: {
     // Resolved HERE, above the cwd, because `safeCwd` and `agentCwd` are
     // LOCAL FILESYSTEM operations: they stat the path and fall back to THIS
     // machine's home, and `agentCwd` snaps to THIS machine's git root. Run
-    // them for a remote pane and a perfectly good /home/ohad/work silently
-    // becomes /Users/ohadpr — which is exactly what happened the first time
+    // them for a remote pane and a perfectly good /home/owner/work silently
+    // becomes /Users/owner — which is exactly what happened the first time
     // a pane was created on the VM.
     //
     // A remote pane's path is passed through untouched. We cannot stat

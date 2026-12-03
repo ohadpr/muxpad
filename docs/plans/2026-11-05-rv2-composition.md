@@ -106,7 +106,7 @@ A sequence that ends in mixing:
 
 1. Re-point `trayo` at a `muxpad-node` started on the mini, on a loopback
    port, using a token read from dataDir.
-2. Create a pane with `node_id:'trayo'`. It runs on the mini as `ohadpr`.
+2. Create a pane with `node_id:'trayo'`. It runs on the mini as `owner`.
 3. `mayPaneUse` returns origin `trayo`, which is allowed Slack. The same
    process can `sqlite3 ~/.msgvault/msgvault.db`.
 

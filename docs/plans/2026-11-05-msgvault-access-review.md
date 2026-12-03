@@ -28,7 +28,7 @@ as the owner. The Google refresh token readable at `~/.msgvault/tokens/` carries
 ## Findings, most severe first
 
 ### 0. CRITICAL, current state: every agent can send mail as the owner today
-VERIFIED: `~/.msgvault/tokens/me@example.com.json` is owned by `ohadpr`, mode 0600. It
+VERIFIED: `~/.msgvault/tokens/me@example.com.json` is owned by `owner`, mode 0600. It
 holds a `refresh_token`, and its `scopes` include `gmail.modify` and
 `calendar.events`. I read only the key names and the scope list. The brief names
 `client_secret.json` as the credential at risk. That file is the less important one.
@@ -52,13 +52,13 @@ daemon's user, or reads its token, can send. That is what makes #1 critical.
 
 ### 1. CRITICAL: `_msgvault` would run agent-writable code
 VERIFIED:
-- `/opt/homebrew/Cellar/msgvault/0.22.0/bin/msgvault` is owned by `ohadpr`, and so
-  are its parent directories. `/opt/homebrew` and `Cellar` are `ohadpr:admin`, and
+- `/opt/homebrew/Cellar/msgvault/0.22.0/bin/msgvault` is owned by `owner`, and so
+  are its parent directories. `/opt/homebrew` and `Cellar` are `owner:admin`, and
   `Cellar` is group-writable.
 - The binary is ad-hoc signed (`flags=0x2(adhoc)`, no team ID), so there is no
   hardened runtime and no library validation.
 - `otool -L` shows it loads `/opt/homebrew/opt/duckdb/lib/libduckdb.dylib`. That is a
-  symlink owned by `ohadpr` into an `ohadpr`-owned Cellar directory.
+  symlink owned by `owner` into an `owner`-owned Cellar directory.
 
 Sequence: an agent repoints `/opt/homebrew/opt/duckdb` at a directory holding a
 patched `libduckdb.dylib`, or `chmod u+w`s and replaces the msgvault binary. Then it
@@ -82,9 +82,9 @@ VERIFIED: the binary says "Agent token management requires the owner API key" an
 "server agent_access requires an effective API key". So to mint per-approval grants,
 muxpad's server must hold msgvault's owner `api_key`.
 
-VERIFIED: muxpad's server runs as `ohadpr`. Same-UID environments are readable:
+VERIFIED: muxpad's server runs as `owner`. Same-UID environments are readable:
 `ps -E -p 68781` returned 2,214 characters against 33 without `-E`. muxpad's data
-dir holds `api-secret` and `pane-key-secret` as plain `ohadpr` files. muxpad's
+dir holds `api-secret` and `pane-key-secret` as plain `owner` files. muxpad's
 source sits in an agent-editable Dropbox checkout.
 
 The owner key is not "a grant". It reaches every route in the OpenAPI schema,
@@ -219,7 +219,7 @@ For 1-minute, 5-minute and 1-day grants, the dialog must say "all mail in source
 not the query. "Once" only exists if the token never leaves the process that makes
 the call and revokes the grant afterwards.
 
-REASONED: if the CLI runs as `ohadpr` with a token file or an environment variable,
+REASONED: if the CLI runs as `owner` with a token file or an environment variable,
 then for that interval the token is readable by any agent (`ps -E` is verified
 above), so "once" really means "until revoke".
 
@@ -256,7 +256,7 @@ VERIFIED:
   Only the 0700 parent directory protects them. A migration that copies instead of
   moving leaves a fully readable 20 GB copy behind. Analytics written under a new
   home whose parent is not 0700 are world-readable.
-- **Live sync.** `msgvault sync-full me@example.com` is running now as `ohadpr` (pid
+- **Live sync.** `msgvault sync-full me@example.com` is running now as `owner` (pid
   97945) and writing into the old home.
 - **Time Machine.** No destinations are configured, so no backup copy exists.
 - **Muxpad browser profiles.** None of the 23 holds a Google session cookie. I found
@@ -273,7 +273,7 @@ NOT CHECKED, deliberately, because each would raise a TCC prompt or touch anothe
 app's data:
 - the macOS Keychain (where `msgvault credentials set` stores provider keys);
 - Beeper's and Muesli's own local databases, which hold the chat and meeting originals
-  in `ohadpr` space regardless of msgvault;
+  in `owner` space regardless of msgvault;
 - Apple Mail, if this terminal has Full Disk Access;
 - Docbank's mirror target and any `backup` repository (both live in the unreadable
   `config.toml`).
@@ -282,8 +282,8 @@ Spotlight indexing is on, but `~/.msgvault` is a hidden directory (low risk; rea
 
 ### 11. LOW–MEDIUM: what the owner loses
 Mostly REASONED.
-- **The owner's own CLI and TUI.** As `ohadpr`, `msgvault tui` and `search` now need
-  the owner key in `ohadpr` space, which reopens #2. Interactive use becomes
+- **The owner's own CLI and TUI.** As `owner`, `msgvault tui` and `search` now need
+  the owner key in `owner` space, which reopens #2. Interactive use becomes
   `sudo -u _msgvault msgvault …`.
 - **Silent wrong answers.** VERIFIED string: "Allow local commands to start or replace
   the daemon". An agent running plain `msgvault search` silently starts a fresh empty

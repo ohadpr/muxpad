@@ -154,7 +154,7 @@ Closed:
   seals (CHECKED).
 - **Hardlinking a root file into the policy directory.** Covered twice: by the
   walk, if the directory is agent-writable, and by `nlink !== 1`. I hardlinked
-  `/private/etc/hosts` into a temp directory as `ohadpr`. It was refused as
+  `/private/etc/hosts` into a temp directory as `owner`. It was refused as
   "more than one link". (The link has since been removed; hosts is back to
   nlink 1.)
 - **Ancestor walk on absolute paths.** Correct, and it terminates:
@@ -325,7 +325,7 @@ null path, so `trustedBytes('')` fails open.
 
 ### N3. LOW — The hardlink check is a one-command seal for any agent, and its reason is wrong — CHECKED
 
-As `ohadpr` I hardlinked a root-owned 0644 file (`/private/etc/hosts`) into a
+As `owner` I hardlinked a root-owned 0644 file (`/private/etc/hosts`) into a
 directory I own. macOS allowed it. Its `nlink` went to 2. `/Library` and
 `/var/folders`, `/Users` are all on the Data volume.
 

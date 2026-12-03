@@ -43,7 +43,7 @@ const REMOTE = {
       // The host sends its OWN session row: this machine's tables know nothing
       // of a remote sid, and a hit with no session is one the UI drops as
       // unnavigable.
-      session: { sid: 'vm-sid', pane_id: 'vm-pane', cwd: '/home/ohad/work', assistant: 'claude' },
+      session: { sid: 'vm-sid', pane_id: 'vm-pane', cwd: '/home/owner/work', assistant: 'claude' },
     },
   ],
 };

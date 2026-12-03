@@ -108,7 +108,7 @@ can write `/Library/muxpad` or anything above it. I hardlinked `/etc/hosts`
 a symlink, not group- or world-writable. It parsed as UNSCOPED. macOS has no
 protection against hardlinking someone else's files.
 
-So if any ancestor directory is writable by `ohadpr`, the "cheapest attack" the
+So if any ancestor directory is writable by `owner`, the "cheapest attack" the
 comment says it prevents is still available, three ways:
 
 - **Delete the file.** ENOENT is UNSCOPED. Absence is not sealed.
@@ -167,7 +167,7 @@ The `O_NONBLOCK` + `fstat().isFile()` change in finding #3 covers all three.
 
 ### 6. LOW — ACLs are invisible to the mode check — REASONED
 
-A macOS ACL (`chmod +a "ohadpr allow write"`) on a root-owned 0644 file makes
+A macOS ACL (`chmod +a "owner allow write"`) on a root-owned 0644 file makes
 it agent-writable while `st.mode & 0o022` stays 0. Only root can set one, so
 this is misconfiguration, not an attack. It is worth one sentence in the
 comment that claims parity with `node-policy.json`.

@@ -27,7 +27,7 @@ so it is restated here because every answer below depends on it.
 What follows from it:
 
 - **The boundary is a separate OS account plus a root-owned tree.** It is not a network
-  boundary. It holds only while nobody acting as `ohadpr` reaches root. On this machine that
+  boundary. It holds only while nobody acting as `owner` reaches root. On this machine that
   means the sudo password is never typed anywhere an agent can see (plan-review #9).
 - **The broker can reach the mini's loopback** (Q4). It is the same kernel.
 - **The live broker matches the repo in behaviour.** `diff` of the installed `code/` against
@@ -104,7 +104,7 @@ to call it an **accident guard** in the dialog and in the code comments.
 
 ### R3. HIGH — msgvault has no fixed address and no owner key to mint with — CHECKED
 
-The daemon runs today as `ohadpr`, listening on `127.0.0.1:57206` (CHECKED with `lsof`).
+The daemon runs today as `owner`, listening on `127.0.0.1:57206` (CHECKED with `lsof`).
 `~/.msgvault/config.toml` sets none of `api_key`, `agent_access`, `api_port` or `bind_addr`
 (CHECKED: key names only). `msgvault agent-token --help` says it "Requires agent_access =
 true and api_key".
@@ -112,7 +112,7 @@ true and api_key".
 So:
 - **Minting is impossible today.** There is no key.
 - **The port is ephemeral.** It is published in `~/.msgvault/daemon.<pid>.json`, mode 0644
-  and owned by `ohadpr`. That file also carries a `shutdown_token` (field name CHECKED,
+  and owned by `owner`. That file also carries a `shutdown_token` (field name CHECKED,
   value not read).
 
 A broker that learned the port from that file would follow an agent-written pointer. It
@@ -120,7 +120,7 @@ would not even need to wait for a restart. And because the shutdown token is rea
 agent can trigger plan-review #2's squat window on demand rather than wait for one.
 
 **Required:** the port is pinned in the broker's own root-owned config, never discovered.
-The daemon's shutdown token and pidfile live where `ohadpr` cannot read them.
+The daemon's shutdown token and pidfile live where `owner` cannot read them.
 
 ### R4. MEDIUM — Broker audit cannot reconstruct an auto-dispatched action — CHECKED
 
@@ -354,9 +354,9 @@ fronts only inbound broker traffic. The Node child is an ordinary process.
    `/Library/muxpad-broker/state/msgvault-api-key`, mode 0600. Add a `msgvaultKeyPath` to
    config and read it with `protectedRead()` in `main.mjs`, alongside `tokenPath`. Only an
    admin can write it.
-3. **The daemon must not run as `ohadpr`.** While it does, `config.toml`, the key, the db
+3. **The daemon must not run as `owner`.** While it does, `config.toml`, the key, the db
    and the shutdown token are all agent-readable, and minting through the broker adds
-   nothing (plan-review D, model-review #1). Today the db is 0644 and owned by `ohadpr`,
+   nothing (plan-review D, model-review #1). Today the db is 0644 and owned by `owner`,
    and `mediationReady()` correctly refuses.
 4. **A pinned port in broker config**, never read from `daemon.<pid>.json`, plus a check that
    whoever is listening on it is the daemon's UID before every keyed call (R3,

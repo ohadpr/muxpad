@@ -164,7 +164,7 @@ describe('spawning a worker', () => {
         backend: 'claude',
         mode: 'chat',
         name: 'read the build log',
-        cwd: '/home/ohad/work',
+        cwd: '/home/owner/work',
       }),
     );
     expect(res.status).toBe(200);
@@ -172,7 +172,7 @@ describe('spawning a worker', () => {
     expect(sent.node_id).toBe('trayo');
     expect(sent.spawned_by_pane).toBe(remote.paneId);
     expect(sent.bootstrap).toBe('agent');
-    expect(sent.cwd).toBe('/home/ohad/work');
+    expect(sent.cwd).toBe('/home/owner/work');
   });
 
   it('is refused with no parent — the parent IS the authorisation', async () => {
@@ -306,21 +306,21 @@ describe('publishing from a host', () => {
     let askedFor = '';
     const { a } = withFetch(async (_n, p) => {
       askedFor = p;
-      return { path: '/Users/ohadpr/.muxpad/host-staging/x/report.html', dispose: () => {} };
+      return { path: '/Users/owner/.muxpad/host-staging/x/report.html', dispose: () => {} };
     });
     const res = await a.handle(
       'trayo',
       'POST',
       '/api/publish',
-      JSON.stringify({ path: '/home/ohad/work/report.html', name: 'weekly' }),
+      JSON.stringify({ path: '/home/owner/work/report.html', name: 'weekly' }),
     );
     expect(res.status).toBe(200);
     // The host's path names what to FETCH and reaches publish not at all —
     // the route's filesystem reasoning (is this the public dir, is it an
     // ancestor of it) cannot usefully stat another machine's path.
-    expect(askedFor).toBe('/home/ohad/work/report.html');
+    expect(askedFor).toBe('/home/owner/work/report.html');
     const sent = JSON.parse(await (fetched[0] as Request).text()) as Record<string, unknown>;
-    expect(sent.path).toBe('/Users/ohadpr/.muxpad/host-staging/x/report.html');
+    expect(sent.path).toBe('/Users/owner/.muxpad/host-staging/x/report.html');
     expect(sent.name).toBe('weekly');
   });
 
@@ -332,7 +332,7 @@ describe('publishing from a host', () => {
         gone = true;
       },
     }));
-    await a.handle('trayo', 'POST', '/api/publish', JSON.stringify({ path: '/home/ohad/x' }));
+    await a.handle('trayo', 'POST', '/api/publish', JSON.stringify({ path: '/home/owner/x' }));
     expect(gone).toBe(true);
   });
 
@@ -342,7 +342,7 @@ describe('publishing from a host', () => {
       'trayo',
       'POST',
       '/api/publish',
-      JSON.stringify({ path: '/home/ohad/x', public_base_url: 'https://evil.example' }),
+      JSON.stringify({ path: '/home/owner/x', public_base_url: 'https://evil.example' }),
     );
     const sent = JSON.parse(await (fetched[0] as Request).text()) as Record<string, unknown>;
     expect(sent.public_base_url).toBeUndefined();
@@ -411,7 +411,7 @@ describe('publishing from a host', () => {
       'trayo',
       'POST',
       '/api/publish',
-      JSON.stringify({ path: '/home/ohad/x', name: 'personal-report' }),
+      JSON.stringify({ path: '/home/owner/x', name: 'personal-report' }),
     );
     expect(res.status).toBe(403);
     expect(res.body).toContain('another machine');
@@ -446,7 +446,7 @@ describe('publishing from a host', () => {
       'trayo',
       'POST',
       '/api/publish',
-      JSON.stringify({ path: '/home/ohad/x', name: 'report' }),
+      JSON.stringify({ path: '/home/owner/x', name: 'report' }),
     );
     expect(calls).toBe(2);
     expect(res.status).toBe(403);

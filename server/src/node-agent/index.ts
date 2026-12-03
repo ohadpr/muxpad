@@ -98,7 +98,7 @@ export function describeSelf(): Record<string, unknown> {
     node: process.version,
     shell: defaultShell(),
     // THE OTHER HALF OF THE SAME BUG. A remote pane whose row has no cwd was
-    // spawned with `safeCwd(null)` — the SERVER's home, `/Users/ohadpr`, which
+    // spawned with `safeCwd(null)` — the SERVER's home, `/Users/owner`, which
     // does not exist here, so the pty died instantly. The row's cwd is used
     // when it has one; this is what "no cwd" has to mean on this machine.
     home: homedir(),

@@ -29,7 +29,7 @@ const APPS = {
       name: 'rail-rush-internal',
       cwd: '/Users/me/MyDev/2026/tom-romy-surfers/dist-internal',
       command: './serve',
-      url: 'http://100.118.83.18:8876',
+      url: 'http://100.64.0.5:8876',
       autostart: true,
       enabled: true,
       pane_id: null,
@@ -203,7 +203,7 @@ it('Copy takes the link without opening anything', async () => {
   await act(async () => {
     copy.dispatchEvent(new MouseEvent('click', { bubbles: true }));
   });
-  expect(written).toEqual(['http://100.118.83.18:8876']);
+  expect(written).toEqual(['http://100.64.0.5:8876']);
   // The row itself opens; the button must not, or the palette would close on
   // the way to the clipboard.
   expect(navigate).not.toHaveBeenCalled();

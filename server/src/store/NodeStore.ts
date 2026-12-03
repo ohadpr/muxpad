@@ -246,7 +246,7 @@ export class NodeStore {
    * For a remote pane this is the only trustworthy copy: every spec-building
    * site runs the path through `safeCwd`, which stats it HERE and substitutes
    * this machine's home when it is absent — turning a perfectly good
-   * /home/ohad/work into /Users/ohadpr and killing the pty on arrival.
+   * /home/owner/work into /Users/owner and killing the pty on arrival.
    */
   cwdForPane(paneId: string): string | null {
     const r = this.db.prepare('SELECT cwd FROM panes WHERE id = ?').get(paneId) as

@@ -98,7 +98,7 @@ describe('a relayed runner', () => {
         ch: 'runner',
         op: 'frame',
         paneId: 'P1',
-        frame: { t: 'hello', sid: 'sid-1', cwd: '/home/ohad/work' },
+        frame: { t: 'hello', sid: 'sid-1', cwd: '/home/owner/work' },
       }),
     );
 

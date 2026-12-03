@@ -16,7 +16,7 @@ describe('a link on a card reads as words', () => {
 
   it('walks left when the last segment identifies nothing', () => {
     // "43" is not a label. The segment before it is what makes it a thing.
-    expect(artifactLabel('https://github.com/ohadpr/muxpad/pull/43')).toBe('pull / 43');
+    expect(artifactLabel('https://github.com/acme/widgets/pull/43')).toBe('pull / 43');
     expect(artifactLabel('https://example.com/docs/api/v2')).toBe('api / v2');
     // …but only ONE step. Three segments is a path again, which is the thing
     // this function exists not to show.
