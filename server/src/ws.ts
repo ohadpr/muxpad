@@ -82,6 +82,7 @@ import { PaneStore } from './store/PaneStore.js';
 import { TabStore } from './store/TabStore.js';
 import { TabActivity } from './tab-activity.js';
 import { tabLifecycle } from './tab-clock.js';
+import { principalForNodeHeaders } from './team/identity.js';
 
 export interface WsServerHandle {
   close(): Promise<void>;
@@ -2124,6 +2125,15 @@ export function attachWsServer(deps: {
           return;
         }
       }
+    }
+    // ── TEAM SIGN-IN (team-muxpad M3) ─────────────────────────────────────
+    // The same resolution as the HTTP middleware (team/identity.ts). Only
+    // refuses in MUXPAD_AUTH_MODE=proxy; the principal is kept for the
+    // per-socket visibility filters (M4).
+    const upgradePrincipal = principalForNodeHeaders(req.headers, deps.db);
+    if (!upgradePrincipal && !isExempt(url.pathname)) {
+      refuseUpgrade(socket, 'unauthenticated');
+      return;
     }
     // App-level event stream. One socket per browser; receives JSON-encoded
     // MuxpadEvent frames for structural state changes (panes/tabs/workspaces).

@@ -1,0 +1,56 @@
+import { useEffect, useState } from 'react';
+import { req } from '../api';
+
+/** team-muxpad: who the server thinks this browser is (GET /api/me). */
+export interface TeamUser {
+  id: string;
+  email: string;
+  name: string | null;
+  role: 'member' | 'admin';
+}
+
+export interface Me {
+  mode: 'off' | 'proxy';
+  kind: 'user' | 'pane' | 'system' | null;
+  user: TeamUser | null;
+  admin: boolean;
+  signOutUrl: string | null;
+}
+
+let cached: Promise<Me> | null = null;
+
+/** One request per page load; identity does not change without a reload. */
+export function fetchMe(): Promise<Me> {
+  if (!cached) {
+    cached = req<Me>('/api/me').catch((e) => {
+      cached = null;
+      throw e;
+    });
+  }
+  return cached;
+}
+
+/** Test seam. */
+export function resetMeCache(): void {
+  cached = null;
+}
+
+export function useMe(): Me | null {
+  const [me, setMe] = useState<Me | null>(null);
+  useEffect(() => {
+    let live = true;
+    fetchMe()
+      .then((m) => live && setMe(m))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
+  return me;
+}
+
+/** How to name a person in the UI: their name, else the part before the @. */
+export function displayName(u: Pick<TeamUser, 'email' | 'name'> | null | undefined): string {
+  if (!u) return '';
+  return u.name?.trim() || u.email.split('@')[0] || u.email;
+}

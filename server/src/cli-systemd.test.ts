@@ -101,7 +101,7 @@ describe('muxpad service print', () => {
     const out = await run(env, ['service', 'print']);
     const [ptyd, server] = out.split('\n\n# Generated');
     expect(ptyd).toContain('Description=team-muxpad ptyd');
-    expect(ptyd).toContain(`ExecStart=`);
+    expect(ptyd).toContain('ExecStart=');
     expect(ptyd).toContain('/server/dist/ptyd/index.js');
     expect(ptyd).toContain(`Environment=MUXPAD_DATA_DIR=${join(home, '.muxpad')}`);
     expect(ptyd).toContain(`EnvironmentFile=-${join(home, '.config/muxpad/env')}`);

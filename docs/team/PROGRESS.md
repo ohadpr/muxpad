@@ -93,3 +93,49 @@ the VM: follow LINUX.md and record the result here.
 "one shared Linux account" decision and needs no root after the one-time
 `useradd`/linger); `KillMode=process` for the server mirrors the Mac, where a
 server restart leaves its detached helpers alone.
+
+---
+
+## M3 — Google sign-in behind Tailscale (auth proxy), users table
+
+**What changed**
+
+- `server/src/team/`: its own schema track (`team_schema_version`, so upstream
+  migrations can still be merged), a `users` table + `UserStore`, and
+  `identity.ts` — one resolver used by the HTTP middleware and the WebSocket
+  upgrade. Callers resolve to a **user** (email from oauth2-proxy's
+  `X-Forwarded-Email`, created on first sign-in, domain-checked, admins from
+  `MUXPAD_ADMINS`), a **pane** (CLI/agent inside a pane, proven by the existing
+  per-pane key), or **system** (install secret).
+- `MUXPAD_AUTH_MODE=proxy` refuses anything it cannot name (401 / upgrade
+  refused); health and the static shell stay open. Default `off` keeps upstream
+  behaviour exactly (every caller is `system`); `MUXPAD_DEV_USER` simulates a
+  person locally.
+- In proxy mode browsers no longer receive the install-secret cookie, and the
+  legacy cookie is never accepted as the install.
+- `GET /api/me`, `GET /api/users`, `PATCH /api/users/:id {role}` (admin only).
+- CLI: every `curl` to the daemon (not only `http_request`) now carries the
+  install key plus `x-muxpad-pane` / `x-muxpad-pane-key`, only when the URL is
+  the daemon's own.
+- Web: Settings → General shows "Signed in as …" and a Sign out link.
+- `docs/team/SETUP.md`: Google OAuth client, oauth2-proxy config + unit,
+  Tailscale Serve, env vars, what is trusted.
+
+**Verified**: `team/identity.test.ts` (12 cases: off/dev-user, 401 without
+identity, first-sign-in creation, header spellings, domain refusal, fail-closed
+with no domain, admin promotion, proxy secret, pane key, install key, legacy
+cookie refused, admin-only role change). Server unit project green (244 files).
+**Live run** of an isolated instance (`MUXPAD_DATA_DIR=/tmp/tm-inst`, port 7801,
+`MUXPAD_AUTH_MODE=proxy`): health 200, `/api/me` 401 without identity, 200 as
+`ana@trayo.ai`, 401 for `gmail.com`, `system` with the install key, app shell
+200 with no Set-Cookie, `/ws/events` upgrade refused without identity and
+accepted (101) with it, CLI with no key → 401. Instance torn down.
+
+**Untested**: real oauth2-proxy + Google + Tailscale Serve chain (needs the
+OAuth client); WebSocket proxying through oauth2-proxy (supported upstream, not
+exercised here).
+
+**Assumptions**: auth proxy = oauth2-proxy (the build order says "auth proxy");
+header trust on loopback is acceptable under the shared-account decision, with
+`MUXPAD_AUTH_PROXY_SECRET` as optional hardening; `MUXPAD_API_AUTH` (shared
+secret gate) is skipped when team auth is on, since it would refuse browsers.

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from '../api';
+import { AccountSection } from './AccountSection';
 
 import { type PushState, disablePush, enablePush, getPushState, sendTestPush } from '../lib/push';
 import {
@@ -136,6 +137,7 @@ export function SettingsMenu() {
                   <MachinesSettings />
                 </section>
                 <section hidden={section !== 'general'} aria-label="General settings">
+                  <AccountSection />
                   <ThemePicker chosen={themeInForce(settings)} />
                 </section>
                 <section hidden={section !== 'notifications'} aria-label="Notification settings">

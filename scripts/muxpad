@@ -728,6 +728,32 @@ api_key() {
   [ -r "$f" ] && tr -d '\n' < "$f" || true
 }
 
+# team-muxpad: EVERY curl aimed at this daemon carries the caller's identity,
+# not just the ones that go through http_request — about twenty verbs drive
+# curl directly (SSE, probes, 409-aware posts), and with team sign-in on a
+# call with no credential is a 401. Headers are added ONLY when a URL argument
+# is this daemon's own, so the install key never goes to a tunnel or a probe.
+curl() {
+  local base="${MUXPAD_API_URL%/}" a ours=0
+  if [ -n "$base" ]; then
+    for a in "$@"; do
+      case "$a" in "$base"/*|"$base") ours=1; break ;; esac
+    done
+  fi
+  if [ "$ours" = 1 ]; then
+    local -a extra=()
+    local k
+    k="$(api_key)"
+    [ -n "$k" ] && extra+=(-H "x-muxpad-key: $k")
+    if [ -n "${MUXPAD_PANE_ID:-}" ] && [ -n "${MUXPAD_PANE_KEY:-}" ]; then
+      extra+=(-H "x-muxpad-pane: $MUXPAD_PANE_ID" -H "x-muxpad-pane-key: $MUXPAD_PANE_KEY")
+    fi
+    command curl ${extra[@]+"${extra[@]}"} "$@"
+  else
+    command curl "$@"
+  fi
+}
+
 http_request() {
   require_api_url
   local method="$1"
@@ -737,11 +763,8 @@ http_request() {
   local tmp
   tmp="$(mktemp)"
   local status
-  local key
-  key="$(api_key)"
-  # ONE funnel for every CLI verb, which is why the credential goes in here
-  # and nowhere else. `x-muxpad-key` rather than Authorization so a future
-  # proxy in front of the daemon keeps its own auth header.
+  # `x-muxpad-key` rather than Authorization so a proxy in front of the
+  # daemon keeps its own auth header (added by the `curl` wrapper).
   #
   # An EMPTY array, expanded under `set -u` on the bash 3.2 that macOS ships,
   # is an "unbound variable" fatal — not an empty list. So every expansion
@@ -749,8 +772,9 @@ http_request() {
   # when the array is unset and the quoted elements when it is not. Found by
   # running the CLI immediately after writing it, which is the only reason
   # `muxpad` was broken for one command instead of for the next person.
+  # Credentials (install key + team pane identity) are added by the `curl`
+  # wrapper above for every request to this daemon.
   local -a auth=()
-  [ -n "$key" ] && auth=(-H "x-muxpad-key: $key")
   if [ -n "$body" ]; then
     status="$(curl -sS -o "$tmp" -w '%{http_code}' \
       -X "$method" \

@@ -4,6 +4,7 @@ import { serveStatic } from '@hono/node-server/serve-static';
 import { buildIdFromHtml } from '@muxpad/shared';
 import type { Context, Hono } from 'hono';
 import { COOKIE_NAME, apiCredential } from './api-auth.js';
+import { teamAuthConfig } from './team/identity.js';
 
 /**
  * Serving the built web bundle.
@@ -354,6 +355,9 @@ export function mountStaticWeb(app: Hono, webRoot: string): void {
  * credential and get itself refused.
  */
 function setBrowserCredential(c: Context): void {
+  // Team sign-in: a browser is a PERSON (the proxy names them). Handing it the
+  // install secret would let every browser act as the install itself.
+  if (teamAuthConfig().mode === 'proxy') return;
   const key = apiCredential();
   if (!key) return;
   const secure = new URL(c.req.url).protocol === 'https:' ? '; Secure' : '';

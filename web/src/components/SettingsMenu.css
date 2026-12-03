@@ -1131,3 +1131,16 @@
 .machines-error {
   color: var(--status-dead);
 }
+
+/* team-muxpad: the signed-in person, top of General. */
+.settings-account {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 14px;
+  font-size: 0.8125rem;
+}
+.settings-account p {
+  margin: 0;
+}

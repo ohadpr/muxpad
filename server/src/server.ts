@@ -54,6 +54,8 @@ import { WorkspaceStore } from './store/WorkspaceStore.js';
 import type { TabActivity } from './tab-activity.js';
 import { clockSnapshot } from './tab-clock.js';
 import { orderedTabsForWorkspace } from './tab-list.js';
+import { teamAuth, teamAuthConfig } from './team/identity.js';
+import { teamUserRoutes } from './team/routes.js';
 import type { VoiceSessionManager } from './voice/VoiceSessionManager.js';
 
 export interface AppDeps {
@@ -287,7 +289,14 @@ export function createApp(deps: AppDeps): Hono {
   // WOULD be refused so the flip can be decided from evidence instead of from
   // this comment.
   initApiAuth(resolved.dataDir);
-  if (authMode() !== 'off')
+  // TEAM SIGN-IN (team-muxpad M3). Resolves the caller — a person via the
+  // auth proxy, a pane via its key, or the install — for every route below,
+  // and in `MUXPAD_AUTH_MODE=proxy` refuses anyone it cannot name. It
+  // supersedes the shared-secret gate below, which would refuse browsers
+  // (team mode never hands them the install cookie). See team/identity.ts.
+  app.use('*', teamAuth({ db: resolved.db }));
+  app.route('/api', teamUserRoutes({ db: resolved.db }));
+  if (authMode() !== 'off' && teamAuthConfig().mode !== 'proxy')
     app.use(
       '*',
       apiAuth({
