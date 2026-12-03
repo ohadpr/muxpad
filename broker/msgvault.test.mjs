@@ -7,6 +7,8 @@ import {
   describeMsgvault,
   msgvaultArgv,
   ownerDraftAccount,
+  pickDraftAccount,
+  pickDraftSourceId,
   resolveCalendarAccount,
   validateMsgvault,
 } from './msgvault.mjs';
@@ -635,7 +637,14 @@ test('an agent cannot choose the mailbox or identity of a draft', () => {
     const args = msgvaultArgv(action, p, INSTALL).args;
     assert.ok(!args.includes('someone-else@example.com'), action);
     assert.ok(!args.includes('ceo@example.com'), action);
-    assert.ok(!args.some((x) => ['--from', '--source-id'].includes(x)), action);
+    assert.ok(!args.includes('--from'), action);
+    // `--source-id` MAY be present — config can name the draft source — but
+    // never with a value the agent supplied. Asserting the flag's absence was
+    // the wrong assertion: it would have passed on a machine with no
+    // `draftSourceId` and failed on the one that needs it, which is the
+    // opposite of what this test is for.
+    const given = args.indexOf('--source-id');
+    assert.ok(given === -1 || args[given + 1] !== '7', action);
     assert.ok(!JSON.stringify(p).includes('someone-else'), action);
   }
   const c = validateMsgvault('msgvault.draft-compose', sneaky);
@@ -757,4 +766,36 @@ test('a refusal that demands an identifier says where to get one', () => {
       `"Give the ${d}" demands an identifier without saying where to get one`,
     );
   }
+});
+
+/**
+ * ── THE MISMATCH THAT MADE COMPOSE LOOK LIKE A BROKEN FEATURE ───────────
+ *
+ * msgvault gates draft creation per source, in the owner's toml, as
+ * `[[gmail.drafts]]` with `source_id = N`. Compose named its destination by
+ * ADDRESS. So one decision was written in two vocabularies in two files, and
+ * when they disagreed msgvault answered `draft_disabled` — which reads as
+ * "drafting is off" and is indistinguishable from the grant never having
+ * been added. `draft-reply` kept working throughout, because it passes no
+ * destination at all and inherits the parent's source.
+ *
+ * These pin the half that is ours: when config names the source, the argv
+ * carries that integer and nothing else, and the dialog says which source.
+ */
+test('compose aims at the source id the drafts grant is keyed by, when config names one', () => {
+  assert.equal(pickDraftSourceId({ draftSourceId: 3 }), 3);
+  // Only an integer. A string is what a hand-edited JSON most easily
+  // produces, and silently falling back to the address is how this was
+  // invisible the first time.
+  for (const bad of ['3', 3.5, 0, -1, null, undefined, 1e9, {}])
+    assert.equal(pickDraftSourceId({ draftSourceId: bad }), null, String(bad));
+});
+
+test('the address is the fallback, not the preference', () => {
+  assert.equal(pickDraftAccount({ draftAccount: 'real@mailbox.test' }), 'real@mailbox.test');
+  // An install that configures nothing still composes somewhere nameable
+  // rather than throwing — and that somewhere is the public placeholder, so
+  // a missing config is loud at msgvault rather than silent here.
+  assert.equal(pickDraftAccount(null), OWNER_DRAFT_ACCOUNT);
+  assert.equal(pickDraftAccount({ draftAccount: 'not an address' }), OWNER_DRAFT_ACCOUNT);
 });

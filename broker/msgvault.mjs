@@ -87,19 +87,83 @@ const OWNER_DRAFT_ACCOUNT_FALLBACK = 'me@example.com';
  * place `defaultCalendar` already does, so the repo is now installable
  * verbatim and the owner's mailbox lives in config where it belongs.
  */
-export function ownerDraftAccount() {
+/**
+ * ── ONE READER FOR THE OWNER'S CONFIG, AND PURE PICKERS OVER IT ─────────
+ *
+ * The path was spelled out in four places, each with its own try/catch, and
+ * every value it yields was therefore UNTESTABLE: the file is root-owned, so
+ * a test can only exercise these by having the real machine's config happen
+ * to say the right thing. That is how `draftSourceId` would have shipped
+ * unverified, and it is the same shape of gap that let compose aim at the
+ * wrong mailbox in the first place.
+ *
+ * So reading is one function, and every decision made from what it read is a
+ * pure function of a plain object. No env override: this process runs as
+ * root, and a variable that re-points its config is not a test seam worth
+ * having.
+ */
+const INTEGRATIONS = '/Library/muxpad/integrations.json';
+function integrations() {
   try {
-    const d = JSON.parse(readFileSync('/Library/muxpad/integrations.json', 'utf8'))?.msgvault;
-    const v = d?.draftAccount;
-    return typeof v === 'string' && CAL_ACCOUNT.test(v) ? v : OWNER_DRAFT_ACCOUNT_FALLBACK;
+    return JSON.parse(readFileSync(INTEGRATIONS, 'utf8'))?.msgvault ?? null;
   } catch {
-    return OWNER_DRAFT_ACCOUNT_FALLBACK;
+    return null;
   }
+}
+
+/** The mailbox a NEW email is composed into, named by address. */
+export function pickDraftAccount(cfg) {
+  const v = cfg?.draftAccount;
+  return typeof v === 'string' && CAL_ACCOUNT.test(v) ? v : OWNER_DRAFT_ACCOUNT_FALLBACK;
+}
+
+/** The mail source a NEW email is composed into, named by the id the
+ *  `[[gmail.drafts]]` grant is keyed by. `null` means none is configured. */
+export function pickDraftSourceId(cfg) {
+  const v = cfg?.draftSourceId;
+  return Number.isInteger(v) && v > 0 && v < 1e6 ? v : null;
+}
+
+export function ownerDraftAccount() {
+  return pickDraftAccount(integrations());
 }
 
 /** @deprecated Read {@link ownerDraftAccount} instead; kept so an older
  *  caller cannot silently compose into the placeholder. */
 export const OWNER_DRAFT_ACCOUNT = OWNER_DRAFT_ACCOUNT_FALLBACK;
+
+/**
+ * ── THE SOURCE ID, WHICH IS THE THING THE GRANT IS ACTUALLY KEYED BY ────
+ *
+ * This exists because naming the mailbox by ADDRESS could not be made to
+ * work, and the failure was silent in the one way that matters.
+ *
+ * msgvault gates draft creation per source, in config, as
+ * `[[gmail.drafts]]` with `source_id = N` and `enabled = true`. The grant is
+ * a NUMBER. Compose named the mailbox by address instead, so the two halves
+ * of one decision were written in two different vocabularies, in two files,
+ * by two people (the owner edits the toml; the broker is installed from
+ * here) — and nothing anywhere checked that they referred to the same
+ * mailbox. When they did not, msgvault answered `draft_disabled`, which
+ * reads as "drafting is off" and is indistinguishable from the grant never
+ * having been added. Measured: the grant was enabled on `source_id = 1`
+ * while the installed broker composed into a hardcoded address, and compose
+ * failed for days while `draft-reply` worked — because a reply passes NO
+ * destination and inherits the parent message's source, so it rode the
+ * grant that existed.
+ *
+ * So the destination is now the same integer the grant is, when config says
+ * one. `--source-id` is exact; `--account` is a match against a display
+ * string. The address path stays as the fallback so an install that only
+ * sets `draftAccount` keeps working.
+ *
+ * NEITHER IS AN AGENT'S TO SET. Both come from root-owned config, and the
+ * argv gate refuses `--source-id`, `--account` and `--from` from a caller
+ * for the same reason it always did.
+ */
+export function ownerDraftSourceId() {
+  return pickDraftSourceId(integrations());
+}
 
 /**
  * A DELIBERATE REFUSAL, tagged so it can be repeated to the caller.
@@ -207,13 +271,8 @@ const CAL_WHEN = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2})?([.+-][\d:.]+|Z)?)?$/;
  * up, so the only correct next move is to ask the owner.
  */
 function configuredCalendar() {
-  try {
-    const d = JSON.parse(readFileSync('/Library/muxpad/integrations.json', 'utf8'))?.msgvault;
-    const v = d?.defaultCalendar;
-    return typeof v === 'string' && CAL_ACCOUNT.test(v) ? v : null;
-  } catch {
-    return null;
-  }
+  const v = integrations()?.defaultCalendar;
+  return typeof v === 'string' && CAL_ACCOUNT.test(v) ? v : null;
 }
 
 /** `local@host`, optionally followed by `/<calendar-id>` -- no whitespace in
@@ -494,11 +553,18 @@ const SPEC = {
    * of the three is ever taken from an agent: which identity a mail appears
    * to come from is the owner's choice.
    *
-   * BAD NEWS, measured rather than hoped: msgvault composes only into an IMAP
-   * source ("draft-compose requires an IMAP source", in the installed binary),
-   * and me@example.com is a Gmail source. So today this yields msgvault's own
-   * `draft_disabled`, now aimed at the right mailbox, until that mailbox is
-   * also added over IMAP with an `[[imap.drafts]]` grant.
+   * WHICH MAILBOX, EXACTLY: see {@link ownerDraftSourceId}. Preferring the
+   * source ID over the address is not a style choice — the `[[gmail.drafts]]`
+   * grant is keyed by that integer, and naming the mailbox any other way is
+   * how this verb came to answer `draft_disabled` while `draft-reply`, which
+   * names no destination at all, wrote real drafts into the same archive.
+   *
+   * The binary also carries "draft-compose requires an IMAP source", and an
+   * earlier note here read that string as the whole explanation. It is not:
+   * that is a different refusal with a different message, and it was never
+   * the one being returned. Whatever the archive answers is passed back
+   * verbatim, which is the only honest thing to do with a refusal we do not
+   * own.
    */
   /**
    * ── A CALENDAR EVENT, AND THE ONE LINE THAT KEEPS IT A DRAFT-SHAPED ACT ─
@@ -675,18 +741,19 @@ const SPEC = {
       // The mailbox is the BROKER's, never the payload's: an `account` an
       // agent sent is not read. It rides in the payload only so the dialog
       // shows it and the fingerprint binds it.
+      const sourceId = ownerDraftSourceId();
       return {
         to: to.map(String),
         subject: p.subject,
         body: p.body,
-        account: ownerDraftAccount(),
+        sourceId,
+        account: sourceId ? null : ownerDraftAccount(),
       };
     },
     argv: (p) => [
       'draft-compose',
       '--json',
-      '--account',
-      p.account,
+      ...(p.sourceId ? ['--source-id', String(p.sourceId)] : ['--account', p.account]),
       '--subject',
       p.subject,
       '--body',
@@ -694,7 +761,9 @@ const SPEC = {
       ...p.to.flatMap((a) => ['--to', a]),
     ],
     describe: (p) =>
-      `draft a NEW email to ${p.to.join(', ')} — "${p.subject}" — in the ${p.account} mailbox`,
+      `draft a NEW email to ${p.to.join(', ')} — "${p.subject}" — in ${
+        p.sourceId ? `mail source ${p.sourceId}` : `the ${p.account} mailbox`
+      }`,
   },
   'msgvault.draft-get': {
     validate: (p) =>
@@ -749,12 +818,8 @@ const SPEC = {
  */
 const helpCache = new Map();
 function declaredBinary() {
-  try {
-    const d = JSON.parse(readFileSync('/Library/muxpad/integrations.json', 'utf8'))?.msgvault;
-    return typeof d?.binary === 'string' ? d.binary : null;
-  } catch {
-    return null;
-  }
+  const v = integrations()?.binary;
+  return typeof v === 'string' ? v : null;
 }
 export function msgvaultHelp(command) {
   if (helpCache.has(command)) return helpCache.get(command);
