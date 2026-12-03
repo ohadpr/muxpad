@@ -559,12 +559,28 @@ const SPEC = {
    * how this verb came to answer `draft_disabled` while `draft-reply`, which
    * names no destination at all, wrote real drafts into the same archive.
    *
-   * The binary also carries "draft-compose requires an IMAP source", and an
-   * earlier note here read that string as the whole explanation. It is not:
-   * that is a different refusal with a different message, and it was never
-   * the one being returned. Whatever the archive answers is passed back
-   * verbatim, which is the only honest thing to do with a refusal we do not
-   * own.
+   * ── AND IT STILL CANNOT WORK, ON THIS ARCHIVE, FOR A FLAT REASON ─────
+   *
+   * MEASURED 2026-12-03 against msgvault v0.23.0, run directly as the
+   * service account with the agent layer out of the way:
+   *
+   *   [[gmail.drafts]] source_id=1 enabled=true
+   *   source 1 = me@ohad.com, type gmail, 326,067 messages
+   *   draft-compose --source-id 1 …  →  Error: draft_disabled
+   *
+   * So the grant is present, enabled, and on the right source, and compose is
+   * refused anyway. The binary's own strings say why: "draft-compose requires
+   * an IMAP source", beside "gmail draft replies must use the parent source".
+   * A Gmail source can write a draft only as a REPLY; a new message needs an
+   * IMAP source, and this archive has none. `draft_disabled` is the API code
+   * that refusal arrives as.
+   *
+   * This verb therefore raises a dialog and then fails, today. It stays
+   * anyway, because the refusal is now msgvault's own words rather than an
+   * argument error from three layers up, and because the capability appears
+   * the moment the same mailbox is added over IMAP with an `[[imap.drafts]]`
+   * grant — at which point {@link ownerDraftSourceId} is what tells the two
+   * `me@ohad.com` sources apart, since `--account` could not.
    */
   /**
    * ── A CALENDAR EVENT, AND THE ONE LINE THAT KEEPS IT A DRAFT-SHAPED ACT ─
