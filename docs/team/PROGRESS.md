@@ -56,3 +56,40 @@ tests green; shared 332 green; web suite (see commit). Leftover grep:
 
 **Assumptions**: upstream history is kept (no history rewrite) — the earlier
 anonymisation commits already removed owner identifiers from it.
+
+---
+
+## M2 — Linux systemd packaging (main server + ptyd)
+
+**What changed**
+
+- `scripts/muxpad service install|print|status|uninstall` renders two systemd
+  **user** units for the shared account (`muxpad-ptyd.service`,
+  `muxpad.service`), writes a commented `~/.config/muxpad/env` template (mode
+  600, never overwritten), enables both and turns on lingering. The server unit
+  `Wants=` ptyd (not `Requires=`), so a deploy restarts the server without
+  killing panes. Units capture the installer's `PATH` so agents find
+  `node`/`claude`; bind `127.0.0.1:7777` unless the env file says otherwise.
+- `muxpad status|start|stop|restart` detect the units on Linux and route
+  through `systemctl --user` (the launchd code path, generalised via
+  `svc_kickstart/svc_bootout/svc_restart`). Same isolation rule as launchd:
+  only the default data dir consults the service manager; isolated instances
+  keep using pid files.
+- `docs/team/LINUX.md`: packages, shared account, install, upgrade, logs.
+
+**Verified (on macOS)**: `server/src/cli-systemd.test.ts` runs the real CLI with
+`uname`/`systemctl` stubbed to a Linux host — status asks systemd for the
+default install only, restart touches `muxpad.service` and never ptyd,
+`service install` refuses an isolated data dir, and the rendered units have the
+expected `Wants=`/`KillMode`/paths. `cli-launchd-isolation.test.ts` still green.
+
+**Untested**: everything that needs a real Linux box — systemd accepting the
+units (`systemd-analyze --user verify`), `loginctl enable-linger`, the
+`ExecStartPost` socket wait, node-pty compiling on the VM, Playwright's
+Chromium deps, and a full boot of server + web on Linux. First thing to do on
+the VM: follow LINUX.md and record the result here.
+
+**Assumptions**: user units under one shared `muxpad` account (matches the
+"one shared Linux account" decision and needs no root after the one-time
+`useradd`/linger); `KillMode=process` for the server mirrors the Mac, where a
+server restart leaves its detached helpers alone.

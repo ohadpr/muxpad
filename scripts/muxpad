@@ -133,15 +133,69 @@ LAUNCHD_PTYD="dev.muxpad.ptyd"
 # writes them under its own data dir) and the pid-file path below is correct
 # for it in every verb. Trailing slashes stripped because `MUXPAD_DATA_DIR`
 # comes from humans and from shell completion.
+#
+# ── SYSTEMD ON LINUX (team-muxpad) ─────────────────────────────────────────
+# On a Linux host the same two jobs are systemd USER units installed by
+# `muxpad service install` (docs/team/LINUX.md): muxpad.service and
+# muxpad-ptyd.service. The labels below are mapped onto them, so every verb
+# that asks "is launchd running this?" gets the systemd answer instead, with
+# the same rule: only the default install consults the service manager.
+IS_LINUX=0
+[ "$(uname -s)" = "Linux" ] && IS_LINUX=1
+systemd_unit_for() {
+  case "$1" in
+    "$LAUNCHD_MAIN") echo "muxpad.service" ;;
+    "$LAUNCHD_PTYD") echo "muxpad-ptyd.service" ;;
+    *) echo "$1" ;;
+  esac
+}
+
 launchd_loaded() {
   [ "$IS_DEFAULT_INSTALL" = "1" ] || return 1
+  if [ "$IS_LINUX" = "1" ]; then
+    command -v systemctl >/dev/null 2>&1 || return 1
+    local u
+    u="$(systemd_unit_for "$1")"
+    [ "$(systemctl --user show -p LoadState --value "$u" 2>/dev/null)" = "loaded" ]
+    return
+  fi
   launchctl print "gui/$UID/$1" >/dev/null 2>&1
+}
+
+# Start / stop / restart one job through whichever service manager owns it.
+svc_kickstart() {
+  if [ "$IS_LINUX" = "1" ]; then
+    systemctl --user start "$(systemd_unit_for "$1")"
+  else
+    launchctl kickstart "gui/$UID/$1"
+  fi
+}
+svc_bootout() {
+  if [ "$IS_LINUX" = "1" ]; then
+    systemctl --user stop "$(systemd_unit_for "$1")"
+  else
+    launchctl bootout "gui/$UID/$1"
+  fi
+}
+svc_restart() {
+  if [ "$IS_LINUX" = "1" ]; then
+    systemctl --user restart "$(systemd_unit_for "$1")"
+  else
+    launchctl kickstart -k "gui/$UID/$1"
+  fi
 }
 
 # Echo the job's pid; empty when the job isn't loaded or isn't running — and
 # always empty for an isolated instance, which launchd has never heard of.
 launchd_pid() {
   [ "$IS_DEFAULT_INSTALL" = "1" ] || return 0
+  if [ "$IS_LINUX" = "1" ]; then
+    command -v systemctl >/dev/null 2>&1 || return 0
+    local p
+    p="$(systemctl --user show -p MainPID --value "$(systemd_unit_for "$1")" 2>/dev/null)"
+    [ -n "$p" ] && [ "$p" != "0" ] && echo "$p"
+    return 0
+  fi
   launchctl print "gui/$UID/$1" 2>/dev/null |
     awk -F'= ' '/^[[:space:]]*pid = /{gsub(/[^0-9]/, "", $2); print $2; exit}'
 }
@@ -259,9 +313,9 @@ cmd_start() {
   # Loaded-but-stopped launchd jobs: hand the start back to launchd instead of
   # spawning a rival copy it doesn't supervise.
   if launchd_loaded "$LAUNCHD_MAIN"; then
-    echo "launchd-managed — kickstarting the jobs"
-    launchd_loaded "$LAUNCHD_PTYD" && launchctl kickstart "gui/$UID/$LAUNCHD_PTYD" >/dev/null 2>&1 || true
-    launchctl kickstart "gui/$UID/$LAUNCHD_MAIN" >/dev/null 2>&1 || true
+    echo "service-managed (launchd/systemd) — starting the jobs"
+    launchd_loaded "$LAUNCHD_PTYD" && svc_kickstart "$LAUNCHD_PTYD" >/dev/null 2>&1 || true
+    svc_kickstart "$LAUNCHD_MAIN" >/dev/null 2>&1 || true
     sleep 0.6
     cmd_status
     return
@@ -418,10 +472,10 @@ cmd_stop() {
   # via the bootstrap below) or the next login.
   if launchd_loaded "$LAUNCHD_MAIN"; then
     echo "muxpad: launchd job $LAUNCHD_MAIN — booting out"
-    launchctl bootout "gui/$UID/$LAUNCHD_MAIN" 2>/dev/null || true
+    svc_bootout "$LAUNCHD_MAIN" 2>/dev/null || true
     if [ "$stop_all" = "1" ] && launchd_loaded "$LAUNCHD_PTYD"; then
       echo "ptyd: launchd job $LAUNCHD_PTYD — booting out (this kills every chat and terminal)"
-      launchctl bootout "gui/$UID/$LAUNCHD_PTYD" 2>/dev/null || true
+      svc_bootout "$LAUNCHD_PTYD" 2>/dev/null || true
       [ -S "$PTYD_SOCKET" ] && rm -f "$PTYD_SOCKET"
     elif is_ptyd_running; then
       echo "ptyd: still running (PID $(running_pid "$LAUNCHD_PTYD" "$PID_FILE_PTYD")) — use 'muxpad stop --all' to stop it too"
@@ -458,10 +512,10 @@ cmd_restart() {
   if launchd_loaded "$LAUNCHD_MAIN"; then
     if [ "$restart_all" = "1" ] && launchd_loaded "$LAUNCHD_PTYD"; then
       echo "restarting $LAUNCHD_PTYD (kills every chat and terminal)"
-      launchctl kickstart -k "gui/$UID/$LAUNCHD_PTYD" >/dev/null
+      svc_restart "$LAUNCHD_PTYD" >/dev/null
     fi
     echo "restarting $LAUNCHD_MAIN"
-    launchctl kickstart -k "gui/$UID/$LAUNCHD_MAIN" >/dev/null
+    svc_restart "$LAUNCHD_MAIN" >/dev/null
     sleep 0.6
     cmd_status
     return
@@ -484,7 +538,10 @@ cmd_status() {
     url="$(grep -oE 'http://[^[:space:]]+' "$LOG_FILE" 2>/dev/null | tail -1 || true)"
     echo "muxpad:"
     echo "  running (PID $pid)"
-    launchd_loaded "$LAUNCHD_MAIN" && echo "  owner: launchd ($LAUNCHD_MAIN, KeepAlive)"
+    if launchd_loaded "$LAUNCHD_MAIN"; then
+      if [ "$IS_LINUX" = "1" ]; then echo "  owner: systemd ($(systemd_unit_for "$LAUNCHD_MAIN"), --user)"
+      else echo "  owner: launchd ($LAUNCHD_MAIN, KeepAlive)"; fi
+    fi
     [ -n "$url" ] && echo "  url:  $url"
     echo "  log:  $LOG_FILE"
     echo "  data: $DATA_DIR"
@@ -538,7 +595,10 @@ cmd_status() {
     pid="$(running_pid "$LAUNCHD_PTYD" "$PID_FILE_PTYD")"
     echo "ptyd:"
     echo "  running (PID $pid)"
-    launchd_loaded "$LAUNCHD_PTYD" && echo "  owner:  launchd ($LAUNCHD_PTYD, KeepAlive)"
+    if launchd_loaded "$LAUNCHD_PTYD"; then
+      if [ "$IS_LINUX" = "1" ]; then echo "  owner:  systemd ($(systemd_unit_for "$LAUNCHD_PTYD"), --user)"
+      else echo "  owner:  launchd ($LAUNCHD_PTYD, KeepAlive)"; fi
+    fi
     echo "  socket: $PTYD_SOCKET"
     echo "  log:    $LOG_FILE_PTYD"
   else
@@ -4944,9 +5004,201 @@ cmd_agent_hook() {
   exit 0
 }
 
+# ─── service (Linux systemd units for the main server + ptyd) ──────────────
+#
+# team-muxpad runs on a shared Linux VM. `muxpad service install` writes two
+# systemd USER units for the account that runs it and enables lingering, so
+# both survive logout and reboot:
+#
+#   muxpad-ptyd.service  owns every pane's pty. Restarting it kills every chat
+#                        and terminal, so nothing restarts it implicitly.
+#   muxpad.service       the HTTP/WS server. Wants= (not Requires=) ptyd, so a
+#                        server restart or crash never touches the panes.
+#
+# Configuration lives in an EnvironmentFile (default ~/.config/muxpad/env,
+# see docs/team/LINUX.md); `install` writes a commented template the first
+# time and never overwrites it. The units bind whatever MUXPAD_HOST says —
+# 127.0.0.1 by default, with Tailscale Serve / the auth proxy in front.
+service_env_file() { echo "${MUXPAD_SERVICE_ENV:-$HOME/.config/muxpad/env}"; }
+
+service_render_units() {
+  local dir="$1" nodebin="$2" envfile="$3"
+  cat > "$dir/muxpad-ptyd.service" <<EOF
+# Generated by \`muxpad service install\` — re-run it to regenerate.
+[Unit]
+Description=team-muxpad ptyd (owns every pane's pty; restarting it kills every chat and terminal)
+After=network-online.target
+
+[Service]
+Type=simple
+Environment=MUXPAD_DATA_DIR=$DATA_DIR
+Environment=MUXPAD_PTYD_SOCKET=$PTYD_SOCKET
+Environment=MUXPAD_HOST=127.0.0.1
+Environment=MUXPAD_PORT=7777
+# Every pane (and so every agent) inherits this PATH: systemd's default has no
+# node, pnpm, claude or ~/.local/bin. Captured from the shell that ran install.
+Environment="PATH=$PATH"
+Environment=LANG=C.UTF-8
+EnvironmentFile=-$envfile
+WorkingDirectory=$ROOT
+# A socket left by a crashed ptyd blocks bind(); this unit is only starting
+# when no ptyd is running, so the file is stale by definition.
+ExecStartPre=/bin/rm -f $PTYD_SOCKET
+ExecStart=$nodebin $ROOT/server/dist/ptyd/index.js
+# Ready = the socket exists. The server dials it on boot.
+ExecStartPost=/bin/sh -c 'i=0; while [ \$i -lt 100 ]; do [ -S "$PTYD_SOCKET" ] && exit 0; i=\$((i+1)); sleep 0.1; done; echo "ptyd socket never appeared" >&2; exit 1'
+Restart=on-failure
+RestartSec=2
+# Panes are children of ptyd; let them get SIGHUP from their pty, not SIGKILL.
+KillMode=mixed
+TimeoutStopSec=15
+LimitNOFILE=65536
+
+[Install]
+WantedBy=default.target
+EOF
+  cat > "$dir/muxpad.service" <<EOF
+# Generated by \`muxpad service install\` — re-run it to regenerate.
+[Unit]
+Description=team-muxpad server (HTTP + WebSocket; restarting it never kills a pane)
+After=network-online.target muxpad-ptyd.service
+Wants=muxpad-ptyd.service
+
+[Service]
+Type=simple
+Environment=MUXPAD_DATA_DIR=$DATA_DIR
+Environment=MUXPAD_PTYD_SOCKET=$PTYD_SOCKET
+Environment=MUXPAD_HOST=127.0.0.1
+Environment=MUXPAD_PORT=7777
+Environment=NODE_ENV=production
+Environment="PATH=$PATH"
+Environment=LANG=C.UTF-8
+EnvironmentFile=-$envfile
+WorkingDirectory=$ROOT
+ExecStart=$nodebin $ROOT/server/dist/index.js
+Restart=always
+RestartSec=2
+# Only the server process itself is signalled on stop/restart. Anything it
+# started in its own session (tunnels, detached helpers) is left alone, the
+# same as \`muxpad restart\` on a Mac.
+KillMode=process
+TimeoutStopSec=20
+LimitNOFILE=65536
+
+[Install]
+WantedBy=default.target
+EOF
+}
+
+service_env_template() {
+  cat <<'EOF'
+# team-muxpad environment — read by muxpad.service and muxpad-ptyd.service.
+# Restart muxpad.service after editing (ptyd only needs a restart for
+# MUXPAD_HOST/MUXPAD_PORT, and that kills every pane — pick the moment).
+# Every variable is documented in docs/team/SETUP.md and docs/configuration.md.
+
+# Bind loopback; Tailscale Serve (or the auth proxy) is the only front door.
+#MUXPAD_HOST=127.0.0.1
+#MUXPAD_PORT=7777
+
+# Google sign-in behind Tailscale (milestone 3; docs/team/SETUP.md)
+#MUXPAD_AUTH_MODE=proxy
+#MUXPAD_AUTH_ALLOWED_DOMAIN=trayo.ai
+#MUXPAD_ADMINS=alice@trayo.ai,bob@trayo.ai
+
+# Slack bot + GitHub App (milestone 5; docs/team/SETUP.md)
+#MUXPAD_SLACK_BOT_TOKEN=
+#MUXPAD_GITHUB_APP_ID=
+#MUXPAD_GITHUB_APP_PRIVATE_KEY_FILE=
+#MUXPAD_GITHUB_APP_INSTALLATION_ID=
+
+# Publishing on a Trayo-owned domain (milestone 6)
+#MUXPAD_PUBLIC_BASE_URL=https://pub.example.trayo.ai
+EOF
+}
+
+cmd_service() {
+  local sub="${1:-}"
+  # `print` only renders text, so it works anywhere (and is what the tests run).
+  if [ "$sub" != "print" ] && [ "$(uname -s)" != "Linux" ]; then
+    echo "muxpad service: systemd units are for Linux hosts; on macOS see docs/launchd.md" >&2
+    exit 1
+  fi
+  if [ "$sub" != "print" ] && [ "$IS_DEFAULT_INSTALL" != "1" ]; then
+    echo "muxpad service: refusing — MUXPAD_DATA_DIR points at an isolated instance ($DATA_DIR)." >&2
+    echo "  Units are for the default install only; isolated instances use 'muxpad start'." >&2
+    exit 1
+  fi
+  local unitdir="$HOME/.config/systemd/user"
+  local envfile
+  envfile="$(service_env_file)"
+  case "$sub" in
+    install)
+      if [ ! -f "$ROOT/server/dist/index.js" ] || [ ! -f "$ROOT/server/dist/ptyd/index.js" ]; then
+        echo "muxpad service install: build first — (cd $ROOT && pnpm install && pnpm build)" >&2
+        exit 1
+      fi
+      if is_running || is_ptyd_running; then
+        if ! launchd_loaded "$LAUNCHD_MAIN"; then
+          echo "muxpad service install: a hand-started muxpad is running; 'muxpad stop --all' first" >&2
+          echo "  (that kills every pane — pick the moment)" >&2
+          exit 1
+        fi
+      fi
+      local nodebin
+      nodebin="$(command -v node)"
+      mkdir -p "$unitdir" "$(dirname "$envfile")"
+      service_render_units "$unitdir" "$nodebin" "$envfile"
+      if [ ! -f "$envfile" ]; then
+        service_env_template > "$envfile"
+        chmod 600 "$envfile"
+        echo "wrote $envfile (edit it, then: systemctl --user restart muxpad)"
+      fi
+      systemctl --user daemon-reload
+      systemctl --user enable muxpad-ptyd.service muxpad.service
+      # Without lingering a user service dies at logout and never comes back
+      # after a reboot — which is precisely the machine this is for.
+      loginctl enable-linger "$USER" >/dev/null 2>&1 \
+        || echo "warning: 'loginctl enable-linger $USER' failed — ask an admin to run it with sudo" >&2
+      systemctl --user start muxpad-ptyd.service muxpad.service
+      printf '%s✓%s muxpad-ptyd.service + muxpad.service enabled\n' "$C_GREEN" "$C_RESET"
+      printf '  %sjournalctl --user -u muxpad -u muxpad-ptyd -f%s\n' "$C_DIM" "$C_RESET"
+      ;;
+    uninstall)
+      systemctl --user disable --now muxpad.service 2>/dev/null || true
+      echo "muxpad.service stopped and disabled."
+      echo "muxpad-ptyd.service is left running (stopping it kills every pane):"
+      echo "  systemctl --user disable --now muxpad-ptyd.service"
+      echo "Unit files remain in $unitdir; delete them by hand when you are sure."
+      ;;
+    print)
+      local tmp
+      tmp="$(mktemp -d)"
+      service_render_units "$tmp" "$(command -v node || echo /usr/bin/node)" "$envfile"
+      cat "$tmp/muxpad-ptyd.service"
+      echo
+      cat "$tmp/muxpad.service"
+      rm -rf "$tmp"
+      ;;
+    status)
+      systemctl --user --no-pager status muxpad.service muxpad-ptyd.service
+      ;;
+    *)
+      cat >&2 <<'EOF'
+usage:
+  muxpad service install     write + enable systemd user units (Linux), enable linger
+  muxpad service print       show the units that install would write
+  muxpad service status      systemctl status for both units
+  muxpad service uninstall   stop + disable the server unit (ptyd is left running)
+EOF
+      exit 1
+      ;;
+  esac
+}
+
 usage() {
   cat <<'USAGE' >&2
-muxpad — a personal multi-workspace terminal-and-browser mosaic.
+muxpad — a team multi-workspace terminal-and-browser mosaic (team-muxpad).
 
 structure:
   workspace   top-level container; its sidebar lists tabs
@@ -4971,6 +5223,7 @@ daemon control:
   restart [--all]                    restart main server (and ptyd with --all)
   status                             show running state of both processes
   logs [--ptyd|--all]                tail server log (or ptyd / both)
+  service install|print|status|uninstall   systemd user units (Linux hosts)
 
 HTTP CLI (requires the daemon; defaults read from MUXPAD_*_ID env):
   workspace new [--name=<name>]
@@ -5379,6 +5632,7 @@ case "$VERB" in
   pay) node "$ROOT/scripts/browser-pay.mjs" "${ARGS[@]:1}" ;;
   embed) cmd_embed "${ARGS[@]:1}" ;;
   node) cmd_node "${ARGS[@]:1}" ;;
+  service) cmd_service "${ARGS[@]:1}" ;;
   _agent-hook) cmd_agent_hook ;;
   # Internal: print which tailscale binary this script would use, or nothing.
   # The only seam onto find_tailscale, so tailscale-bin.test.ts can check the
