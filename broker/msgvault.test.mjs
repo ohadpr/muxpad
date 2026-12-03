@@ -479,7 +479,7 @@ test('a duration now covers drafts, and the write set names every write', () => 
  * remains something the owner does themselves.
  */
 const EVENT = {
-  account: 'ohad@example.com',
+  account: 'owner@example.com',
   summary: "Avery's 9th Birthday Party",
   start: '2026-11-29T13:30',
   end: '2026-11-29T15:00',
@@ -495,7 +495,7 @@ test('a calendar event is created with no guests and no reminders', () => {
     'primary',
     '--json',
     '--account',
-    'ohad@example.com',
+    'owner@example.com',
     '--summary',
     "Avery's 9th Birthday Party",
     '--from',
