@@ -1346,6 +1346,33 @@
      whole time, and the hairline was a weaker copy of it drawn in a place that
      could not hold the geometry. */
 }
+/* ── A PINNED ROW THAT IS ALSO SELECTED HAS A FLAT LEFT EDGE ─────────────
+   Reported as "pinned chat intersects with active chat", with the picture:
+   the accent spine crossing the pill's rounded left corners — outside the
+   fill at the top and bottom of the row, inside it in the middle. Two
+   crossings per row, which is what "intersects" looks like.
+
+   It is the collision of two earlier decisions, each right on its own. The
+   bar used to be inset 5px top and bottom, which cleared the radius-6
+   curves; the insets were then zeroed so a RUN of pinned rows reads as one
+   unbroken line rather than a capsule per row ("notice how on mobile the
+   chat list shows the pinned chats indicator as one continuous line — I
+   think that's nice"). With the insets gone, nothing keeps the straight bar
+   off the curve.
+
+   Restoring the insets would break the line at the one row you are looking
+   at. Moving the bar back into the gutter is what two earlier attempts
+   failed at, for the reasons recorded on .navtree-pin-edge. So the PILL
+   gives way: no left radius while the row is pinned, and the spine lies
+   flush along a flat edge.
+
+   Only the LEFT corners, and only when pinned — the right side is the one
+   that joins the pane and keeps its shape, and an unpinned selected row is
+   untouched. */
+.navtree-tab-row[data-active="true"][data-pinned="true"] {
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+}
 /* The funnel. Two concave fillets above and below the tab's right end, so the
    pane's surface flares INTO the row instead of meeting it at a corner — the
    browser-tab shape, turned on its side.
