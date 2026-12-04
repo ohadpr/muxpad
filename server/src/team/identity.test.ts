@@ -8,7 +8,7 @@ import { __resetPaneKeys, initPaneKeys, paneKeyFor } from '../pane-key.js';
 import { openDb } from '../store/db.js';
 import { emailAllowed, teamAuth, teamAuthConfig } from './identity.js';
 import { teamUserRoutes } from './routes.js';
-import { TEST_PROXY_SECRET } from './test-support.js';
+import { TEST_PROXY_SECRET, seedPane } from './test-support.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'muxpad-team-auth-'));
 beforeAll(() => {
@@ -123,13 +123,14 @@ describe('auth proxy (Google via oauth2-proxy)', () => {
 
   it('names a pane from its key, and the install from its secret', async () => {
     proxy();
-    const { a } = app();
+    const { a, db } = app();
+    const id = await seedPane(db);
     const pane = await me(a, {
-      'x-muxpad-pane': '01PANE',
-      'x-muxpad-pane-key': paneKeyFor('01PANE') as string,
+      'x-muxpad-pane': id,
+      'x-muxpad-pane-key': paneKeyFor(id) as string,
     });
     expect(pane.body.kind).toBe('pane');
-    const bad = await me(a, { 'x-muxpad-pane': '01PANE', 'x-muxpad-pane-key': 'nope' });
+    const bad = await me(a, { 'x-muxpad-pane': id, 'x-muxpad-pane-key': 'nope' });
     expect(bad.status).toBe(401);
     const sys = await me(a, { 'x-muxpad-key': apiCredential() as string });
     expect(sys.body).toMatchObject({ kind: 'system', admin: true });

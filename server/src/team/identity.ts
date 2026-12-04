@@ -204,6 +204,10 @@ export function resolvePrincipal(get: HeaderGet, deps: ResolveDeps): Principal |
   const paneId = get('x-muxpad-pane')?.trim();
   const paneKey = (get('x-muxpad-pane-key') ?? get('x-muxpad-pane-proof'))?.trim();
   if (paneId && paneKey && verifyPaneKey(paneId, paneKey)) {
+    // In team mode a key speaks only for a pane that EXISTS: a deleted
+    // chat's key (still a valid HMAC forever) is nobody (review R1).
+    if (cfg.mode === 'proxy' && !deps.db.prepare('SELECT 1 FROM panes WHERE id = ?').get(paneId))
+      return null;
     return { kind: 'pane', paneId, user: paneOwner(paneId) };
   }
   // A caller that NAMES a pane and cannot prove it is refused in team mode —

@@ -1,7 +1,10 @@
 import type Database from 'better-sqlite3';
 import type { MiddlewareHandler } from 'hono';
+import { findExistingSlug, publicDirOf } from '../routes/publish.js';
+import { canActOnPane, canSeeTab } from './access.js';
 import { currentPrincipal } from './actor.js';
-import { isAdmin, principalOf, principalUser } from './identity.js';
+import { recordAudit } from './audit.js';
+import { type Principal, isAdmin, principalOf, principalUser, teamAuthConfig } from './identity.js';
 
 /**
  * WHO PUBLISHED WHAT (milestone 6; DECISIONS: "published under a Trayo-owned
@@ -34,10 +37,16 @@ export interface PublishRecord {
   updated_at: number;
 }
 
-export function recordPublisher(db: Database.Database, slug: string, url: string | null): void {
+export function recordPublisher(
+  db: Database.Database,
+  slug: string,
+  url: string | null,
+  /** A pane the caller named and was verified to act on (review R1, A3). */
+  verifiedPane: string | null = null,
+): void {
   const p = currentPrincipal();
   const user = principalUser(p);
-  const paneId = p?.kind === 'pane' ? p.paneId : null;
+  const paneId = p?.kind === 'pane' ? p.paneId : verifiedPane;
   const tab = paneId
     ? ((
         db.prepare('SELECT tab_id FROM panes WHERE id = ?').get(paneId) as
@@ -62,6 +71,15 @@ export function recordPublisher(db: Database.Database, slug: string, url: string
   });
 }
 
+/** The attribution row for EXACTLY this slug (review R1, A2: the handler acts
+ *  on one canonical slug, so the check must look at that one and no other). */
+export function publisherOfSlug(db: Database.Database, slug: string): PublishRecord | null {
+  return (
+    (db.prepare('SELECT * FROM publishes WHERE slug = ?').get(slug) as PublishRecord | undefined) ??
+    null
+  );
+}
+
 export function publisherOf(db: Database.Database, asked: string): PublishRecord | null {
   // Either half of the name, like the publish routes: `report-7k3mqp2x` or `report`.
   return (
@@ -76,7 +94,26 @@ export function publisherOf(db: Database.Database, asked: string): PublishRecord
 const hasTable = (db: Database.Database) =>
   !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'publishes'").get();
 
-export function publishAttribution(deps: { db: Database.Database }): MiddlewareHandler {
+/** May the caller change this artifact? Unattributed (pre-M6): anyone. */
+function mayManage(rec: PublishRecord | null, p: Principal | null): boolean {
+  if (!rec || teamAuthConfig().mode === 'off' || p?.kind === 'system' || isAdmin(p)) return true;
+  const me = principalUser(p)?.id ?? null;
+  const owner = rec.last_by ?? rec.first_by ?? null;
+  return !owner || (!!me && (owner === me || rec.first_by === me));
+}
+
+export function publishAttribution(deps: {
+  db: Database.Database;
+  dataDir?: string;
+}): MiddlewareHandler {
+  const canonical = (asked: string): string => {
+    if (!deps.dataDir) return asked;
+    try {
+      return findExistingSlug(publicDirOf(deps.dataDir), asked) ?? asked;
+    } catch {
+      return asked;
+    }
+  };
   return async (c, next) => {
     const path = new URL(c.req.url).pathname.replace(/\/+$/, '');
     if (!path.startsWith('/api/publish') || !hasTable(deps.db)) return next();
@@ -90,10 +127,14 @@ export function publishAttribution(deps: { db: Database.Database }): MiddlewareH
     }
     const slugAct = /^\/api\/publish\/([^/]+)(\/lifespan)?$/.exec(path);
     if (slugAct && (method === 'DELETE' || (slugAct[2] && method === 'POST'))) {
-      const rec = publisherOf(deps.db, decodeURIComponent(slugAct[1] as string));
-      const me = principalUser(p)?.id ?? null;
-      const owner = rec?.last_by ?? rec?.first_by ?? null;
-      if (owner && !isAdmin(p) && owner !== me && rec?.first_by !== me) {
+      // The SAME slug the handler will act on (findExistingSlug), looked up
+      // exactly — not "the newest row whose name starts like it".
+      const slug = canonical(decodeURIComponent(slugAct[1] as string));
+      const rec = deps.dataDir
+        ? publisherOfSlug(deps.db, slug)
+        : publisherOf(deps.db, decodeURIComponent(slugAct[1] as string));
+      if (!mayManage(rec, p)) {
+        recordAudit(deps.db, { verb: 'publish.change', target: slug, outcome: 'refused' });
         return forbidden(
           `published by ${rec?.last_email ?? rec?.first_email ?? 'someone else'} — only they or an admin can change it`,
         );
@@ -101,11 +142,37 @@ export function publishAttribution(deps: { db: Database.Database }): MiddlewareH
       return next();
     }
     if (path === '/api/publish' && method === 'POST') {
+      // Review R1 (A1/A3): decided BEFORE the handler rotates anything.
+      const req = (await c.req.json().catch(() => null)) as {
+        name?: unknown;
+        pane?: unknown;
+      } | null;
+      let verifiedPane: string | null = null;
+      if (typeof req?.pane === 'string' && p && p.kind !== 'system' && !isAdmin(p)) {
+        // A publish card lands in the named chat: it must be one you may act on.
+        if (!canActOnPane(deps.db, p, req.pane)) {
+          recordAudit(deps.db, { verb: 'publish', target: req.pane, outcome: 'refused' });
+          return forbidden('you can only publish into a chat you may act on');
+        }
+        verifiedPane = req.pane;
+      } else if (typeof req?.pane === 'string') verifiedPane = req.pane;
+      if (typeof req?.name === 'string' && deps.dataDir) {
+        // A name that already exists REPUBLISHES it in place (same URL). That
+        // is the publisher's — or an admin's — to do, not a teammate's.
+        const existing = findExistingSlug(publicDirOf(deps.dataDir), req.name);
+        if (existing && !mayManage(publisherOfSlug(deps.db, existing), p)) {
+          const rec = publisherOfSlug(deps.db, existing);
+          recordAudit(deps.db, { verb: 'publish', target: existing, outcome: 'refused' });
+          return forbidden(
+            `${existing} was published by ${rec?.last_email ?? rec?.first_email ?? 'someone else'} — pick another name`,
+          );
+        }
+      }
       await next();
       if (c.res.status >= 300) return;
       try {
         const body = (await c.res.clone().json()) as { slug?: string; url?: string };
-        if (body.slug) recordPublisher(deps.db, body.slug, body.url ?? null);
+        if (body.slug) recordPublisher(deps.db, body.slug, body.url ?? null, verifiedPane);
       } catch {
         /* attribution never fails a publish */
       }
@@ -125,10 +192,21 @@ export function publishAttribution(deps: { db: Database.Database }): MiddlewareH
           first_email: string | null;
         }[];
         const by = new Map(rows.map((r) => [r.slug, r.last_email ?? r.first_email]));
-        const publishes = body.publishes.map((row) => ({
-          ...row,
-          publisher: by.get(row.slug) ?? null,
-        }));
+        // Review R1 (A3/V13): an artifact is public, the chat that made it is
+        // not — its id is shown only to someone who can see that chat.
+        const sees = (tab: unknown) =>
+          typeof tab !== 'string' ||
+          !p ||
+          p.kind === 'system' ||
+          isAdmin(p) ||
+          canSeeTab(deps.db, p, tab);
+        const publishes = (body.publishes as Array<{ slug: string; origin_tab?: unknown }>).map(
+          (row) => ({
+            ...row,
+            ...(row.origin_tab !== undefined && !sees(row.origin_tab) ? { origin_tab: null } : {}),
+            publisher: by.get(row.slug) ?? null,
+          }),
+        );
         c.res = new Response(JSON.stringify({ ...body, publishes }), {
           status: 200,
           headers: { 'content-type': 'application/json; charset=utf-8' },

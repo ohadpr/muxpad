@@ -33,6 +33,7 @@ import type { TabActivity } from '../tab-activity.js';
 import { type ClockSnapshot, clockSnapshot, reviveChat, tabLifecycle } from '../tab-clock.js';
 import { decorateSelectedTabs, liveCorpusTabs, orderedTabsForWorkspace } from '../tab-list.js';
 import { retireChat } from '../tab-retire.js';
+import { viewerTabFilter, viewerWorkspaceFilter } from '../team/access.js';
 
 /**
  * CRUD for tabs (the things in the tab bar). Each tab belongs to a
@@ -328,10 +329,16 @@ export function tabsRoutes(deps: {
     }
     // Only metadata is needed. WorkspaceStore.list decorates tab_count by
     // counting every historical tab, which would undo candidate selection.
-    const visible = deps.db
-      .prepare(`SELECT id, slug, name FROM workspaces
+    // team-muxpad (review R1, V5): these envelopes carry no `tab_count`, so
+    // the list filter cannot recognise them — a private workspace's name and
+    // slug are dropped here, for whoever is asking.
+    const wsSees = viewerWorkspaceFilter(deps.db);
+    const visible = (
+      deps.db
+        .prepare(`SELECT id, slug, name FROM workspaces
       WHERE hidden = 0 ORDER BY position, created_at, id`)
-      .all() as { id: string; slug: string; name: string }[];
+        .all() as { id: string; slug: string; name: string }[]
+    ).filter((w) => wsSees(w.id));
     return {
       workspaces: visible.map((w) => ({
         id: w.id,
@@ -368,7 +375,11 @@ export function tabsRoutes(deps: {
       .map((s) => s.trim())
       .filter(Boolean)
       .slice(0, MAX_PREVIEW_IDS);
-    return c.json({ previews: lastMessagesForTabs(deps.db, ids) });
+    // team-muxpad (review R1, V5): keyed by tab id in an OBJECT, which the
+    // list filter cannot see into — so no private chat's last message is
+    // even read for someone who cannot see it.
+    const sees = viewerTabFilter(deps.db);
+    return c.json({ previews: lastMessagesForTabs(deps.db, ids.filter(sees)) });
   });
 
   /**
@@ -394,8 +405,13 @@ export function tabsRoutes(deps: {
    */
   app.get('/:id/spawn-rounds', (c) => {
     const id = c.req.param('id');
-    const byChild = new SpawnRoundStore(deps.db).listByParent(id);
-    const raw = tabs.listChildren(id).filter((r) => r.id !== id);
+    // team-muxpad (review R1, V5): a private child of a team parent keeps its
+    // dispatch and report to itself — the rounds map is keyed by child id.
+    const sees = viewerTabFilter(deps.db);
+    const byChild = new Map(
+      [...new SpawnRoundStore(deps.db).listByParent(id)].filter(([child]) => sees(child)),
+    );
+    const raw = tabs.listChildren(id).filter((r) => r.id !== id && sees(r.id));
     const text = new Map(
       raw
         .filter((t) => !(byChild.get(t.id) ?? []).some((r) => r.report))
@@ -422,7 +438,11 @@ export function tabsRoutes(deps: {
    * that grows with every job a standing worker is handed.
    */
   app.get('/:id/inbound-senders', (c) => {
-    const senders = new InboundMessageStore(deps.db).listByTab(c.req.param('id'));
+    // team-muxpad (review R1): a sender the caller cannot see is anonymous.
+    const sees = viewerTabFilter(deps.db);
+    const senders = new InboundMessageStore(deps.db)
+      .listByTab(c.req.param('id'))
+      .map((r) => (r.from_tab_id && !sees(r.from_tab_id) ? { ...r, from_tab_id: null } : r));
     return c.json({ senders });
   });
 

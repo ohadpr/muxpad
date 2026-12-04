@@ -173,6 +173,13 @@ export function viewerTabFilter(db: Database.Database): (id: string) => boolean 
   return visibleTabIds(db, p);
 }
 
+/** The workspace filter for whoever is asking right now (see viewerTabFilter). */
+export function viewerWorkspaceFilter(db: Database.Database): (id: string) => boolean {
+  const p = currentPrincipal();
+  if (!p || p.kind === 'system' || isAdmin(p)) return () => true;
+  return visibleWorkspaceIds(db, p);
+}
+
 export function visibleWorkspaceIds(
   db: Database.Database,
   p: Principal | null,

@@ -158,6 +158,53 @@ export const TEAM_MIGRATIONS: TeamMigration[] = [
       )`);
     },
   },
+  {
+    version: 7,
+    // Review R1. (V4) What access a chat had when it was deleted, so archived
+    // transcripts and search hits that outlive it keep its privacy; written by
+    // triggers, so every deletion path is covered. (A12) The audit log rejects
+    // an insert that reuses an id — `INSERT OR REPLACE` would otherwise
+    // rewrite a row without firing the delete trigger.
+    apply: (db) => {
+      db.exec(`CREATE TABLE IF NOT EXISTS pane_access_tombstones (
+        pane_id TEXT PRIMARY KEY,
+        tab_id TEXT,
+        owner_id TEXT,
+        private INTEGER NOT NULL,
+        deleted_at INTEGER NOT NULL
+      )`);
+      db.exec(`CREATE TRIGGER IF NOT EXISTS tombstone_pane BEFORE DELETE ON panes
+        BEGIN
+          INSERT OR IGNORE INTO pane_access_tombstones (pane_id, tab_id, owner_id, private, deleted_at)
+          SELECT OLD.id, t.id, t.owner_id,
+                 CASE WHEN t.visibility = 'private' OR w.visibility = 'private' THEN 1 ELSE 0 END,
+                 CAST(strftime('%s', 'now') AS INTEGER) * 1000
+            FROM tabs t LEFT JOIN workspaces w ON w.id = t.workspace_id
+           WHERE t.id = OLD.tab_id;
+        END`);
+      db.exec(`CREATE TRIGGER IF NOT EXISTS tombstone_tab BEFORE DELETE ON tabs
+        BEGIN
+          INSERT OR IGNORE INTO pane_access_tombstones (pane_id, tab_id, owner_id, private, deleted_at)
+          SELECT p.id, OLD.id, OLD.owner_id,
+                 CASE WHEN OLD.visibility = 'private'
+                        OR (SELECT visibility FROM workspaces WHERE id = OLD.workspace_id) = 'private'
+                      THEN 1 ELSE 0 END,
+                 CAST(strftime('%s', 'now') AS INTEGER) * 1000
+            FROM panes p WHERE p.tab_id = OLD.id;
+        END`);
+      db.exec(`CREATE TRIGGER IF NOT EXISTS tombstone_workspace BEFORE DELETE ON workspaces
+        BEGIN
+          INSERT OR IGNORE INTO pane_access_tombstones (pane_id, tab_id, owner_id, private, deleted_at)
+          SELECT p.id, t.id, t.owner_id,
+                 CASE WHEN t.visibility = 'private' OR OLD.visibility = 'private' THEN 1 ELSE 0 END,
+                 CAST(strftime('%s', 'now') AS INTEGER) * 1000
+            FROM tabs t JOIN panes p ON p.tab_id = t.id WHERE t.workspace_id = OLD.id;
+        END`);
+      db.exec(`CREATE TRIGGER IF NOT EXISTS audit_no_replace BEFORE INSERT ON audit_log
+        WHEN EXISTS (SELECT 1 FROM audit_log WHERE id = NEW.id)
+        BEGIN SELECT RAISE(ABORT, 'audit_log is append-only'); END`);
+    },
+  },
 ];
 
 export function runTeamMigrations(db: Database.Database): void {

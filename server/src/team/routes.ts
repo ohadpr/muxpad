@@ -6,6 +6,7 @@ import { TabStore } from '../store/TabStore.js';
 import { WorkspaceStore } from '../store/WorkspaceStore.js';
 import { UserStore } from './UserStore.js';
 import { canActOnTab, canSeeTab } from './access.js';
+import { viewerTabFilter } from './access.js';
 import { actorUserId } from './actor.js';
 import { listAudit } from './audit.js';
 import { usageSummary } from './costs.js';
@@ -156,7 +157,12 @@ export function teamUserRoutes(deps: {
    * Model spend over the last 24h (M7), per person and per chat, with the caps
    * in force. Visible to the whole team: one shared account pays for it all.
    */
-  app.get('/team/usage', (c) => c.json(usageSummary(deps.db)));
+  app.get('/team/usage', (c) => {
+    // Review R1 (A6): a member's chat rows are the chats they can see.
+    const p = principalOf(c);
+    const viewer = !p || p.kind === 'system' || isAdmin(p) ? undefined : viewerTabFilter(deps.db);
+    return c.json(usageSummary(deps.db, Date.now(), viewer));
+  });
 
   /**
    * Team-visible ⇄ private (M4). The guard (guard.ts) has already checked

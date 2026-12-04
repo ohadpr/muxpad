@@ -72,6 +72,8 @@ export function bootRoutes(deps: {
   listTabs: (workspaceId: string) => Tab[];
   /** The install's settings, exactly as `GET /api/prefs` answers. */
   prefs: () => Record<string, string>;
+  /** team-muxpad: may the caller see this workspace? Absent → yes. */
+  canSee?: (workspaceId: string) => boolean;
 }): Hono {
   const app = new Hono();
 
@@ -80,7 +82,8 @@ export function bootRoutes(deps: {
     // omitted the hidden system workspaces would be a DIFFERENT list from the
     // one it is standing in for. A prefetch that is subtly not the real answer
     // is worse than no prefetch.
-    const workspaces = deps.listWorkspaces({ all: true });
+    const sees = deps.canSee ?? (() => true);
+    const workspaces = deps.listWorkspaces({ all: true }).filter((w) => sees(w.id));
     const slug = c.req.query('w')?.trim();
     const match = slug ? workspaces.find((w) => w.slug === slug) : undefined;
     const payload: BootPayload = {

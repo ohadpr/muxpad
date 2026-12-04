@@ -29,7 +29,7 @@ import {
   teamAuthStartupError,
 } from './identity.js';
 import { teamUserRoutes } from './routes.js';
-import { TEST_PROXY_SECRET, asPerson } from './test-support.js';
+import { TEST_PROXY_SECRET, asPerson, seedPane } from './test-support.js';
 
 /**
  * Review R1 — identity. Each block names the finding it pins.
@@ -135,12 +135,23 @@ describe('I4: a caller that names a pane must prove it', () => {
 
   it('accepts the MUXPAD_PANE_PROOF spelling of the key', async () => {
     proxy();
-    const { a } = app();
+    const { a, db } = app();
+    const id = await seedPane(db);
     const r = await me(a, {
-      'x-muxpad-pane': '01PANE',
-      'x-muxpad-pane-proof': paneKeyFor('01PANE') as string,
+      'x-muxpad-pane': id,
+      'x-muxpad-pane-proof': paneKeyFor(id) as string,
     });
     expect(r.body.kind).toBe('pane');
+  });
+
+  it('a deleted chat’s key (still a valid HMAC) is nobody', async () => {
+    proxy();
+    const { a } = app();
+    const r = await me(a, {
+      'x-muxpad-pane': '01GONE',
+      'x-muxpad-pane-key': paneKeyFor('01GONE') as string,
+    });
+    expect(r.status).toBe(401);
   });
 });
 
@@ -286,7 +297,7 @@ describe('C3: the git credential is for a pane that exists, and never cached', (
       'x-muxpad-pane': '01GHOST',
       'x-muxpad-pane-key': paneKeyFor('01GHOST') as string,
     };
-    expect((await get(ghost)).status).toBe(403);
+    expect([401, 403]).toContain((await get(ghost)).status);
     const ok = await get({
       'x-muxpad-pane': pane.id,
       'x-muxpad-pane-key': paneKeyFor(pane.id) as string,

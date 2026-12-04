@@ -6,6 +6,8 @@ import {
   MAX_SEARCH_QUERY_BYTES,
 } from '../archive/ArchiveDb.js';
 import { LOCAL_NODE_ID } from '../store/NodeStore.js';
+import { principalOf, teamAuthConfig } from '../team/identity.js';
+import { sessionAccessFilter } from '../team/session-access.js';
 
 /**
  * Archive search + browse (docs/plans/2026-08-28-session-archive.md §3).
@@ -105,12 +107,24 @@ export function searchRoutes(deps: {
     const limit = Number.isInteger(limitQ) && limitQ > 0 ? Math.min(limitQ, 200) : 20;
     const sid = c.req.query('sid');
     const role = c.req.query('role');
-    const { hits, fallback } = deps.archive.search(q, { sid, role, limit });
+    // team-muxpad (review R1, V4): the caller's scope is applied BEFORE the
+    // limit (over-fetch, then cut), so a member's page is full of hits they
+    // may read and counts say nothing about the rest.
+    const mayRead = sessionAccessFilter(deps.db, principalOf(c));
+    const scoped = teamAuthConfig().mode === 'proxy';
+    const { hits: raw, fallback } = deps.archive.search(q, {
+      sid,
+      role,
+      limit: scoped ? 200 : limit,
+    });
     // One metadata lookup per distinct sid, joined onto each hit.
     const metas = new Map<string, Record<string, unknown>>();
-    for (const h of hits) {
+    for (const h of raw) {
       if (!metas.has(h.sid)) metas.set(h.sid, sessionMeta(deps.db, deps.archive, h.sid));
     }
+    const hits = raw
+      .filter((h) => mayRead(metas.get(h.sid)?.pane_id as string | null | undefined))
+      .slice(0, limit);
     const local = hits.map((h) => ({ ...h, session: metas.get(h.sid) }));
     // `sid` filters to ONE conversation, which belongs to one machine — so a
     // fan-out there is work no result can come of. (And `sid` is how the
@@ -187,6 +201,9 @@ export function searchRoutes(deps: {
         (r.hits as Array<Record<string, unknown>>)
           .map((h) => ({ ...h, __node: r.nodeId }))
           .filter(hitIsSane)
+          .filter((h) =>
+            mayRead((h.session as { pane_id?: string | null } | null | undefined)?.pane_id ?? null),
+          )
           .map(({ __node, ...h }) => ({
             // `session` ARRIVES WITH THE HIT, from that host's own archive —
             // this machine's tables know nothing of a remote sid, and a hit with
@@ -212,7 +229,7 @@ export function searchRoutes(deps: {
         ...remote.map((r) => ({
           node_id: r.nodeId,
           name: r.name,
-          hits: r.hits.length,
+          hits: rows.filter((h) => h.node_id === r.nodeId).length,
           ...(r.error ? { error: r.error } : {}),
         })),
       ],
@@ -227,7 +244,10 @@ export function archiveRoutes(deps: { db: Database.Database; archive: ArchiveDb 
     const limitQ = Number(c.req.query('limit') ?? 100);
     const limit = Number.isInteger(limitQ) && limitQ > 0 ? Math.min(limitQ, 1000) : 100;
     const cwd = c.req.query('cwd');
-    const sessions = deps.archive.listSessions({ cwd, limit }).map((s: ArchiveSessionRow) => {
+    const mayRead = sessionAccessFilter(deps.db, principalOf(c));
+    const scoped = teamAuthConfig().mode === 'proxy';
+    const listed = deps.archive.listSessions({ cwd, limit: scoped ? 1000 : limit });
+    const sessions = listed.map((s: ArchiveSessionRow) => {
       const hist = historyFor(deps.db, s.sid);
       return {
         ...s,
@@ -236,7 +256,9 @@ export function archiveRoutes(deps: { db: Database.Database; archive: ArchiveDb 
         pane_id: s.pane_id ?? hist?.pane_id ?? null,
       };
     });
-    return c.json({ sessions });
+    // team-muxpad (review R1, V4): rows of chats the caller may not read —
+    // including deleted private ones and rows with no provenance — are gone.
+    return c.json({ sessions: sessions.filter((s) => mayRead(s.pane_id)).slice(0, limit) });
   });
   return app;
 }

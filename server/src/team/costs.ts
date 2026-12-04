@@ -230,7 +230,12 @@ export function onSpend(
 }
 
 /** For Settings → Team and `muxpad usage`. */
-export function usageSummary(db: Database.Database, now = Date.now()) {
+export function usageSummary(
+  db: Database.Database,
+  now = Date.now(),
+  /** Which chats the caller can see (absent: all — the install, admins). */
+  viewer?: (tabId: string) => boolean,
+) {
   const cfg = capConfig();
   if (!hasUsage(db)) return { window_hours: 24, caps: cfg, users: [], agents: [] };
   const since = now - WINDOW_MS;
@@ -241,13 +246,20 @@ export function usageSummary(db: Database.Database, now = Date.now()) {
        GROUP BY u.id ORDER BY spent DESC`,
     )
     .all(since) as { id: string; email: string; daily_cap_usd: number | null; spent: number }[];
-  const agents = db
+  const allAgents = db
     .prepare(
       `SELECT e.tab_id, t.name, u.email AS owner, SUM(e.cost_usd) AS spent
        FROM usage_events e LEFT JOIN tabs t ON t.id = e.tab_id LEFT JOIN users u ON u.id = e.owner_id
-       WHERE e.at > ? GROUP BY e.tab_id ORDER BY spent DESC LIMIT 50`,
+       WHERE e.at > ? GROUP BY e.tab_id ORDER BY spent DESC`,
     )
     .all(since) as { tab_id: string; name: string | null; owner: string | null; spent: number }[];
+  // Review R1 (A6): per-CHAT rows only for chats the caller can see — before
+  // the top-50 cut, so a private chat neither shows nor takes a slot. The
+  // per-person totals above stay team-wide (that is the cap's ledger).
+  const tabExists = db.prepare('SELECT 1 FROM tabs WHERE id = ?');
+  const agents = allAgents
+    .filter((a) => !viewer || (!!tabExists.get(a.tab_id) && viewer(a.tab_id)))
+    .slice(0, 50);
   return {
     window_hours: 24,
     caps: cfg,

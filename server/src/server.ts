@@ -61,6 +61,7 @@ import type { TabActivity } from './tab-activity.js';
 import { clockSnapshot } from './tab-clock.js';
 import { orderedTabsForWorkspace } from './tab-list.js';
 import { installPaneOwnerEnv, installPaneOwnerResolver } from './team/access.js';
+import { viewerWorkspaceFilter } from './team/access.js';
 import { approvalsRoutes } from './team/approvals.js';
 import { auditMutations } from './team/audit-hooks.js';
 import { githubRoutes } from './team/connectors/github-app.js';
@@ -363,7 +364,7 @@ export function createApp(deps: AppDeps): Hono {
   // layer, so it filters plain JSON and the etag covers what was sent).
   app.use('/api/*', teamListFilter({ db: resolved.db }));
   // M6: who published what; only the publisher or an admin may take it down.
-  app.use('/api/*', publishAttribution({ db: resolved.db }));
+  app.use('/api/*', publishAttribution({ db: resolved.db, dataDir: resolved.dataDir }));
   app.get('/api/health', (c) => c.json({ ok: true }));
   // Active-device heartbeat: the web app POSTs this while foregrounded and
   // interacted-with, so push notifications hold off while you're at a device.
@@ -411,6 +412,9 @@ export function createApp(deps: AppDeps): Hono {
   app.route(
     '/api/boot',
     bootRoutes({
+      // team-muxpad (review R1, V5): the selected workspace is chosen among
+      // the ones the caller can see, so a slug never resolves a hidden id.
+      canSee: (id) => viewerWorkspaceFilter(resolved.db)(id),
       prefs: () => new PrefStore(resolved.db).all(),
       // DECORATED THE SAME WAY `/api/workspaces` decorates them — the whole
       // value of a prefetch is that the app can use it verbatim.
