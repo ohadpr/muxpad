@@ -5966,7 +5966,7 @@ export const ChatPane = memo(function ChatPane({
               cards, which already say it. See `isDeliveryText`; the durable
               queue's preview is filtered on the same rule below. */}
             {optimisticUser && !isDeliveryText(optimisticUser) ? (
-              <div className="chat-turn chat-turn-user">
+              <div className="chat-turn chat-turn-arrive chat-turn-user">
                 <div className="chat-bubble" dir="auto">
                   {/* `QueuedText`, NOT `UserText`. This echo is the RAW outgoing
                     message, and a cron fire's raw text begins with its marker —
@@ -5983,7 +5983,7 @@ export const ChatPane = memo(function ChatPane({
               </div>
             ) : null}
             {agentWorking && !question ? (
-              <div className="chat-turn chat-turn-assistant">
+              <div className="chat-turn chat-turn-arrive chat-turn-assistant">
                 {/* ── A COLUMN, BECAUSE A TURN IS A ROW ─────────────────────
                     `.chat-turn` is `display: flex`, so Stop — added as a
                     sibling of the message — became a flex ITEM beside it and
@@ -6152,7 +6152,7 @@ export const ChatPane = memo(function ChatPane({
                 const fire = parseCronMarker(q.text);
                 if (fire) {
                   return (
-                    <div key={q.id} className="chat-turn chat-turn-notice">
+                    <div key={q.id} className="chat-turn chat-turn-arrive chat-turn-notice">
                       <div className="chat-sysnote chat-sysnote-cron" title={q.text}>
                         <span className="chat-sysnote-icon" aria-hidden="true">
                           ⏱
@@ -6174,7 +6174,10 @@ export const ChatPane = memo(function ChatPane({
                   );
                 }
                 return (
-                  <div key={q.id} className="chat-turn chat-turn-user chat-turn-queued">
+                  <div
+                    key={q.id}
+                    className="chat-turn chat-turn-arrive chat-turn-user chat-turn-queued"
+                  >
                     <div className="chat-queued-actions">
                       <button
                         type="button"

@@ -2,6 +2,7 @@ import type { ChatAction } from '@muxpad/shared';
 import { useEffect, useState } from 'react';
 import { type ActionRun, actionRuns } from './action-runs';
 import { injectByTime } from './log-window';
+import { sameJson } from './same-json';
 
 /**
  * THE CHAT'S ACTS ON OUTSIDE SYSTEMS, fetched and placed.
@@ -47,7 +48,10 @@ export function useChatActions(paneId: string, pollMs = ACTIONS_POLL_MS): ChatAc
         });
         if (res.ok) {
           const body = (await res.json()) as { actions?: ChatAction[] };
-          if (alive && Array.isArray(body.actions)) setActions(body.actions);
+          // Unchanged acts keep their identity: this list is a dependency of
+          // ChatPane's transcript memo. See lib/same-json.
+          const next = body.actions;
+          if (alive && Array.isArray(next)) setActions((prev) => sameJson(prev, next));
         }
       } catch {
         /* keep what we have; the next poll corrects it */
