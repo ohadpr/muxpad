@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { filtersOf, plan, verdict } from './vitest-run.mjs';
+import { filtersOf, isSerialPhase, lockHolder, plan, verdict } from './vitest-run.mjs';
 
 test('the pnpm separator and a stray --run do not swallow the filter', () => {
   assert.deepEqual(plan(['--phase=--passWithNoTests', '--', '--run', 'ChatPane.working']), [
@@ -63,4 +63,63 @@ test('filtersOf keeps positionals only', () => {
     'rebase-run',
     'ChatPane',
   ]);
+});
+
+/**
+ * ── ONE SERIAL PROJECT AT A TIME ────────────────────────────────────────
+ *
+ * The rule existed all day and lived in a person's head and in hand-written
+ * `until pgrep …; do sleep` loops. It was broken five times: four runs lost to
+ * inline timeouts that pass comfortably alone, and one pair where two suites
+ * collided on a tmpdir name. The fifth time, it was broken by whoever wrote
+ * the fourth loop — which is the argument for it living in the runner.
+ */
+test('a serial phase is recognised however it is spelled, and unit is not', () => {
+  assert.equal(isSerialPhase(['run', '--project', 'serial', '--no-file-parallelism']), true);
+  assert.equal(isSerialPhase(['run', '--project=serial']), true);
+  assert.equal(isSerialPhase(['run', '--project', 'unit']), false);
+  assert.equal(isSerialPhase(['run']), false);
+  // Not fooled by a FILTER that happens to be the word: `test serial` is
+  // someone running the files whose name contains it, not the project.
+  assert.equal(isSerialPhase(['run', '--project', 'unit', 'serial']), false);
+});
+
+test('a lock whose holder is gone is not a lock', () => {
+  // A crashed run must not wedge the machine — the whole reason this waits on
+  // a pid rather than on the file existing.
+  assert.equal(
+    lockHolder(
+      () => '4242',
+      () => false,
+    ),
+    null,
+  );
+  assert.equal(
+    lockHolder(
+      () => '4242',
+      () => true,
+    ),
+    4242,
+  );
+});
+
+test('an absent or corrupt lock file reads as free, never as held', () => {
+  const boom = () => {
+    throw new Error('ENOENT');
+  };
+  assert.equal(lockHolder(boom), null);
+  assert.equal(
+    lockHolder(
+      () => 'not a pid',
+      () => true,
+    ),
+    null,
+  );
+  assert.equal(
+    lockHolder(
+      () => '-1',
+      () => true,
+    ),
+    null,
+  );
 });

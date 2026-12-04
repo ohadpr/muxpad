@@ -19,6 +19,9 @@
  * is the same lie as the one this file exists to remove.
  */
 import { spawn } from 'node:child_process';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export function plan(argv) {
@@ -35,6 +38,99 @@ export function plan(argv) {
     const lenient = filtered && !p.includes('--passWithNoTests') ? ['--passWithNoTests'] : [];
     return ['run', ...p, ...lenient, ...user];
   });
+}
+
+/**
+ * ── ONE SERIAL PROJECT ON THIS MACHINE AT A TIME ────────────────────────
+ *
+ * The `serial` project boots REAL ptyd and server processes, one file at a
+ * time, and takes 6-10 minutes. Two of them at once do not just run slowly —
+ * they lose each other's results: measured here five times in one day, four
+ * runs killed by inline timeouts that pass comfortably in isolation
+ * (subagent-stall-reap, whose longest test takes 97 s alone, blew through
+ * 180 s), and one pair where a tmpdir collision (`EEXIST … muxpad-nodes-ro-`)
+ * failed two unrelated files.
+ *
+ * It kept happening because nothing enforced it. The rule lived in a person's
+ * head and in hand-written `until pgrep …; do sleep` loops, and the fifth
+ * time it was broken by the author of the fourth loop. So it lives here now:
+ * a serial phase WAITS for whichever one is already running.
+ *
+ * Waiting, not failing — a sub-agent running its own suite has done nothing
+ * wrong and should not be told to come back later. And it is capped, because
+ * a wedged holder must not block the machine forever: past the cap it says so
+ * and runs anyway, which is the old behaviour and no worse than it.
+ */
+const LOCK = join(tmpdir(), 'muxpad-vitest-serial.lock');
+const WAIT_CAP_MS = 20 * 60_000;
+const POLL_MS = 3_000;
+
+/** Does this phase run the serial project? */
+export function isSerialPhase(args) {
+  const i = args.indexOf('--project');
+  return (i >= 0 && args[i + 1] === 'serial') || args.includes('--project=serial');
+}
+
+/** Who holds the lock, or null when it is absent, corrupt, or STALE — a pid
+ *  that is gone took its claim with it (a crashed run must not wedge the
+ *  machine). */
+export function lockHolder(read = () => readFileSync(LOCK, 'utf8'), alive = isAlive) {
+  let pid;
+  try {
+    pid = Number.parseInt(read().trim(), 10);
+  } catch {
+    return null;
+  }
+  if (!Number.isInteger(pid) || pid <= 0) return null;
+  return alive(pid) ? pid : null;
+}
+
+function isAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function takeSerialLock() {
+  const started = Date.now();
+  let said = false;
+  while (lockHolder() !== null) {
+    if (Date.now() - started > WAIT_CAP_MS) {
+      process.stderr.write(
+        `vitest-run: waited ${Math.round(WAIT_CAP_MS / 60_000)}m for the serial lock and it is still held — running anyway\n`,
+      );
+      break;
+    }
+    if (!said) {
+      process.stderr.write(
+        'vitest-run: another serial suite is running on this machine; waiting for it (two at once lose each other’s results)\n',
+      );
+      said = true;
+    }
+    await new Promise((r) => setTimeout(r, POLL_MS));
+  }
+  try {
+    mkdirSync(tmpdir(), { recursive: true });
+    writeFileSync(LOCK, String(process.pid));
+  } catch {
+    // An unwritable tmpdir is not a reason to refuse to run tests.
+  }
+  return () => {
+    try {
+      if (
+        lockHolder(
+          () => readFileSync(LOCK, 'utf8'),
+          () => true,
+        ) === process.pid
+      )
+        rmSync(LOCK, { force: true });
+    } catch {
+      // Already gone.
+    }
+  };
 }
 
 /** The filters the user typed: the positional args left after plan() strips the noise. */
@@ -92,10 +188,29 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     argv.filter((a) => !a.startsWith('--phase=') && a !== '--' && a !== '--run'),
   );
   const results = [];
-  for (const args of runs) {
-    const r = await runPhase(args);
-    results.push(r);
-    if (r.status !== 0) break;
+  let release = null;
+  // Released on every exit, including a kill: a lock that outlives its holder
+  // is the wedge this is meant to prevent.
+  const drop = () => {
+    release?.();
+    release = null;
+  };
+  process.on('exit', drop);
+  for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+    process.on(sig, () => {
+      drop();
+      process.exit(1);
+    });
+  }
+  try {
+    for (const args of runs) {
+      if (isSerialPhase(args) && !release) release = await takeSerialLock();
+      const r = await runPhase(args);
+      results.push(r);
+      if (r.status !== 0) break;
+    }
+  } finally {
+    drop();
   }
   const v = verdict(filters, results);
   if (v.message) process.stderr.write(`\nvitest-run: ${v.message} — nothing was tested\n`);

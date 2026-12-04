@@ -10,7 +10,7 @@
     "start:ptyd": "node dist/ptyd/index.js",
     "test": "node ../scripts/vitest-run.mjs \"--phase=--project unit\" \"--phase=--project serial --no-file-parallelism\"",
     "test:fast": "vitest run --project unit",
-    "test:serial": "vitest run --project serial --no-file-parallelism",
+    "test:serial": "node ../scripts/vitest-run.mjs \"--phase=--project serial --no-file-parallelism\"",
     "test:watch": "vitest",
     "lint": "biome check ."
   },
