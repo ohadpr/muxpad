@@ -909,3 +909,45 @@ export function msgvaultArgv(action, payload, install) {
     ],
   };
 }
+
+/**
+ * WHAT MSGVAULT'S ONE-WORD REFUSALS MEAN, FOR THE PERSON WHO HAS TO ACT.
+ *
+ * The daemon answers an agent with a code and nothing else, and the broker
+ * used to pass it through verbatim:
+ *
+ *   muxpad: msgvault: your mail request failed: Error: draft_disabled
+ *
+ * Which sent the owner looking in the wrong place twice, and sent me looking
+ * in the wrong place twice — the second time while he was telling me, correctly,
+ * that drafting works for HIM. It does: `draft-reply` creates a real Gmail
+ * draft on the thread. `draft-compose` is a different verb against a different
+ * capability, and no amount of permission fixes it, because the source itself
+ * cannot do it.
+ *
+ * Measured through the live grant on 2026-12-04 against this archive (14
+ * sources): `draft-compose --account <gmail address>` answers `draft_disabled`,
+ * and with no account named at all it answers `invalid_args`. msgvault's own
+ * help says which is which — `draft-reply` is "an IMAP or Gmail reply draft",
+ * `draft-compose` is "an email, native Beeper, or local chat draft" — i.e.
+ * composing a NEW email needs an IMAP source with an `[[imap.drafts]]` grant,
+ * and a Gmail source only ever replies.
+ *
+ * So the code is kept (it is the archive's own word, and searchable) and a
+ * sentence is added that says what it is about and what would change it. A
+ * refusal nobody can act on gets escalated to the owner as a bug; a refusal
+ * that explains itself gets fixed or accepted in one step.
+ */
+export function explainMsgvaultError(action, message) {
+  const text = String(message ?? '');
+  const bare = text.replace(/^Error:\s*/, '').trim();
+  if (action === 'msgvault.draft-compose') {
+    if (bare === 'draft_disabled')
+      return `${bare} — that mailbox is a GMAIL source, and a Gmail source can only draft REPLIES (draft-reply, which works). Composing a NEW email needs an IMAP source with an [[imap.drafts]] grant; this archive has none, so no permission change will make this verb work.`;
+    if (bare === 'invalid_args')
+      return `${bare} — no destination mailbox was resolved. draft-compose must name a source, and ${OWNER_DRAFT_ACCOUNT} did not match one in this archive.`;
+  }
+  if (bare.endsWith('is not available in agent-delegated mode'))
+    return `${bare} — this verb exists but msgvault refuses it for an agent grant whatever it is allowed; it has to be run by the owner.`;
+  return text;
+}

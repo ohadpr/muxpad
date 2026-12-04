@@ -15,7 +15,12 @@ const equal = (a, b) =>
   Buffer.byteLength(a) === Buffer.byteLength(b) &&
   timingSafeEqual(Buffer.from(a), Buffer.from(b));
 import { CAPABILITIES, capabilityOf } from './capabilities.mjs';
-import { describeMsgvault, msgvaultArgv, validateMsgvault } from './msgvault.mjs';
+import {
+  describeMsgvault,
+  explainMsgvaultError,
+  msgvaultArgv,
+  validateMsgvault,
+} from './msgvault.mjs';
 import { Origins } from './origins.mjs';
 import { loadPolicy, policyAllows, timedOriginTrusted } from './policy.mjs';
 
@@ -1031,7 +1036,13 @@ export class Broker {
         // Not run through the Slack sanitiser: these messages are msgvault's
         // own refusals and a local path at worst. The grant is never in them
         // — it is passed as a file.
-        r.error = `${cap.label} request failed: ${String(error?.message ?? error).slice(0, 200)}`;
+        // …AND SAY WHAT ITS ONE-WORD REFUSALS MEAN. `draft_disabled` on its own
+        // sent two people looking in the wrong place; see
+        // explainMsgvaultError. 400, because the sentence is the useful part
+        // and truncating it mid-explanation is how it stopped being useful.
+        const raw = String(error?.message ?? error);
+        const said = cap.id === 'msgvault' ? explainMsgvaultError(r.action, raw) : raw;
+        r.error = `${cap.label} request failed: ${said.slice(0, 400)}`;
       } else {
         const code = safeSlackErrorCode(error);
         r.error = code
