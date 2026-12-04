@@ -648,4 +648,103 @@ describe('every async caller behind the chokepoint lights up for remote panes', 
     expect(both.lines[0]).toBe(lines[0]);
     expect(both.tailLines?.filter(Boolean).at(-1)).toBe(lines.at(-1));
   });
+
+  it('headline/spawn-report: wide-read drop after an incomplete narrow tail never falsely accuses "No output"', async () => {
+    const parentTab = new TabStore(db).create({ name: 'parent', layout: '', workspace_id: wsId });
+    const { tabId: childTabId, paneId } = makeRemotePane({
+      sid: 'rem-drop-wide',
+      assistant: 'codex',
+      spawnedBy: parentTab.id,
+    });
+    new SpawnRoundStore(db).open(childTabId, 100);
+    new SpawnRoundStore(db).close(childTabId, 200);
+
+    // Narrow 64 KiB tail has only the user prompt (truncated: complete=false, said=0).
+    // The wide 4 MiB retry drops mid-read (`unavailable`) — we did NOT confirm silence.
+    let calls = 0;
+    setRemoteTranscriptReader(async () => {
+      calls += 1;
+      if (calls === 1) {
+        return {
+          kind: 'lines',
+          assistant: 'codex',
+          complete: false,
+          lines: codexLines([{ ts: 150, kind: 'user', text: 'audit the service' }]),
+        };
+      }
+      return { kind: 'unavailable', reason: 'the link dropped' };
+    });
+
+    const turns = await readRecentTurnsAsync(db, paneId);
+    expect(turns).toEqual({ conversation: '', turns: 0, said: 0 });
+    expect(calls).toBe(2);
+
+    // And maybeWriteSpawnReport must NOT stamp the worker `failed` ("No output").
+    calls = 0;
+    const write = await maybeWriteSpawnReport(
+      db,
+      childTabId,
+      paneId,
+      async () => 'should not run',
+      {
+        now: 300,
+      },
+    );
+    expect(write).toBeNull();
+    expect(new TabStore(db).getById(childTabId)?.spawn_report_state).toBeUndefined();
+  });
+
+  it('HostLink rejects an oversized transcript/lines reply that ignores maxBytes', async () => {
+    const server = createServer();
+    const wss = new WebSocketServer({ server });
+    wss.on('connection', (ws) => {
+      ws.on('message', (raw) => {
+        const msg = JSON.parse(raw.toString()) as {
+          ch: string;
+          op: string;
+          id: string;
+          paneId: string;
+        };
+        if (msg.ch === 'transcript' && msg.op === 'read') {
+          // Host ignores the 256-byte cap and sends 64 KiB of lines.
+          ws.send(
+            JSON.stringify({
+              ch: 'transcript',
+              op: 'lines',
+              id: msg.id,
+              paneId: msg.paneId,
+              assistant: 'codex',
+              lines: ['x'.repeat(65_536)],
+              complete: true,
+            }),
+          );
+        }
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const port = (server.address() as AddressInfo).port;
+    const link = new HostLink({
+      nodeId: 'trayo',
+      endpoint: `ws://127.0.0.1:${port}`,
+      token: 't'.repeat(32),
+      selfUrl: 'http://127.0.0.1:1',
+      apiKey: () => null,
+      onTranscript: () => {},
+      log: () => {},
+    });
+    cleanups.push(() => {
+      link.close();
+      wss.close();
+      server.close();
+    });
+    await waitFor(() => link.up);
+
+    const res = await link.readTranscript({
+      paneId: 'pane-oversize',
+      mode: 'tail',
+      maxBytes: 256,
+    });
+    expect(res.kind).toBe('unavailable');
+    if (res.kind === 'unavailable') expect(res.reason).toMatch(/byte limit/i);
+  });
 });

@@ -1146,6 +1146,19 @@ export async function readRecentTurnsAsync(
       sess?.assistant,
       { mode: 'tail', maxBytes: WIDE_TAIL_BYTES },
     );
+    // THE WIDE READ IS WHAT CONFIRMS THE ACCUSATION. If it failed — the host
+    // link dropped mid-read, timed out, or the file vanished — the narrow
+    // slice is unverified: `conversation` non-empty with `said: 0` is exactly
+    // the shape `maybeWriteSpawnReport` turns into "No output. This worker
+    // produced no assistant messages at all", about a worker whose machine
+    // was merely asleep.
+    //
+    // Two reviews fixed this independently and the finer one is kept: the
+    // other returned EMPTY on an inconclusive wide read, which also throws
+    // away a conversation we can legitimately summarise. Carrying `complete`
+    // instead separates the two questions — there is something to show, and
+    // we cannot confirm there is nothing — and the accusation is gated on it
+    // at the one site that makes it.
     if (wideRes.kind === 'lines') {
       scan = turnsInLines(wideRes.lines, wideRes.assistant);
       complete = wideRes.complete;

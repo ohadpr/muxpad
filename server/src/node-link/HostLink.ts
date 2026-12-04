@@ -211,6 +211,36 @@ export function wellFormed(m: LinkDown | LinkUp): boolean {
  */
 const MAX_PENDING_PANES = 64;
 
+/** Ceiling on a single `transcript/read` end — matches `MAX_TRANSCRIPT_READ_BYTES`
+ *  in `node-agent/link-server.ts` so the server enforces the same window bound
+ *  on incoming replies rather than trusting a remote host to obey `maxBytes`. */
+const MAX_TRANSCRIPT_READ_BYTES = 4 * 1024 * 1024;
+/** Slack for UTF-8 replacement chars when a multi-byte rune is split at a
+ *  byte-range boundary by `readTranscriptWindow`. */
+const TRANSCRIPT_BOUNDARY_SLACK = 64;
+
+/** Does a `transcript/lines` reply fit inside the requested byte budget?
+ *  Short-circuits as soon as the limit is exceeded so a hostile host cannot
+ *  force a full scan of an oversized payload. */
+function linesWithinBudget(
+  lines: readonly string[],
+  tailLines: readonly string[] | undefined,
+  maxBytes: number,
+): boolean {
+  let bytes = 0;
+  for (const l of lines) {
+    bytes += Buffer.byteLength(l, 'utf8');
+    if (bytes > maxBytes) return false;
+  }
+  if (tailLines) {
+    for (const l of tailLines) {
+      bytes += Buffer.byteLength(l, 'utf8');
+      if (bytes > maxBytes) return false;
+    }
+  }
+  return true;
+}
+
 export class HostLink {
   private ws: WebSocket | null = null;
   private closed = false;
@@ -255,7 +285,7 @@ export class HostLink {
   /** In-flight bounded transcript reads, by correlation id. See {@link readTranscript}. */
   private readonly transcriptReads = new Map<
     string,
-    { paneId: string; settle: (r: RemoteTranscriptRead) => void }
+    { paneId: string; maxBytes: number; settle: (r: RemoteTranscriptRead) => void }
   >();
   /** In-flight `files` pulls, by correlation id. See {@link fetchPath}. */
   private readonly fetches = new Map<
@@ -273,7 +303,13 @@ export class HostLink {
   private connect(): void {
     if (this.closed) return;
     const url = `${this.deps.endpoint.replace(/\/$/, '')}/link`;
-    const ws = new WebSocket(url, { headers: { 'x-muxpad-node-token': this.deps.token } });
+    const ws = new WebSocket(url, {
+      headers: { 'x-muxpad-node-token': this.deps.token },
+      // Cap a single link frame well below ws's 100 MiB default: a `both`
+      // transcript read is at most 8 MiB of raw lines (<= ~24 MiB JSON-escaped),
+      // and file transfers stream in 64 KiB chunks.
+      maxPayload: 32 * 1024 * 1024,
+    });
     this.ws = ws;
     ws.on('open', () => {
       this.backoff = this.deps.initialBackoffMs ?? 500;
@@ -384,6 +420,16 @@ export class HostLink {
         if (pending.paneId !== m.paneId) return;
         this.transcriptReads.delete(m.id);
         if (m.op === 'lines') {
+          if (!linesWithinBudget(m.lines, m.tailLines, pending.maxBytes)) {
+            this.log(
+              `[hostlink] ${this.deps.nodeId}: rejected oversized transcript/lines for ${m.paneId} (limit ${pending.maxBytes} B)`,
+            );
+            pending.settle({
+              kind: 'unavailable',
+              reason: 'transcript response exceeded byte limit',
+            });
+            return;
+          }
           pending.settle({
             kind: 'lines',
             lines: m.lines,
@@ -564,6 +610,8 @@ export class HostLink {
     if (this.ws?.readyState !== WebSocket.OPEN) {
       return Promise.resolve({ kind: 'unavailable', reason: 'not connected' });
     }
+    const endCap = Math.min(Math.max(1, Math.floor(opts.maxBytes)), MAX_TRANSCRIPT_READ_BYTES);
+    const responseBudget = (opts.mode === 'both' ? 2 : 1) * endCap + TRANSCRIPT_BOUNDARY_SLACK;
     const id = randomUUID();
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
@@ -573,6 +621,7 @@ export class HostLink {
       timer.unref?.();
       this.transcriptReads.set(id, {
         paneId: opts.paneId,
+        maxBytes: responseBudget,
         settle: (r) => {
           clearTimeout(timer);
           resolve(r);
