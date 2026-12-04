@@ -68,17 +68,23 @@ describe('the composer tools', () => {
     expect(SRC).toMatch(/<div className="chat-tools-session">\{sessionStrip\}<\/div>/);
   });
 
-  it('keeps btw with the commands, not on the session strip', () => {
-    // It was an icon on the strip — the one chip there that was a verb. "I
-    // don't want the branch icon, give me another command on the left bottom
-    // where we already have commands, call it 'btw'."
-    expect(SRC).toMatch(/btw…/);
+  it('keeps Fork with the commands (replacing btw), not on the session strip', () => {
+    // Fork replaced `btw…` in the exact same command slot — both surfaces:
+    // the desktop labelled tool row AND the touch `+` sheet. Nothing should
+    // offer the old empty-chat prefill any more.
+    expect(SRC).not.toMatch(/branchPrefill/);
     const start = readFileSync(join(__dirname, 'ChatStart.tsx'), 'utf8');
     expect(start).not.toMatch(/chat-status-seg -branch/);
-    // Both surfaces: the labelled row AND the sheet.
     const el = SRC.slice(SRC.indexOf('const composerTools = collapsedTools ? ('));
     const sheet = el.slice(0, el.indexOf(') : labelledTools ? ('));
-    expect(sheet).toMatch(/btw…/);
+    const labelled = el.slice(el.indexOf(') : labelledTools ? ('));
+    const desktopRow = labelled.slice(0, labelled.lastIndexOf(') : ('));
+    expect(sheet).not.toMatch(/>\s*btw…\s*</);
+    expect(desktopRow).not.toMatch(/>\s*btw…\s*</);
+    expect(sheet).toMatch(/<SvgFork \/>/);
+    expect(sheet).toMatch(/\bFork\b/);
+    expect(desktopRow).toMatch(/<SvgFork \/>/);
+    expect(desktopRow).toMatch(/\bFork\b/);
   });
 
   it('opens its sheet upward, away from the bottom of the screen', () => {

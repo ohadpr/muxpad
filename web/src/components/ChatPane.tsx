@@ -47,7 +47,6 @@ import { type AgentLaunchOptions, ApiError, type RecentFolder, api } from '../ap
 import {
   AGENT_BACKENDS,
   type AgentBackendId,
-  HOUSE_CHAT_CREATE,
   backendLabel,
   conversionFailure,
 } from '../lib/agent-backend';
@@ -60,7 +59,6 @@ import {
 import { browserOpenIntent, injectBrowserMoments } from '../lib/browser-card';
 import { useBrowserFontSize } from '../lib/browser-font';
 import { ACTIONS_POLL_MS, injectActionCards, useChatActions } from '../lib/chat-actions';
-import { branchPrefill, draftKeyFor } from '../lib/chat-branch';
 import {
   type DirectedWork,
   directedIsStale,
@@ -68,6 +66,7 @@ import {
   removeDirected,
   syncReported,
 } from '../lib/chat-directed';
+import { forkCapability } from '../lib/chat-fork';
 import {
   MAX_MENTION_ROWS,
   MAX_SPAWN_CARDS,
@@ -276,10 +275,9 @@ function SvgAttach() {
   );
 }
 
-/** The branch mark — the same one the rail draws for a spawned chat, which is
- *  the nearest thing muxpad has to a word for "another conversation, from
- *  here". Menu scale, like the two below it. */
-function SvgBranch() {
+/** Fork: one line splitting into two that both carry on. Menu scale, like the
+ *  other composer tool icons. */
+function SvgFork() {
   return (
     <svg
       width="16"
@@ -292,10 +290,10 @@ function SvgBranch() {
       strokeLinecap="round"
       strokeLinejoin="round"
     >
-      <circle cx="6" cy="5.5" r="2.4" />
-      <circle cx="6" cy="18.5" r="2.4" />
-      <circle cx="18" cy="8" r="2.4" />
-      <path d="M6 7.9v8.2M8.4 5.5h4.2a3 3 0 0 1 3 3v.4" />
+      <circle cx="12" cy="19" r="2.4" />
+      <circle cx="6" cy="5" r="2.4" />
+      <circle cx="18" cy="5" r="2.4" />
+      <path d="M6 7.4v1.6a4 4 0 0 0 4 4h4a4 4 0 0 0 4-4V7.4M12 13v3.6" />
     </svg>
   );
 }
@@ -2081,61 +2079,51 @@ export const ChatPane = memo(function ChatPane({
   const [agentStatus, setAgentStatus] = useState<AgentStatus | null>(null);
   const [folder, setFolder] = useState<{ cwd: string; hasProject: boolean } | null>(null);
 
-  // ── BRANCH ────────────────────────────────────────────────────────────────
-  // A new chat beside this one, in the same folder, pre-filled to go and read
-  // this one. For "a long running, big context task… that contains context you
-  // want to consult with or do something parallel with".
+  // ── FORK ──────────────────────────────────────────────────────────────────
+  // A new chat beside this one that STARTS WITH THIS ONE'S REAL CONTEXT — the
+  // transcript copied on disk into a fresh session id by the server
+  // (server/src/chat/session-fork.ts), resumed natively from its first boot.
+  // Replaces the old `btw…` prefill, which opened an empty chat and spent a
+  // turn re-reading a 200-line tail.
   //
-  // A PEER, NOT A SUB-CHAT, and that is the whole design decision — see
-  // lib/chat-branch.ts. A child would report its findings back into a
-  // conversation you walked away from and then retire itself underneath you,
-  // which is the opposite of a chat you intend to sit in.
-  const [branching, setBranching] = useState(false);
-  const branch = useCallback(async () => {
-    if (branching) return;
-    setBranching(true);
-    try {
-      const groups = cachedAllTabs() ?? (await loadAllTabs());
-      const group = groups.find((g) => g.tabs.some((t) => t.id === tabId));
-      if (!group) return;
-      const here = group.tabs.find((t) => t.id === tabId);
-      const made = await api.createTab(group.id, {
-        ...HOUSE_CHAT_CREATE,
-        // Same folder, because the point is to work on the same thing. The
-        // MODE is deliberately not copied: a branch is a chat you are going to
-        // talk to, so it gets the house arrangement like every other new chat.
-        ...(folder?.cwd ? { cwd: folder.cwd } : {}),
-      });
-      // The draft is seeded on the NEW pane's key before we navigate, so the
-      // chat mounts with it already in the box — there is no frame where the
-      // composer is empty and then fills in, and nothing is sent for you.
+  // A PEER, NOT A SUB-CHAT, and that is still the whole design decision. A
+  // sub-chat is work this chat delegated: it reports back into its parent's
+  // log and retires itself underneath you when done. A fork is the opposite —
+  // a chat YOU intend to sit in alongside the original while the original
+  // keeps running untouched. `at` cuts the copy at the end of the turn holding
+  // that message (Claude only).
+  const [forking, setForking] = useState(false);
+  const fork = useCallback(
+    async (at?: string) => {
+      if (forking) return;
+      setForking(true);
       try {
-        const full = await api.getTab(made.id);
-        const fresh = full.panes?.[0];
-        if (fresh)
-          localStorage.setItem(
-            draftKeyFor(fresh.id),
-            branchPrefill({ name: here?.name ?? 'the other chat', paneId }),
-          );
-      } catch {
-        // No draft, then. The chat still opens, in the right folder, and the
-        // user can say what they want — strictly better than failing the whole
-        // branch over a prefill.
+        const groups = cachedAllTabs() ?? (await loadAllTabs());
+        const group = groups.find((g) => g.tabs.some((t) => t.id === tabId));
+        if (!group) return;
+        const made = await api.forkChat(paneId, at ? { at } : {});
+        insertTabRow(group.id, made);
+        void navigate({
+          to: '/w/$wsSlug/t/$tabSlug',
+          params: { wsSlug: group.slug, tabSlug: made.slug },
+        });
+      } catch (e) {
+        setNotice({
+          text: e instanceof Error ? `Could not fork: ${e.message}` : 'Could not fork.',
+          tone: 'danger',
+        });
+      } finally {
+        setForking(false);
       }
-      insertTabRow(group.id, made);
-      void navigate({
-        to: '/w/$wsSlug/t/$tabSlug',
-        params: { wsSlug: group.slug, tabSlug: made.slug },
-      });
-    } catch (e) {
-      setNotice({
-        text: e instanceof Error ? `Could not branch: ${e.message}` : 'Could not branch.',
-        tone: 'danger',
-      });
-    } finally {
-      setBranching(false);
-    }
-  }, [branching, tabId, folder, paneId, navigate]);
+    },
+    [forking, tabId, paneId, navigate],
+  );
+  // ChatRow is memoised: hand it ONE stable function for the life of the pane,
+  // reading the latest `fork` through a ref, so offering "Fork from here" on
+  // every assistant message never re-renders the transcript.
+  const forkRef = useRef(fork);
+  forkRef.current = fork;
+  const forkAt = useCallback((eventId: string) => void forkRef.current(eventId), []);
   // Authoritative emptiness, from the server (see the session frame). Starts
   // TRUE — "assume there is history until told otherwise" — so a slow first
   // frame can never flash the alternatives over someone's conversation.
@@ -2168,6 +2156,28 @@ export const ChatPane = memo(function ChatPane({
   // Start button, not a field that would queue into nothing.
   const agentStarting = agentNative && !session?.current_sid && !stale && !provisionError;
   const composerOpen = Boolean(session?.current_sid) || agentStarting;
+  // Fork needs a copyable transcript on disk: Claude (whole + per-message) and
+  // Codex (whole chat, best effort). Unsupported backends (Cursor, Antigravity)
+  // and empty/remote chats degrade honestly — never silently opening an empty
+  // chat. `forkFromMessage` stays stable per capability so memoised ChatRows
+  // never re-render when unrelated composer state changes.
+  const forkCap = forkCapability({
+    assistant: session?.assistant,
+    currentSid: session?.current_sid,
+    hasMessages,
+    remoteHost,
+  });
+  const forkFromMessage = forkCap.canForkMessage ? forkAt : undefined;
+  const onForkWhole = useCallback(() => {
+    if (!forkCap.canFork) {
+      setNotice({
+        text: forkCap.reason ?? 'This chat cannot be forked.',
+        tone: 'info',
+      });
+      return;
+    }
+    void fork();
+  }, [forkCap.canFork, forkCap.reason, fork]);
   // The pane's agent mode (Chat / Agent), from the session frame. NULL means
   // "not told yet" and is rendered as NO chip at all — an older server omits
   // the field, and drawing "Agent" for it would put a confident claim about
@@ -4953,7 +4963,14 @@ export const ChatPane = memo(function ChatPane({
       if (e.kind === 'tool_result')
         return <ToolRow key={e.id} result={e} anchorId={anchorId} onOpen={setOpenTool} />;
       return (
-        <ChatRow key={e.id} event={e} anchorId={anchorId} onOpenImage={setOpenImage} hl={hl} />
+        <ChatRow
+          key={e.id}
+          event={e}
+          anchorId={anchorId}
+          onOpenImage={setOpenImage}
+          hl={hl}
+          onFork={forkFromMessage}
+        />
       );
     };
 
@@ -5304,6 +5321,7 @@ export const ChatPane = memo(function ChatPane({
     jumpTargetId,
     jumpTerms,
     toolIndex,
+    forkFromMessage,
     // The cards live in the transcript now, so the transcript re-renders when a
     // child is spawned or finishes. That is one memo recompute per `tab.updated`
     // for this chat's children — the rows themselves are memoized, which is what
@@ -5722,15 +5740,20 @@ export const ChatPane = memo(function ChatPane({
           <button
             type="button"
             role="menuitem"
-            className="chat-tools-item"
-            disabled={branching}
+            className={`chat-tools-item${!forkCap.canFork ? ' -unavailable' : ''}`}
+            disabled={forking}
+            aria-disabled={!forkCap.canFork || undefined}
+            title={
+              forkCap.reason ??
+              "Fork — a new chat that starts with this chat's full context. This chat keeps running."
+            }
             onClick={() => {
               setToolsOpen(false);
-              void branch();
+              onForkWhole();
             }}
           >
-            <SvgBranch />
-            btw…
+            <SvgFork />
+            Fork
           </button>
           {/* ── AND THE SESSION, IN THE SHEET ────────────────────────────
               A phone does not get a tool row: "I don't want that stuff to
@@ -5768,22 +5791,26 @@ export const ChatPane = memo(function ChatPane({
           while the field is empty (mic → send → queue, as drawn): dictation
           REPLACES typing, where everything else here adds something to a
           message you are writing. */}
-      {/* ── btw ─────────────────────────────────────────────────────────
-          A new chat beside this one, in the same folder, pre-filled to read
-          it. It was an icon on the session strip — the one chip there that
-          was a verb — and it is a COMMAND, so it sits with the commands under
-          the name the report gave it. The tooltip carries what it does;
-          "btw…" is what you reach for when the thing you want to say is not
-          this conversation. */}
+      {/* ── Fork ────────────────────────────────────────────────────────
+          Replaces `btw…` in the exact same command slot: a new PEER chat that
+          carries this chat's real history (copied on disk by the server),
+          rather than an empty chat told to read a 200-line tail. Backends that
+          cannot be forked (Cursor, Antigravity) stay visible as muted and say
+          honestly why on hover or click — never silently opening an empty chat.
+          Per-message "Fork from here" lives on the assistant messages. */}
       <button
         type="button"
-        className="chat-tool-btn"
-        disabled={branching}
-        onClick={() => void branch()}
-        title="btw — a new chat in this folder, pre-filled to read this one. This chat keeps running."
+        className={`chat-tool-btn${!forkCap.canFork ? ' -unavailable' : ''}`}
+        disabled={forking}
+        aria-disabled={!forkCap.canFork || undefined}
+        onClick={onForkWhole}
+        title={
+          forkCap.reason ??
+          "Fork — a new chat that starts with this chat's full context. This chat keeps running."
+        }
       >
-        <SvgBranch />
-        btw…
+        <SvgFork />
+        Fork
       </button>
     </>
   ) : (
@@ -6775,7 +6802,7 @@ export const ChatPane = memo(function ChatPane({
               ) : null}
               {/* ── THE TOOL ROW — DESKTOP ONLY ─────────────────────────
                   Everything that is about this chat rather than about the
-                  words in the box: Attach, Review a screen and btw on the
+                  words in the box: Attach, Review a screen and Fork on the
                   left, the model chip at the far end.
 
                   A PHONE GETS NO ROW. "I don't want that stuff to take up

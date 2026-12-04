@@ -41,6 +41,7 @@ import { publishRoutes } from './routes/publish.js';
 import { pushRoutes } from './routes/push.js';
 import { reviewRoutes } from './routes/review.js';
 import { archiveRoutes, searchRoutes } from './routes/search.js';
+import { sessionForkRoutes } from './routes/session-fork.js';
 import { connectorRoutes } from './routes/slack.js';
 import { summaryRoutes } from './routes/summary.js';
 import { tabsRoutes } from './routes/tabs.js';
@@ -445,6 +446,7 @@ export function createApp(deps: AppDeps): Hono {
   // SSE mirror of /ws/events — curl-able subscription for scripts/agents.
   app.route('/api/events', eventsRoutes(resolved));
   app.route('/api/agent-sessions', agentSessionsRoutes(lifecycle));
+  app.route('/api/agent-sessions', sessionForkRoutes(lifecycle));
   // What the empty chat's harness picker needs to offer folder + model at the
   // moment of choosing, in one read (see routes/agent-launch.ts).
   app.route('/api/agent-launch', agentLaunchRoutes(resolved));

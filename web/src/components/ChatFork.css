@@ -1,0 +1,85 @@
+/* ── "Fork from here" on an assistant message ─────────────────────────────
+   Quiet until wanted: invisible at rest on a pointer device and revealed on
+   hover/focus of its own message. Absent on touch, where a long-press menu
+   carries it instead. It is a verb on one message, not chrome — it must never
+   compete with the text it sits under.
+
+   Ink is --chat-dim (not --fg-faint): themes.test.ts audits every text role
+   against WCAG AA across all themes, and --fg-faint is decorative only. */
+.chat-fork-here {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 2px;
+  padding: 3px 6px;
+  border: none;
+  border-radius: var(--radius-md, 6px);
+  background: none;
+  color: var(--chat-dim, var(--fg-dim));
+  font-family: var(--ui-font, inherit);
+  font-size: 0.6875rem;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--dur-fast, 120ms) var(--ease, ease);
+}
+.chat-turn:hover > .chat-fork-here,
+.chat-fork-here:focus-visible {
+  opacity: 1;
+}
+.chat-fork-here:hover {
+  color: var(--chat-fg, var(--fg));
+  background: color-mix(in srgb, var(--chat-fg, var(--fg)) 6%, transparent);
+}
+/* Touch: no hover to reveal it, so the button is not shown at all — under
+   every reply it was a row of chrome and a fork one stray thumb away. The
+   verb lives in the long-press menu (ChatMessageMenu.tsx). The message is not
+   selectable either: the platform's selection would race the hold, and the
+   menu's "Copy" takes the whole message. */
+@media (hover: none) {
+  .chat-fork-here {
+    display: none;
+  }
+  .chat-turn-assistant > .chat-msg {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  .chat-turn-assistant[data-pressing="true"] > .chat-msg {
+    opacity: 0.7;
+    transition: opacity 400ms var(--ease, ease);
+  }
+}
+
+/* ── The long-press menu ───────────────────────────────────────────────── */
+.chat-msg-menu {
+  position: fixed;
+  z-index: 1200;
+  min-width: 200px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-elev);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--shadow-lg);
+  font-family: var(--ui-font, inherit);
+  font-size: 0.9375rem;
+}
+.chat-msg-menu-item {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  text-align: left;
+  background: transparent;
+  border: none;
+  border-radius: 7px;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.chat-msg-menu-item:active,
+.chat-msg-menu-item:hover {
+  background: var(--bg-hover);
+}

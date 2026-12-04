@@ -1450,8 +1450,8 @@ export function SessionBar({
           It was an icon-only button on this strip — the one cell that was a
           verb rather than a fact. It is a COMMAND, and the composer already
           has a place for commands: the tool row on a desktop, the `+` sheet on
-          a phone, where it sits beside Attach and Review a screen under the
-          name the report gave it, "btw". See composerTools in ChatPane.
+          a phone, where Fork sits beside Attach and Review a screen. See
+          composerTools in ChatPane.
 
           This strip is back to being only facts about the session. */}
       {/* ── "WORKING…" IS NOT A CELL ──────────────────────────────────────

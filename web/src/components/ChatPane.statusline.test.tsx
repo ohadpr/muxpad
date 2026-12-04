@@ -613,10 +613,10 @@ describe('the background-command cell', () => {
 });
 
 /**
- * BRANCH IS NOT ON THIS STRIP. It was the one chip here that was a verb
- * rather than a fact, and it is a COMMAND — so it moved to where the composer
- * keeps commands (the tool row on a desktop, the `+` sheet on a phone) under
- * the name the report gave it: "btw…". ChatPane.tools.test owns it now.
+ * FORK IS NOT ON THIS STRIP. It was the one chip here that was a verb rather
+ * than a fact, and it is a COMMAND — so it moved to where the composer keeps
+ * commands (the tool row on a desktop, the `+` sheet on a phone).
+ * ChatPane.tools.test owns it now.
  */
 describe('the session strip carries facts, not commands', () => {
   it('renders no branch control of its own', () => {

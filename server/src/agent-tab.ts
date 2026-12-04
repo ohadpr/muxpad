@@ -60,6 +60,21 @@ export interface BootstrapTabInput {
    * sub-chat that must land on the machine that asked.
    */
   node_id?: string | undefined;
+  /**
+   * A session to CONTINUE rather than start fresh: the pane boots straight into
+   * `muxpad agent … --resume <sid>`. Used by chat fork (routes/session-fork.ts),
+   * where the transcript copy already exists on disk before the runner spawns,
+   * so there is no window in which a respawn would resume the source session.
+   * Caller has already validated the sid's charset and created the file.
+   */
+  resume?: string | undefined;
+  /**
+   * Use `cwd` exactly — no snap up to the git root. A resumed Claude session
+   * must run in the directory its transcript was recorded in (Claude keys
+   * project dirs by cwd), so a forked session from a subdirectory would
+   * otherwise boot one level up and fail to find its history.
+   */
+  exactCwd?: boolean | undefined;
 }
 
 /**
@@ -107,6 +122,8 @@ export function agentStartupCmd(opts: {
   backend?: 'claude' | 'codex' | 'cursor' | 'antigravity' | 'pick' | undefined;
   mode?: AgentMode | undefined;
   model?: string | undefined;
+  /** Same `--resume <sid>` tail ws.ts's self-heal writes after hello. */
+  resume?: string | undefined;
 }): string {
   // A PENDING pane keeps the exact literal `muxpad agent --pick`: several call
   // sites (the harness-choice routes' 409 gate, the dead-runner sweep's skip)
@@ -120,7 +137,8 @@ export function agentStartupCmd(opts: {
   // Single-quoted model so zsh's nomatch can't glob-error on ids with brackets
   // ('claude-opus-4-8[1m]'); the charset gate upstream makes the quoting safe.
   const modelPart = opts.model ? ` --model '${opts.model}'` : '';
-  return `muxpad agent${backendPart}${modePart}${modelPart}`;
+  const resumePart = opts.resume ? ` --resume ${opts.resume}` : '';
+  return `muxpad agent${backendPart}${modePart}${modelPart}${resumePart}`;
 }
 
 /**
@@ -233,10 +251,19 @@ export async function bootstrapTab(
       // context — LOCALLY. `safeCwd`/`agentCwd` both stat THIS filesystem, so
       // for another machine they answer about the wrong disk and fall back to
       // this one's home; the path is recorded as asked and resolved there.
-      cwd: remote ? (input.cwd ?? null) : agent ? agentCwd(safeCwd(input.cwd)) : safeCwd(input.cwd),
+      cwd: remote
+        ? (input.cwd ?? null)
+        : agent && !input.exactCwd
+          ? agentCwd(safeCwd(input.cwd))
+          : safeCwd(input.cwd),
       node_id: nodeId,
       startup_cmd: agent
-        ? agentStartupCmd({ backend: input.backend, mode, model: input.model })
+        ? agentStartupCmd({
+            backend: input.backend,
+            mode,
+            model: input.model,
+            resume: input.resume,
+          })
         : null,
       // Agent tabs land directly on the chat face; the (hidden) terminal face
       // spawns the pty underneath, which runs the startup command.

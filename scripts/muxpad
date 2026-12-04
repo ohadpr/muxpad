@@ -4285,6 +4285,7 @@ agent_subcommand_usage() {
   case "$1" in
     new) echo 'usage: muxpad agent new [--workspace=<id>] [--cwd=<dir>] [--name=<tab name>] [--model=<model>] [--mode=chat|agent] [--backend=claude|codex|cursor|antigravity|pick] [--detached] "first message"' ;;
     list) echo 'usage: muxpad agent list' ;;
+    fork) echo 'usage: muxpad agent fork [<paneId>] [--at=<message id>] [--name=<tab name>]   (defaults to this chat)' ;;
     rebase) echo 'usage: muxpad agent rebase [<paneId>] [--mode=chat|agent]   — same chat, fresh context, current instructions' ;;
     respawn) echo 'usage: muxpad agent respawn <paneId> | --all [--backend=<id>]' ;;
     send) echo 'usage: muxpad agent send <paneId> "message"' ;;
@@ -4292,6 +4293,42 @@ agent_subcommand_usage() {
     transcript) echo 'usage: muxpad agent transcript <paneId> [--tail=N]' ;;
     wait) echo 'usage: muxpad agent wait <paneId> [--timeout=SEC]' ;;
   esac
+}
+
+cmd_agent_fork() {
+  require_api_url
+  require_jq
+  reset_flags at name
+  parse_flags at name -- "$@"
+  local pane="${POSITIONAL[0]:-${MUXPAD_PANE_ID:-}}"
+  if [ -z "$pane" ]; then
+    echo 'usage: muxpad agent fork [<paneId>] [--at=<message id>] [--name=<tab name>]   (defaults to this chat)' >&2
+    exit 1
+  fi
+  local body='{'
+  [ -n "${FLAG_at:-}" ] && body+="\"at\":$(json_string "$FLAG_at")"
+  if [ -n "${FLAG_name:-}" ]; then
+    [ "$body" != '{' ] && body+=','
+    body+="\"name\":$(json_string "$FLAG_name")"
+  fi
+  body+='}'
+  local tab_json tab_id tab_slug ws_id pane_id ws_slug url
+  tab_json="$(http_request POST "/api/agent-sessions/$pane/fork" "$body")"
+  tab_id="$(printf '%s' "$tab_json" | jq -r '.id')"
+  tab_slug="$(printf '%s' "$tab_json" | jq -r '.slug')"
+  ws_id="$(printf '%s' "$tab_json" | jq -r '.workspace_id // empty')"
+  pane_id="$(printf '%s' "$tab_json" | jq -r '.panes[0].id // empty')"
+  ws_slug="$(http_request GET '/api/workspaces?all=1' | jq -r --arg id "$ws_id" '.[] | select(.id == $id) | .slug')"
+  url="$(printable_base)/w/${ws_slug:-$ws_id}/t/$tab_slug"
+  if [ "$JSON_OUTPUT" = "1" ]; then
+    printf '{"tab_id":%s,"pane_id":%s,"url":%s}\n' \
+      "$(json_string "$tab_id")" "$(json_string "$pane_id")" "$(json_string "$url")"
+    return
+  fi
+  printf '%s✓%s forked — %s\n' "$C_GREEN" "$C_RESET" "$(printf '%s' "$tab_json" | jq -r '.name')"
+  printf '  %stab:%s  %s\n' "$C_DIM" "$C_RESET" "$tab_id"
+  printf '  %spane:%s %s\n' "$C_DIM" "$C_RESET" "$pane_id"
+  printf '  %surl:%s  %s\n' "$C_DIM" "$C_RESET" "$url"
 }
 
 cmd_agent_rebase() {
@@ -4375,7 +4412,7 @@ cmd_agent() {
   # `muxpad agent --resume <sid>`).
   local _sub="${1:-}" _a
   case "$_sub" in
-    new|list|rebase|respawn|send|stop|transcript|wait)
+    new|list|fork|rebase|respawn|send|stop|transcript|wait)
       # STOPS AT `--`, like every other argv scan should. Past the separator a
       # token is DATA, and `muxpad agent send <pane> -- "--help"` is someone
       # sending the literal text `--help` to a worker — printing usage and
@@ -4390,6 +4427,7 @@ cmd_agent() {
   case "$_sub" in
     new) shift; cmd_agent_new "$@"; return ;;
     list) shift; require_jq; cmd_agent_list "$@"; return ;;
+    fork) shift; cmd_agent_fork "$@"; return ;;
     rebase) shift; cmd_agent_rebase "$@"; return ;;
     respawn) shift; cmd_agent_respawn "$@"; return ;;
     send) shift; require_jq; cmd_agent_send "$@"; return ;;
