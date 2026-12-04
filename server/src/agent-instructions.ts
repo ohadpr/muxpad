@@ -240,6 +240,9 @@ export const INSTRUCTION_TOPICS: Readonly<Record<string, string>> = {
   publish: `- \`muxpad publish <file-or-dir> [--name=slug]\` — hosts the artifact and
   prints a PUBLIC internet URL. Use \`--name=<slug>\` for a stable
   re-publishable URL; \`muxpad publish --rm <slug>\` takes one down.
+  The source must be in your chat's working directory or
+  \`$MUXPAD_ARTIFACTS_DIR\` (write artifacts there, not /tmp); server data,
+  ~/.config and credentials are refused.
 
   **MADE SOMETHING TO LOOK AT? PUBLISH IT AND HAND BACK THE URL. ALWAYS.**
   A page, a report, a dashboard, a chart, a comparison, a map of something — if

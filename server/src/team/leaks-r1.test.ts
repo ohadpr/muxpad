@@ -34,6 +34,8 @@ function world() {
   vi.stubEnv('MUXPAD_AUTH_MODE', 'proxy');
   vi.stubEnv('MUXPAD_AUTH_PROXY_SECRET', TEST_PROXY_SECRET);
   vi.stubEnv('MUXPAD_AUTH_ALLOWED_DOMAIN', 'trayo.ai');
+  // These fixtures publish from scratch dirs: an admin-configured root (R2).
+  vi.stubEnv('MUXPAD_PUBLISH_ROOTS', tmpdir());
   vi.stubEnv('MUXPAD_ADMINS', 'boss@trayo.ai');
   vi.stubEnv('MUXPAD_PUBLIC_BASE_URL', 'https://pub.trayo.ai');
   const db = openDb(':memory:');
@@ -190,7 +192,7 @@ describe('A6: usage lists only chats you can see', () => {
 describe('A1–A3/V13: publishing', () => {
   async function published() {
     const w = world();
-    const src = join(w.dataDir, 'src');
+    const src = join(mkdtempSync(join(tmpdir(), 'pub-src-')), 'src');
     mkdirSync(src);
     writeFileSync(join(src, 'index.html'), '<h1>ana</h1>');
     const post = (who: string, body: unknown) =>
@@ -207,7 +209,7 @@ describe('A1–A3/V13: publishing', () => {
 
   it('a teammate cannot republish over someone else’s name (implicit or --update)', async () => {
     const { post, made, dataDir } = await published();
-    const evil = join(dataDir, 'evil');
+    const evil = join(mkdtempSync(join(tmpdir(), 'pub-src-')), 'evil');
     mkdirSync(evil);
     writeFileSync(join(evil, 'index.html'), '<h1>bo</h1>');
     expect((await post('bo@trayo.ai', { path: evil, name: 'report' })).status).toBe(403);
@@ -221,7 +223,7 @@ describe('A1–A3/V13: publishing', () => {
 
   it('delete by short name acts on — and checks — the exact same artifact', async () => {
     const { app, post, made, dataDir } = await published();
-    const other = join(dataDir, 'draft');
+    const other = join(mkdtempSync(join(tmpdir(), 'pub-src-')), 'draft');
     mkdirSync(other);
     writeFileSync(join(other, 'index.html'), 'draft');
     await new Promise((r) => setTimeout(r, 5));

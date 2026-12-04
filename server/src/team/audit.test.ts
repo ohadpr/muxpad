@@ -23,6 +23,8 @@ function world() {
   vi.stubEnv('MUXPAD_AUTH_MODE', 'proxy');
   vi.stubEnv('MUXPAD_AUTH_PROXY_SECRET', TEST_PROXY_SECRET);
   vi.stubEnv('MUXPAD_AUTH_ALLOWED_DOMAIN', 'trayo.ai');
+  // These fixtures publish from scratch dirs: an admin-configured root (R2).
+  vi.stubEnv('MUXPAD_PUBLISH_ROOTS', tmpdir());
   vi.stubEnv('MUXPAD_ADMINS', 'boss@trayo.ai');
   vi.stubEnv('MUXPAD_PUBLIC_BASE_URL', 'https://pub.trayo.ai');
   const db = openDb(':memory:');
@@ -103,7 +105,7 @@ describe('the audit log', () => {
 describe('publish attribution', () => {
   it('records the publisher, lists it, and lets only them or an admin take it down', async () => {
     const { app, as, dataDir } = world();
-    const src = join(dataDir, 'src');
+    const src = join(mkdtempSync(join(tmpdir(), 'pub-src-')), 'src');
     mkdirSync(src);
     writeFileSync(join(src, 'index.html'), '<h1>hi</h1>');
     const pub = await app.request('/api/publish', {

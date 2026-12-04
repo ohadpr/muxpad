@@ -94,12 +94,21 @@ export function publisherOf(db: Database.Database, asked: string): PublishRecord
 const hasTable = (db: Database.Database) =>
   !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'publishes'").get();
 
-/** May the caller change this artifact? Unattributed (pre-M6): anyone. */
+/**
+ * May the caller change this artifact?
+ *
+ * In team mode an artifact with NO publisher on record is an admin's to
+ * manage (review R2): that state is a publish still in flight (the tree is
+ * live before its attribution is written), a pre-M6 legacy artifact, or a
+ * database restored to before it was published — and in none of them is
+ * "anyone may replace or delete it" the right answer.
+ */
 function mayManage(rec: PublishRecord | null, p: Principal | null): boolean {
-  if (!rec || teamAuthConfig().mode === 'off' || p?.kind === 'system' || isAdmin(p)) return true;
+  if (teamAuthConfig().mode === 'off' || p?.kind === 'system' || isAdmin(p)) return true;
+  if (!rec) return false;
   const me = principalUser(p)?.id ?? null;
   const owner = rec.last_by ?? rec.first_by ?? null;
-  return !owner || (!!me && (owner === me || rec.first_by === me));
+  return !!owner && !!me && (owner === me || rec.first_by === me);
 }
 
 export function publishAttribution(deps: {

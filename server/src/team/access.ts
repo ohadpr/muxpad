@@ -3,6 +3,7 @@ import { setPaneOwnerEnv } from '../pane-key.js';
 import { UserStore } from './UserStore.js';
 import { currentPrincipal } from './actor.js';
 import { type Principal, isAdmin, principalUser, setPaneUserResolver } from './identity.js';
+import { artifactsDirFor } from './publish-sources.js';
 
 /**
  * WHO MAY SEE AND WHO MAY ACT (milestone 4).
@@ -250,7 +251,12 @@ export function installPaneOwnerEnv(db: Database.Database): void {
     const u = row?.owner_id ? new UserStore(db).get(row.owner_id) : null;
     if (!u) return {};
     const name = u.name?.trim() || u.email.split('@')[0] || u.email;
-    return { MUXPAD_OWNER_EMAIL: u.email, MUXPAD_OWNER_NAME: name };
+    // Where this owner's agents stage anything they mean to publish (R2).
+    return {
+      MUXPAD_OWNER_EMAIL: u.email,
+      MUXPAD_OWNER_NAME: name,
+      MUXPAD_ARTIFACTS_DIR: artifactsDirFor(u.id),
+    };
   });
 }
 
