@@ -7,6 +7,7 @@ import { MOBILE_BREAKPOINT } from '../lib/mobile-layout';
 import { isChatListPath, rendersAppBody, usesChatList } from '../lib/mobile-nav';
 import { keepsShell } from '../lib/shell-routes';
 import { SIDENAV_MIN_WIDTH, updateSettings, useSettings } from '../settings';
+import { useTabs } from '../tabs';
 import { useMediaQuery } from '../use-media-query';
 import { useWindowAttention } from '../use-window-attention';
 import { useWorkspaces, visibleWorkspaces } from '../workspaces';
@@ -50,7 +51,19 @@ export function AppLayout() {
   // an ANSI-heavy log) would otherwise pin the alert favicon permanently —
   // with no surface in which to clear it, since clearing needs a tab the
   // navigator can reach. An alert you cannot dismiss is worse than no alert.
-  useWindowAttention(visibleWorkspaces(workspaces));
+  // …and WHICH tab is the busy one, which the rollup alone cannot say: every
+  // open muxpad tab reads the same rollup, so every one of them drew the same
+  // mark. The status of the chat THIS browser tab is showing is what separates
+  // "switch to me" from "something is running somewhere". No new traffic:
+  // WorkspaceLayout already holds this workspace's tab list, and useTabs is a
+  // shared cache with one driver per workspace.
+  const { tabs: wsTabs } = useTabs(
+    (wsSlug ? workspaces.find((w) => w.slug === wsSlug)?.id : null) ?? '',
+  );
+  const hereStatus = activeTabSlug
+    ? (wsTabs.find((t) => t.slug === activeTabSlug)?.status ?? null)
+    : null;
+  useWindowAttention(visibleWorkspaces(workspaces), hereStatus);
   // A chat may carry its own theme (see lib/chat-theme): the whole window
   // follows the tab you are in, and falls back to the device's default for a
   // chat that has no opinion.

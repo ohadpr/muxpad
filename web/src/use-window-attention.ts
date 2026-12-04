@@ -1,60 +1,115 @@
-import type { Workspace } from '@muxpad/shared';
+import type { PaneStatus, Workspace } from '@muxpad/shared';
 import { useEffect } from 'react';
 
 const FAVICON = '/favicon.svg';
 const FAVICON_ATTENTION = '/favicon-attention.svg';
 const FAVICON_WORKING = '/favicon-working.svg';
+/** The spinner, as four files rather than one animated SVG: Chrome does not
+ *  run SMIL or CSS inside a favicon, so the only animation a tab strip will
+ *  actually play is one we drive by swapping `href`. Same four positions as
+ *  the title frames, and advanced off the same tick so the two never disagree. */
+const FAVICON_SPIN = [0, 1, 2, 3].map((i) => `/favicon-working-${i}.svg`);
 
 /**
  * ── THE TAB STRIP IS THE ONLY SURFACE THAT IS ALWAYS ON SCREEN ───────────
  *
  * Asked for directly: "make our favicon or title indicate 'working' — it would
- * be helpful when looking at tab headers in the browser."
+ * be helpful when looking at tab headers in the browser." Then, on the first
+ * version: "the indicators are unclear … right now all tabs have full circles.
+ * we likely want animation to indicate busy."
  *
- * Both, because they fail at different moments. In a browser with twenty tabs
- * open the TITLE is cut to two or three characters, or to nothing at all once
- * the strip is full — but the FAVICON never shrinks below 16px and never
- * disappears. The favicon is therefore the signal; the title prefix is what
- * you read when the tab is wide enough to have one.
+ * Both complaints are the same bug. The first version read ONE rollup across
+ * every workspace, so every open muxpad tab drew the same mark — which is
+ * true, useless, and exactly the question the tab strip is being asked: not
+ * "is anything running" but "WHICH of these tabs is the one running".
  *
- * Three states, highest first:
+ * So the signal is per browser tab, and it is a language of circles:
  *
- *   attention · a pane rang BEL, or a question is waiting. Something wants
- *               YOU. Outranks working — a chat can be both, and the one worth
- *               interrupting for is this one.
- *   working   · an agent is mid-turn somewhere in this browser session.
- *   idle      · nothing is running.
+ *   `!`      attention, anywhere — a BEL rang or a question waits. STATIC,
+ *            and it outranks everything: a chat can be working and asking at
+ *            once, and the ask is the one worth interrupting for.
+ *   ◐◓◑◒     THE CHAT IN THIS TAB is working. It SPINS. Motion is the one
+ *            thing a 16px glyph can say that a shape cannot, and it is
+ *            reserved for the one tab you would switch to.
+ *   `○`      something is working, but somewhere else. Hollow and still:
+ *            present, not yours.
+ *   (none)   idle.
+ *
+ * Nothing here is told apart by hue — the title has no colour at all, and the
+ * favicon pairs each state with its own shape for the same reason the theme
+ * sweep forbids hue-only states.
  */
-export type WindowActivity = 'attention' | 'working' | 'idle';
+export type WindowActivity = 'attention' | 'working-here' | 'working-elsewhere' | 'idle';
 
-/** The marker a title wears, by state. One glyph and a space, so it survives
- *  the truncation that is the whole reason it exists. Shapes, not colours:
- *  title text has no colour at all. */
-const TITLE_MARK: Record<WindowActivity, string> = {
-  attention: '! ',
-  working: '● ',
-  idle: '',
-};
+/** U+25D0–U+25D3: circle halves, which read as ONE disc rotating rather than
+ *  four different glyphs. Braille spinners are narrower but render as noise at
+ *  tab-title size; these stay in the same family as the static `○`. */
+export const SPINNER_FRAMES = ['◐', '◓', '◑', '◒'] as const;
 
-const FAVICON_FOR: Record<WindowActivity, string> = {
-  attention: FAVICON_ATTENTION,
-  working: FAVICON_WORKING,
-  idle: FAVICON,
-};
+/** How fast the title spins. Chrome throttles a BACKGROUND tab's timers to
+ *  roughly 1 Hz, and a background tab is the whole point of this feature — so
+ *  the frame rate is a ceiling, not a promise, and four frames mean the slow
+ *  case still visibly moves rather than appearing to stall. */
+export const SPIN_MS = 220;
+
+const ATTENTION_MARK = '! ';
+const ELSEWHERE_MARK = '○ ';
+
+/** Every mark this module has ever put in front of a title, longest first, so
+ *  stripping is unambiguous. */
+const ALL_MARKS: string[] = [
+  ATTENTION_MARK,
+  ELSEWHERE_MARK,
+  ...SPINNER_FRAMES.map((f) => `${f} `),
+  // U+25CF, the first version's "working" mark. A title restored from a
+  // session that predates this change still carries it.
+  '● ',
+];
+
+/** The icon for a state at a given tick. Only `working-here` moves: a COMPLETE
+ *  ring means work somewhere else, a ring whose gap walks around means it is
+ *  here. Shape apart, not shade — at 16px with no label beside it, a hue is
+ *  all a red-green viewer loses. */
+export function faviconFor(activity: WindowActivity, tick: number): string {
+  if (activity === 'attention') return FAVICON_ATTENTION;
+  if (activity === 'working-elsewhere') return FAVICON_WORKING;
+  if (activity === 'working-here')
+    return FAVICON_SPIN[((tick % FAVICON_SPIN.length) + FAVICON_SPIN.length) % 4] as string;
+  return FAVICON;
+}
+
+/** Working means "this turn has not ended". `blocked` is a turn stopped on a
+ *  question, which has not ended either — but a blocked pane also raises
+ *  attention, so in practice it is seen here only for a pane whose question
+ *  has already been acknowledged. */
+function isBusy(status: PaneStatus | undefined): boolean {
+  return status === 'working' || status === 'blocked';
+}
 
 /**
- * Read from the WORKSPACE LIST, which carries a server-side rollup, rather
- * than the current workspace's tabs — so a browser tab parked on Workspace A
- * still lights up when a pane in Workspace B rings or starts a turn.
- *
- * `status` is the highest-precedence pane status across the whole workspace
- * and is computed even while it is collapsed (see decorateWorkspace), which is
- * what makes this work for the agents you are not looking at.
+ * `here` is the status of the chat open in THIS browser tab; `workspaces` is
+ * the cross-workspace rollup, which is computed server-side even for a
+ * collapsed workspace and so sees the agents you are not looking at.
  */
-export function activityOf(workspaces: Workspace[]): WindowActivity {
+export function activityOf(
+  workspaces: Workspace[],
+  here: PaneStatus | null | undefined,
+): WindowActivity {
   if (workspaces.some((w) => w.attention)) return 'attention';
-  if (workspaces.some((w) => w.status === 'working' || w.status === 'blocked')) return 'working';
+  if (isBusy(here ?? undefined)) return 'working-here';
+  if (workspaces.some((w) => isBusy(w.status))) return 'working-elsewhere';
   return 'idle';
+}
+
+/** The mark for a state at a given tick. Only `working-here` moves. */
+export function markFor(activity: WindowActivity, tick: number): string {
+  if (activity === 'attention') return ATTENTION_MARK;
+  if (activity === 'working-elsewhere') return ELSEWHERE_MARK;
+  if (activity === 'working-here') {
+    const frame = SPINNER_FRAMES[((tick % SPINNER_FRAMES.length) + SPINNER_FRAMES.length) % 4];
+    return `${frame} `;
+  }
+  return '';
 }
 
 /**
@@ -62,53 +117,62 @@ export function activityOf(workspaces: Workspace[]): WindowActivity {
  *
  * Needed because EVERY page sets its own title (useDocumentTitle) and restores
  * the previous one on unmount — so without stripping, a few navigations leave
- * `● ● ! muxpad`. Pure, and exported, because that bug is invisible until it
- * has happened three times.
+ * `◐ ○ ! muxpad`. And the spinner rewrites the title four times a second, so a
+ * stripper that missed its own frames would grow the title without bound.
  */
 export function titleWithMark(title: string, mark: string): string {
   let bare = title;
-  // Strip every known mark from the front, not just one: a restored title can
-  // already carry yesterday's.
   for (;;) {
-    const hit = Object.values(TITLE_MARK).find((m) => m !== '' && bare.startsWith(m));
+    const hit = ALL_MARKS.find((m) => bare.startsWith(m));
     if (!hit) break;
     bare = bare.slice(hit.length);
   }
   return mark + bare;
 }
 
-export function useWindowAttention(workspaces: Workspace[]): void {
-  const activity = activityOf(workspaces);
-
-  useEffect(() => {
-    const link = document.querySelector('link[rel="icon"]') as HTMLLinkElement | null;
-    if (link) link.href = FAVICON_FOR[activity];
-  }, [activity]);
+export function useWindowAttention(workspaces: Workspace[], hereStatus?: PaneStatus | null): void {
+  const activity = activityOf(workspaces, hereStatus);
 
   useEffect(() => {
     const el = document.querySelector('title');
     if (!el) return;
-    const mark = TITLE_MARK[activity];
+    const link = document.querySelector('link[rel="icon"]') as HTMLLinkElement | null;
+    let tick = 0;
     // THE TITLE IS NOT OURS. Route pages own it and rewrite it on every
-    // navigation, so this cannot simply be set once — it has to be re-applied
-    // whenever somebody else writes one. An observer on the element is the
-    // cheap way; the alternative is threading a prefix through every
-    // useDocumentTitle call site, which is a change to every page for a
-    // decoration.
+    // navigation, so this cannot be set once — it is re-applied whenever
+    // somebody else writes one. An observer on the element is the cheap way;
+    // the alternative is threading a prefix through every useDocumentTitle
+    // call site, which is a change to every page for a decoration.
     const apply = () => {
-      const next = titleWithMark(document.title, mark);
+      const next = titleWithMark(document.title, markFor(activity, tick));
       // Guard the loop: writing the same string would still fire the observer.
       if (next !== document.title) document.title = next;
+      if (link) {
+        const icon = faviconFor(activity, tick);
+        if (!link.href.endsWith(icon)) link.href = icon;
+      }
     };
     apply();
     const observer = new MutationObserver(apply);
     observer.observe(el, { childList: true, characterData: true, subtree: true });
+    // ONLY the tab you would switch to spins. An interval per open muxpad tab
+    // would be a timer each, firing forever, to animate a glyph that is not
+    // about that tab.
+    const spin =
+      activity === 'working-here'
+        ? window.setInterval(() => {
+            tick += 1;
+            apply();
+          }, SPIN_MS)
+        : null;
     return () => {
+      if (spin !== null) window.clearInterval(spin);
       observer.disconnect();
-      // Leave the title clean when this unmounts (a popout, a test), so the
-      // mark cannot outlive the thing that justified it.
+      // Leave the title clean, so a mark cannot outlive the state that earned
+      // it — a popout or a test would otherwise keep the last frame forever.
       const bare = titleWithMark(document.title, '');
       if (bare !== document.title) document.title = bare;
+      if (link && !link.href.endsWith(FAVICON)) link.href = FAVICON;
     };
   }, [activity]);
 }
