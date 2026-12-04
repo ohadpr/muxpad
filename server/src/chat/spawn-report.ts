@@ -2,8 +2,14 @@ import type Database from 'better-sqlite3';
 import { AgentSessionStore } from '../store/AgentSessionStore.js';
 import { SpawnRoundStore } from '../store/SpawnRoundStore.js';
 import { type SpawnReportState, type SpawnReportWrite, TabStore } from '../store/TabStore.js';
-import { type HeadlineModel, agentSdkHeadlineModel, readRecentTurns } from './headline.js';
-import { readWorkerAnswer } from './worker-answer.js';
+import {
+  type HeadlineModel,
+  agentSdkHeadlineModel,
+  readRecentTurns,
+  readRecentTurnsAsync,
+} from './headline.js';
+import { transcriptIsLocal } from './transcript-access.js';
+import { readWorkerAnswer, readWorkerAnswerAsync } from './worker-answer.js';
 
 /**
  * THE SPAWN REPORT — what a worker chat did, said in its PARENT's log.
@@ -616,7 +622,13 @@ export async function maybeWriteSpawnReport(
   // below. What stops the HARM in the meantime is the delivery's own
   // duplicate check (report-delivery.ts): the same words are never sent to a
   // parent twice.
-  const { conversation, turns, said } = readRecentTurns(db, paneId);
+  // Local panes stay synchronous ahead of `model(...)` so callers that start
+  // the report inside a turn-end handler see the model call enter before the
+  // event loop turns; remote panes await the bounded host-link read.
+  const local = transcriptIsLocal(db, paneId);
+  const { conversation, turns, said } = local
+    ? readRecentTurns(db, paneId)
+    : await readRecentTurnsAsync(db, paneId);
   // A WORKER THAT FINISHED AND LEFT NO TRANSCRIPT IS A FAILURE, NOT A SUCCESS.
   //
   // This returned `fallback()` with no argument, and for an ordinary (not
@@ -708,7 +720,9 @@ export async function maybeWriteSpawnReport(
   // reported on. The writer captures its identity before awaiting the model.
   // A worker's own answer is already a report. Deliver it without spending
   // another provider's quota or subjecting it to generated-summary validators.
-  const answer = readWorkerAnswer(db, paneId, round);
+  const answer = local
+    ? readWorkerAnswer(db, paneId, round)
+    : await readWorkerAnswerAsync(db, paneId, round);
   if (answer) {
     const write: SpawnReportWrite = {
       report: answer,

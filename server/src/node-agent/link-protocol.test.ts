@@ -12,6 +12,7 @@ describe('the envelope', () => {
     for (const m of [
       { ch: 'ptyd', payload: '{"t":"req"}' },
       { ch: 'transcript', op: 'subscribe', paneId: 'p1' },
+      { ch: 'transcript', op: 'read', id: 'r1', paneId: 'p1', mode: 'tail', maxBytes: 4096 },
       { ch: 'runner', op: 'frame', paneId: 'p1', frame: { t: 'hello' } },
     ] satisfies LinkDown[]) {
       expect(decodeLink(encodeLink(m))).toEqual(m);
@@ -40,6 +41,17 @@ describe('what a host is allowed to send', () => {
       { ch: 'transcript', op: 'events', paneId: 'p', phase: 'history', events: [] },
       { ch: 'transcript', op: 'title', paneId: 'p', title: 'T' },
       { ch: 'transcript', op: 'unavailable', paneId: 'p', reason: 'not mine' },
+      {
+        ch: 'transcript',
+        op: 'lines',
+        id: 'r1',
+        paneId: 'p',
+        assistant: 'claude',
+        lines: ['{}'],
+        complete: true,
+      },
+      { ch: 'transcript', op: 'absent', id: 'r2', paneId: 'p' },
+      { ch: 'transcript', op: 'read-error', id: 'r3', paneId: 'p', reason: 'io error' },
       { ch: 'runner', op: 'frame', paneId: 'p', frame: {} },
       { ch: 'runner', op: 'attached', paneId: 'p' },
       { ch: 'runner', op: 'detached', paneId: 'p' },
@@ -57,6 +69,7 @@ describe('what a host is allowed to send', () => {
       { ch: 'transcript', op: 'subscribe', paneId: 'p' },
       { ch: 'transcript', op: 'unsubscribe', paneId: 'p' },
       { ch: 'transcript', op: 'loadOlder', paneId: 'p' },
+      { ch: 'transcript', op: 'read', id: 'r1', paneId: 'p', mode: 'tail', maxBytes: 1024 },
       { ch: 'runner', op: 'adopt', paneId: 'p' },
     ] satisfies LinkDown[]) {
       expect(hostMaySend(m), JSON.stringify(m)).toBe(false);

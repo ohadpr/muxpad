@@ -71,7 +71,7 @@ describe('the anti-yield gate on the turn bus', () => {
     tabId = tab.id;
     paneId = new PaneStore(db).create({ tab_id: tab.id, startup_cmd: '', face: 'chat' }).id;
     // A readable yield: the owner asked, the chat answered.
-    vi.spyOn(lastMessage, 'recentChatEvents').mockReturnValue([
+    vi.spyOn(lastMessage, 'recentChatEvents').mockResolvedValue([
       { kind: 'user', text: 'make it shorter' },
       { kind: 'assistant', text: 'done' },
     ] as never);
@@ -97,7 +97,7 @@ describe('the anti-yield gate on the turn bus', () => {
    * nothing of his to read there is no goal, so it hands back instead.
    */
   it('will not prod when nothing of the owner is readable', async () => {
-    vi.spyOn(lastMessage, 'recentChatEvents').mockReturnValue([
+    vi.spyOn(lastMessage, 'recentChatEvents').mockResolvedValue([
       // Everything here is machine-authored — a prod and a task hand-back —
       // which `isOwner` rejects, so there is no ask.
       { kind: 'user', text: '[muxpad autopilot] keep the 7:00 routine active' },
@@ -241,7 +241,7 @@ describe('the anti-yield gate on the turn bus', () => {
     // task handed it back, and by the time he arrived the chat had driven
     // itself into work he did not want. `blocked` does not catch this — that
     // is the ask_user TOOL, and almost every real question is prose.
-    vi.spyOn(lastMessage, 'recentChatEvents').mockReturnValue([
+    vi.spyOn(lastMessage, 'recentChatEvents').mockResolvedValue([
       { kind: 'user', text: 'sort out the reserve' },
       { kind: 'assistant', text: "Stopping here — the question is yours and I've asked it twice." },
     ] as never);
@@ -262,7 +262,7 @@ describe('the anti-yield gate on the turn bus', () => {
     // Both of these were real prods on the gate's first day: "Status" became
     // "Confirm the worker box is stopped, then dry-run the budget script", and three long
     // jobs were nagged six times each while they were simply cooking.
-    vi.spyOn(lastMessage, 'recentChatEvents').mockReturnValue([
+    vi.spyOn(lastMessage, 'recentChatEvents').mockResolvedValue([
       { kind: 'user', text: ask },
       { kind: 'assistant', text: closing },
     ] as never);
@@ -275,7 +275,7 @@ describe('the anti-yield gate on the turn bus', () => {
     const ask =
       'Check whether the games site agent has deployed the change that makes the studio tile open';
     decided = JSON.stringify({ verdict: 'prod', message: ask, why: 'not confirmed' });
-    vi.spyOn(lastMessage, 'recentChatEvents').mockReturnValue([
+    vi.spyOn(lastMessage, 'recentChatEvents').mockResolvedValue([
       { kind: 'user', text: ask },
       { kind: 'assistant', text: 'I had a look around.' },
     ] as never);
@@ -346,7 +346,7 @@ describe('the anti-yield gate on the turn bus', () => {
   });
 
   it('says nothing about a chat with no readable transcript', async () => {
-    vi.spyOn(lastMessage, 'recentChatEvents').mockReturnValue(null);
+    vi.spyOn(lastMessage, 'recentChatEvents').mockResolvedValue(null);
     await turnDone(make());
     expect(sent).toEqual([]);
     expect(prompts).toEqual([]);

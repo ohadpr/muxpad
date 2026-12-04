@@ -49,7 +49,7 @@ import { glossaryCache } from './chat/glossary.js';
 import { sweepImplausibleHeadlines } from './chat/headline.js';
 import { ReportDelivery } from './chat/report-delivery.js';
 import { paneCarryover } from './chat/summarize.js';
-import { transcriptIsLocal } from './chat/transcript-access.js';
+import { setRemoteTranscriptReader, transcriptIsLocal } from './chat/transcript-access.js';
 import { loadConfig, voiceApiKey } from './config.js';
 import { CronScheduler } from './cron/CronScheduler.js';
 import { ResultDelivery } from './cron/result-delivery.js';
@@ -187,6 +187,11 @@ const hostLinks: HostLinks = new HostLinks({
   }),
 });
 hostLinks.start();
+// Wire the transcript chokepoint's remote path to the live host links so every
+// async reader (previews, headlines, summaries, spawn reports, cron capture,
+// rebase briefings, conversion checks) reaches remote panes over the existing
+// server→host link without threading HostLinks through every caller.
+setRemoteTranscriptReader((req) => hostLinks.readTranscript(req));
 
 const paneRouter = new PaneRouter({
   local: ptyd,

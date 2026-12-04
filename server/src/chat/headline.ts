@@ -6,7 +6,11 @@ import { GlobalsStore } from '../store/GlobalsStore.js';
 import { TabStore } from '../store/TabStore.js';
 import { findTranscript, identityNormalize, muxpadLocate } from './TranscriptReader.js';
 import { readTailLines } from './has-messages.js';
-import { transcriptForPane } from './transcript-access.js';
+import {
+  readTranscriptForPane,
+  transcriptForPane,
+  transcriptIsLocal,
+} from './transcript-access.js';
 
 /**
  * The nav row's second line: ONE line saying what a chat is currently about —
@@ -1063,12 +1067,11 @@ export function readRecentTurns(
   const access = transcriptForPane(db, paneId, sid, sess.assistant);
   if (access.kind !== 'local') return { conversation: '', turns: 0, said: 0 };
   const path = access.path;
-  const normalize = sess.assistant === 'claude' ? normalizeTranscriptLine : identityNormalize;
-  const narrow = turnsInTail(path, normalize, TAIL_BYTES);
+  const narrow = turnsInTail(path, sess.assistant, TAIL_BYTES);
   // THE WINDOW CANNOT ANSWER "DID IT EVER SPEAK". It can only say what is in
   // it, and the caller treats a `said` of zero as an accusation — so when the
   // cheap read is about to accuse, and only then, read wide enough to be sure.
-  const scan = narrow.said === 0 ? turnsInTail(path, normalize, WIDE_TAIL_BYTES) : narrow;
+  const scan = narrow.said === 0 ? turnsInTail(path, sess.assistant, WIDE_TAIL_BYTES) : narrow;
   return {
     conversation: scan.out.join('\n').slice(-MAX_PROMPT_CHARS),
     turns: scan.turns,
@@ -1096,17 +1099,60 @@ export function readRecentTurns(
  * a parent agent acts on it.
  */
 
-function turnsInTail(
-  path: string,
-  normalize: (obj: unknown) => unknown,
-  maxBytes: number,
-): { out: string[]; turns: number; said: number } {
-  let lines: string[];
-  try {
-    lines = readTailLines(path, maxBytes);
-  } catch {
-    return { out: [], turns: 0, said: 0 };
+/**
+ * Async counterpart of {@link readRecentTurns}: reads local transcripts off
+ * disk and remote transcripts over the pane's host link, widening from 64 KiB
+ * to 4 MiB only when the narrow window found no assistant speech AND did not
+ * already cover the whole file.
+ *
+ * Used by every async consumer (`maybeWriteHeadline`, `maybeWriteSpawnReport`,
+ * `maybeWriteSpawnTask`). Sync `readRecentTurns` stays beside it for
+ * `awaiting.ts`'s `paneAwaitsUser`, which runs inside `ChatRetirer.finish`'s
+ * synchronous event-bus decision path.
+ */
+export async function readRecentTurnsAsync(
+  db: Database.Database,
+  paneId: string,
+): Promise<{ conversation: string; turns: number; said: number }> {
+  const sessions = new AgentSessionStore(db);
+  const sess = sessions.getByPane(paneId);
+  const narrowRes = await readTranscriptForPane(
+    db,
+    paneId,
+    sess?.current_sid ?? null,
+    sess?.assistant,
+    { mode: 'tail', maxBytes: TAIL_BYTES },
+  );
+  if (narrowRes.kind !== 'lines') return { conversation: '', turns: 0, said: 0 };
+  const narrow = turnsInLines(narrowRes.lines, narrowRes.assistant);
+  let scan = narrow;
+  // Widen only when the narrow window is about to accuse ("said === 0") AND
+  // did not already cover the whole file — skipping a redundant 4 MiB hop when
+  // the transcript fits inside 64 KiB.
+  if (narrow.said === 0 && !narrowRes.complete) {
+    const wideRes = await readTranscriptForPane(
+      db,
+      paneId,
+      sess?.current_sid ?? null,
+      sess?.assistant,
+      { mode: 'tail', maxBytes: WIDE_TAIL_BYTES },
+    );
+    if (wideRes.kind === 'lines') {
+      scan = turnsInLines(wideRes.lines, wideRes.assistant);
+    }
   }
+  return {
+    conversation: scan.out.join('\n').slice(-MAX_PROMPT_CHARS),
+    turns: scan.turns,
+    said: scan.said,
+  };
+}
+
+function turnsInLines(
+  lines: readonly string[],
+  assistant: string,
+): { out: string[]; turns: number; said: number } {
+  const normalize = assistant === 'claude' ? normalizeTranscriptLine : identityNormalize;
   const out: string[] = [];
   let turns = 0;
   let said = 0;
@@ -1125,6 +1171,20 @@ function turnsInTail(
     }
   }
   return { out, turns, said };
+}
+
+function turnsInTail(
+  path: string,
+  assistant: string,
+  maxBytes: number,
+): { out: string[]; turns: number; said: number } {
+  let lines: string[];
+  try {
+    lines = readTailLines(path, maxBytes);
+  } catch {
+    return { out: [], turns: 0, said: 0 };
+  }
+  return turnsInLines(lines, assistant);
 }
 
 /**
@@ -1188,9 +1248,12 @@ export async function maybeWriteHeadline(
   });
 
   // Read the transcript BEFORE the gate only because the gate needs the turn
-  // count. It is a bounded tail read, not a model call — the expensive thing
-  // is still behind the gate.
-  const { conversation, turns } = readRecentTurns(db, paneId);
+  // count. Local panes stay synchronous ahead of `model(...)` so callers that
+  // fire from a turn-end handler enter the model call before the event loop
+  // turns; remote panes await the bounded host-link read.
+  const { conversation, turns } = transcriptIsLocal(db, paneId)
+    ? readRecentTurns(db, paneId)
+    : await readRecentTurnsAsync(db, paneId);
   if (!conversation) return WROTE_NOTHING();
   // One gate for both outputs, unchanged: the icon rides the headline's rate
   // limit rather than adding a second one, because they ride the same call.

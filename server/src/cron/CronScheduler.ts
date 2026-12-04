@@ -35,7 +35,7 @@ import { PaneStore } from '../store/PaneStore.js';
 import { TabStore } from '../store/TabStore.js';
 import type { TabActivity } from '../tab-activity.js';
 import { CronStore } from './CronStore.js';
-import { capturedResult } from './say-capture.js';
+import { capturedResultAsync } from './say-capture.js';
 import { firesDue } from './schedule.js';
 import { fireDiedUnstarted } from './stale-fire.js';
 import { type WatchReading, runWatch, withWatchReading } from './watch.js';
@@ -754,13 +754,13 @@ export class CronScheduler {
    * Never throws into the caller. A result is a courtesy; a cron's own
    * bookkeeping is not allowed to fail for one.
    */
-  private captureResult(paneId: string, runId: string): void {
+  private async captureResult(paneId: string, runId: string): Promise<void> {
     try {
       const run = this.store.runById(runId);
       if (!run) return;
       const cron = this.store.getById(run.cron_id);
       if (!cron?.result_tab) return;
-      const said = capturedResult(this.deps.db, paneId, run.fired_at);
+      const said = await capturedResultAsync(this.deps.db, paneId, run.fired_at);
       if (said) this.store.setRunResult(runId, said);
     } catch (err) {
       console.error("[cron] could not capture a fire's result", err);
@@ -782,10 +782,11 @@ export class CronScheduler {
       // it. `opening-review` lost nine mornings to exactly this ordering —
       // prose written into a chat that was then deleted.
       //
-      // Only when a destination is declared. Reading a transcript to find
-      // nothing to do with is work for its own sake, and the overwhelmingly
-      // common case is a schedule that has not asked for one.
-      this.captureResult(paneId, runId);
+      // Awaited here so a remote cron worker's transcript read over the host
+      // link finishes before `finishRun` and before `close_when_done` tears
+      // down the pane. Only when a destination is declared — reading a
+      // transcript to find nothing to do with is skipped up front.
+      await this.captureResult(paneId, runId);
       this.store.finishRun(runId, phase === 'fatal' ? 'failed' : 'done');
     }
     const pending = this.closeOnDone.get(paneId);

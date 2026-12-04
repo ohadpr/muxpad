@@ -2,7 +2,7 @@ import { type ChatEvent, normalizeTranscriptLine } from '@muxpad/shared';
 import type Database from 'better-sqlite3';
 import { identityNormalize } from '../chat/TranscriptReader.js';
 import { readTailLines } from '../chat/has-messages.js';
-import { transcriptForPane } from '../chat/transcript-access.js';
+import { readTranscriptForPane, transcriptForPane } from '../chat/transcript-access.js';
 import { AgentSessionStore } from '../store/AgentSessionStore.js';
 
 /**
@@ -72,6 +72,38 @@ function saidText(ev: ChatEvent): string | null {
   return text ? text : null;
 }
 
+function extractSaidFromLines(
+  lines: readonly string[],
+  assistant: string,
+  since: number,
+): string | null {
+  const normalize = assistant === 'claude' ? normalizeTranscriptLine : identityNormalize;
+  const spoken: string[] = [];
+  for (const line of lines) {
+    let obj: unknown;
+    try {
+      obj = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    for (const ev of normalize(obj) as ChatEvent[]) {
+      const text = saidText(ev);
+      if (!text) continue;
+      // A block with no timestamp is KEPT. For a fresh worker that can be
+      // every line, and dropping those would deliver nothing from the one
+      // target this feature exists for.
+      if (typeof ev.ts === 'number' && ev.ts < since) continue;
+      spoken.push(text);
+    }
+  }
+  if (spoken.length === 0) return null;
+  const joined = spoken.join('\n\n').trim();
+  if (!joined) return null;
+  return joined.length > RESULT_MAX_CHARS
+    ? `${joined.slice(0, RESULT_MAX_CHARS - CLIP.length)}${CLIP}`
+    : joined;
+}
+
 /**
  * Everything this pane SPOKE at or after `since`, joined.
  *
@@ -99,29 +131,26 @@ export function capturedResult(
   } catch {
     return null;
   }
-  const normalize = sess.assistant === 'claude' ? normalizeTranscriptLine : identityNormalize;
-  const spoken: string[] = [];
-  for (const line of lines) {
-    let obj: unknown;
-    try {
-      obj = JSON.parse(line);
-    } catch {
-      continue;
-    }
-    for (const ev of normalize(obj) as ChatEvent[]) {
-      const text = saidText(ev);
-      if (!text) continue;
-      // A block with no timestamp is KEPT. For a fresh worker that can be
-      // every line, and dropping those would deliver nothing from the one
-      // target this feature exists for.
-      if (typeof ev.ts === 'number' && ev.ts < since) continue;
-      spoken.push(text);
-    }
-  }
-  if (spoken.length === 0) return null;
-  const joined = spoken.join('\n\n').trim();
-  if (!joined) return null;
-  return joined.length > RESULT_MAX_CHARS
-    ? `${joined.slice(0, RESULT_MAX_CHARS - CLIP.length)}${CLIP}`
-    : joined;
+  return extractSaidFromLines(lines, sess.assistant, since);
+}
+
+/**
+ * Async counterpart of {@link capturedResult}: reads local transcripts off disk
+ * and remote cron workers' transcripts over the pane's host link through
+ * {@link readTranscriptForPane}, so `muxpad say` from a remote cron fire is
+ * captured and delivered to `result_tab` before `close_when_done` can delete
+ * the worker tab.
+ */
+export async function capturedResultAsync(
+  db: Database.Database,
+  paneId: string,
+  since: number,
+): Promise<string | null> {
+  const sess = new AgentSessionStore(db).getByPane(paneId);
+  const res = await readTranscriptForPane(db, paneId, sess?.current_sid ?? null, sess?.assistant, {
+    mode: 'tail',
+    maxBytes: TAIL_BYTES,
+  });
+  if (res.kind !== 'lines') return null;
+  return extractSaidFromLines(res.lines, res.assistant, since);
 }

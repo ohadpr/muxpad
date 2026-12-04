@@ -362,13 +362,13 @@ export function tabsRoutes(deps: {
    * one surface for the twenty-odd rows it shows. See chat/last-message.
    * Capped, so a malformed caller cannot turn one request into a disk sweep.
    */
-  app.get('/previews', (c) => {
+  app.get('/previews', async (c) => {
     const ids = (c.req.query('ids') ?? '')
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean)
       .slice(0, MAX_PREVIEW_IDS);
-    return c.json({ previews: lastMessagesForTabs(deps.db, ids) });
+    return c.json({ previews: await lastMessagesForTabs(deps.db, ids) });
   });
 
   /**

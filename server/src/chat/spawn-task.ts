@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3';
 import { TabStore } from '../store/TabStore.js';
-import { type HeadlineModel, readRecentTurns } from './headline.js';
+import { type HeadlineModel, readRecentTurns, readRecentTurnsAsync } from './headline.js';
+import { transcriptIsLocal } from './transcript-access.js';
 
 /**
  * WHAT A WORKER WAS ASKED — one line, for its card in the parent's log.
@@ -181,14 +182,23 @@ export function parseSpawnTask(raw: string): ParsedSpawnTask {
  * what reaches the model. A brief long enough to overflow that is a brief whose
  * first 2 000 characters say what the job is.
  */
-export function firstAsk(db: Database.Database, paneId: string): string {
-  const { conversation } = readRecentTurns(db, paneId);
+function extractFirstAsk(conversation: string): string {
   for (const line of conversation.split('\n')) {
     if (!line.startsWith('user: ')) continue;
     const text = line.slice('user: '.length).trim();
     if (text) return text.slice(0, 2_000);
   }
   return '';
+}
+
+export function firstAsk(db: Database.Database, paneId: string): string {
+  const { conversation } = readRecentTurns(db, paneId);
+  return extractFirstAsk(conversation);
+}
+
+export async function firstAskAsync(db: Database.Database, paneId: string): Promise<string> {
+  const { conversation } = await readRecentTurnsAsync(db, paneId);
+  return extractFirstAsk(conversation);
 }
 
 /**
@@ -208,9 +218,11 @@ export async function maybeWriteSpawnTask(
   const tab = tabs.getById(tabId);
   if (!tab || tab.spawn_task) return null;
 
-  // A bounded read, not a model call. A child whose first message has not
-  // reached the transcript yet simply gets no label this time.
-  const ask = firstAsk(db, paneId);
+  // A bounded read, not a model call. Local panes stay synchronous ahead of
+  // `model(...)`; remote panes await the bounded host-link read.
+  const ask = transcriptIsLocal(db, paneId)
+    ? firstAsk(db, paneId)
+    : await firstAskAsync(db, paneId);
   if (!ask) return null;
 
   const abort = new AbortController();

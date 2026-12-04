@@ -3,7 +3,7 @@ import { type ChatEvent, normalizeTranscriptLine } from '@muxpad/shared';
 import type Database from 'better-sqlite3';
 import { AgentSessionStore } from '../store/AgentSessionStore.js';
 import { identityNormalize } from './TranscriptReader.js';
-import { transcriptForPane } from './transcript-access.js';
+import { type TranscriptWindow, readTranscriptForPane } from './transcript-access.js';
 
 /** Per-end byte budget when reading a large transcript for a briefing.
  *  Live transcripts on disk exceed V8's 512 MB string limit, so reading the
@@ -243,13 +243,35 @@ export function rebasePrompt(c: RebaseCorpus): string {
   ].join('\n');
 }
 
+/** Build a {@link RebaseCorpus} from a bounded head/tail window (local or remote). */
+export function rebaseCorpusFromWindow(win: TranscriptWindow, assistant: string): RebaseCorpus {
+  if (win.complete) {
+    return rebaseCorpusOfLines(
+      win.lines.filter((l) => l.trim()),
+      assistant,
+    );
+  }
+  const headLines = win.lines.filter((l) => l.trim()).slice(0, HEAD_LINES);
+  const tailLines = (win.tailLines ?? []).filter((l) => l.trim()).slice(-TAIL_LINES);
+  const headTurns = turnsInLines(headLines, assistant);
+  const tailTurns = turnsInLines(tailLines, assistant);
+  const first = headTurns.find((t) => t.startsWith('user: '))?.slice(6) ?? '';
+  return {
+    head: headTurns.join('\n').slice(0, HEAD_CHARS),
+    tail: tailTurns.join('\n').slice(-TAIL_CHARS),
+    title: first.replace(/\s+/g, ' ').trim().slice(0, 80),
+    whole: false,
+  };
+}
+
 /**
  * Build the briefing for a pane, or null.
  *
- * Reads through the transcript chokepoint, so a pane living on another machine
- * resolves to that host rather than searching this disk (transcript-access.ts).
- * A remote pane returns null today: the rebase has to be performed where the
- * conversation is, and offering it from here would brief the wrong machine.
+ * Reads through the transcript chokepoint: local panes read this disk, remote
+ * panes read a bounded head+tail window over their host link (so `fresh`
+ * rebase works on remote chats without ever searching this server's disk).
+ * An offline host returns null, which `runRebase` refuses safely before
+ * killing the old runner.
  */
 export async function rebaseBriefing(
   db: Database.Database,
@@ -257,13 +279,14 @@ export async function rebaseBriefing(
 ): Promise<string | null> {
   const sessions = new AgentSessionStore(db);
   const sess = sessions.getByPane(paneId);
-  const sid = sess?.current_sid;
-  if (!sid) return null;
-  const access = transcriptForPane(db, paneId, sid, sess.assistant);
-  if (access.kind !== 'local') return null;
+  const res = await readTranscriptForPane(db, paneId, sess?.current_sid ?? null, sess?.assistant, {
+    mode: 'both',
+    maxBytes: REBASE_END_BYTES,
+  });
+  if (res.kind !== 'lines') return null;
 
-  const corpus = readRebaseCorpus(access.path, sess.assistant);
-  if (!corpus?.tail) return null;
+  const corpus = rebaseCorpusFromWindow(res, res.assistant);
+  if (!corpus.tail) return null;
   const text = await writeBriefing(corpus);
   if (!text) return null;
   return corpus.title ? `Ongoing thread: ${corpus.title}\n\n${text}` : text;

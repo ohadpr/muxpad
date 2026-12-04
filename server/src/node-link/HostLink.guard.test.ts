@@ -32,6 +32,41 @@ describe('what the server accepts off a link', () => {
       true,
     );
     expect(
+      wellFormed({
+        ch: 'transcript',
+        op: 'lines',
+        id: 'r1',
+        paneId: 'p',
+        assistant: 'claude',
+        lines: ['{}'],
+        complete: true,
+      } as never),
+    ).toBe(true);
+    expect(
+      wellFormed({
+        ch: 'transcript',
+        op: 'lines',
+        id: 'r1',
+        paneId: 'p',
+        assistant: 'claude',
+        lines: ['{}'],
+        tailLines: ['{}'],
+        complete: false,
+      } as never),
+    ).toBe(true);
+    expect(wellFormed({ ch: 'transcript', op: 'absent', id: 'r1', paneId: 'p' } as never)).toBe(
+      true,
+    );
+    expect(
+      wellFormed({
+        ch: 'transcript',
+        op: 'read-error',
+        id: 'r1',
+        paneId: 'p',
+        reason: 'boom',
+      } as never),
+    ).toBe(true);
+    expect(
       wellFormed({ ch: 'runner', op: 'frame', paneId: 'p', frame: { t: 'hello' } } as never),
     ).toBe(true);
     expect(wellFormed({ ch: 'runner', op: 'attached', paneId: 'p' } as never)).toBe(true);
@@ -67,6 +102,35 @@ describe('what the server accepts off a link', () => {
       { ch: 'transcript', op: 'events', paneId: 'p', events: 'nope' },
       { ch: 'transcript', op: 'title', paneId: 'p' },
       { ch: 'transcript', op: 'events', events: [] }, // no paneId
+      {
+        ch: 'transcript',
+        op: 'lines',
+        id: 'r1',
+        paneId: 'p',
+        assistant: 'claude',
+        lines: [null],
+        complete: true,
+      },
+      {
+        ch: 'transcript',
+        op: 'lines',
+        id: 'r1',
+        paneId: 'p',
+        assistant: 'claude',
+        lines: [],
+        tailLines: [123],
+        complete: false,
+      },
+      {
+        ch: 'transcript',
+        op: 'lines',
+        id: 'r1',
+        paneId: 'p',
+        assistant: 'claude',
+        lines: [],
+      }, // missing complete
+      { ch: 'transcript', op: 'absent', paneId: 'p' }, // missing id
+      { ch: 'transcript', op: 'read-error', id: 'r1', paneId: 'p' }, // missing reason
       { ch: 'runner', op: 'frame', paneId: 'p', frame: 'not an object' },
       { ch: 'runner', op: 'frame', paneId: 'p' },
       { ch: 'api', op: 'request', id: 'i', method: 'GET' }, // no path
@@ -135,6 +199,16 @@ describe('what the server accepts off a link', () => {
       false,
     );
     expect(wellFormed({ ch: 'transcript', op: 'subscribe', paneId: 'p' } as never)).toBe(false);
+    expect(
+      wellFormed({
+        ch: 'transcript',
+        op: 'read',
+        id: 'r1',
+        paneId: 'p',
+        mode: 'tail',
+        maxBytes: 1024,
+      } as never),
+    ).toBe(false);
     expect(wellFormed({ ch: 'api', op: 'response', id: 'i', status: 200, body: '' } as never)).toBe(
       false,
     );

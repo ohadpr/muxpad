@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { RemoteTranscriptRead, TranscriptReadMode } from '../chat/transcript-access.js';
 import { LOCAL_NODE_ID, type NodeStore } from '../store/NodeStore.js';
 import { HostLink } from './HostLink.js';
 import { readNodeTokenFor } from './NodeLinks.js';
@@ -221,6 +222,31 @@ export class HostLinks {
   /** Is this pane's host reachable right now? For the "not available" notice. */
   isUp(paneId: string): boolean {
     return this.linkForPane(paneId)?.up === true;
+  }
+
+  /**
+   * Read a bounded window of a remote pane's transcript from the host that
+   * owns it. Wired once into `transcript-access.ts` at server boot so every
+   * async transcript reader reaches the right machine through the chokepoint.
+   */
+  readTranscript(req: {
+    nodeId: string;
+    paneId: string;
+    sid?: string | null;
+    assistant?: string | null;
+    mode: TranscriptReadMode;
+    maxBytes: number;
+  }): Promise<RemoteTranscriptRead> {
+    const link = this.links.get(req.nodeId);
+    if (!link)
+      return Promise.resolve({ kind: 'unavailable', reason: 'that machine is not connected' });
+    return link.readTranscript({
+      paneId: req.paneId,
+      mode: req.mode,
+      maxBytes: req.maxBytes,
+      ...(req.sid ? { sid: req.sid } : {}),
+      ...(req.assistant ? { assistant: req.assistant } : {}),
+    });
   }
 
   /**

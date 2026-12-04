@@ -16,8 +16,8 @@ import { type ChatEvent, normalizeTranscriptLine } from '@muxpad/shared';
 import type Database from 'better-sqlite3';
 import { AgentQueueStore } from '../store/AgentQueueStore.js';
 import { AgentSessionStore } from '../store/AgentSessionStore.js';
-import { findTranscript, identityNormalize, muxpadLocate } from './TranscriptReader.js';
-import { transcriptForPane } from './transcript-access.js';
+import { identityNormalize } from './TranscriptReader.js';
+import { readTranscriptForPane, transcriptForPane } from './transcript-access.js';
 
 /** Bound on the transcript read. We only need to know whether ONE message
  *  exists, and the first ones are at the head — but a transcript can be
@@ -71,6 +71,37 @@ function readHeadLines(path: string, maxBytes: number): { lines: string[]; compl
   return { lines, complete: len >= size };
 }
 
+function headHasMessages(lines: readonly string[], complete: boolean, assistant: string): boolean {
+  const normalize = assistant === 'claude' ? normalizeTranscriptLine : identityNormalize;
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    let obj: unknown;
+    try {
+      obj = JSON.parse(line);
+    } catch {
+      continue; // torn/garbage line — skip
+    }
+    let events: ChatEvent[];
+    try {
+      events = normalize(obj);
+    } catch {
+      continue;
+    }
+    for (const e of events) {
+      if (e.kind === 'user' || e.kind === 'assistant') return true;
+    }
+  }
+  // We saw no message — but if the window did not cover the whole transcript,
+  // "no message" is only true of the part we read. A single JSONL record can
+  // exceed 256 KiB (a pasted file, a large tool result), and a head full of
+  // session metadata can push the first user turn past the boundary; the
+  // partial last line is dropped, so that turn is invisible to us. Uncertain
+  // must resolve the same way unreadable does: HAS messages. The cost of being
+  // wrong here is a refused conversion; the cost the other way is a destroyed
+  // conversation.
+  return !complete;
+}
+
 /**
  * True when this pane's chat holds at least one real message (a user turn or
  * an assistant reply), or has one waiting in the send queue.
@@ -107,38 +138,39 @@ export function agentPaneHasMessages(db: Database.Database, paneId: string): boo
   const path = access.path;
   if (!existsSync(path)) return false;
 
-  const normalize = session.assistant === 'claude' ? normalizeTranscriptLine : identityNormalize;
   let head: { lines: string[]; complete: boolean };
   try {
     head = readHeadLines(path, PROBE_BYTES);
   } catch {
     return true; // unreadable → refuse to convert rather than risk the history
   }
-  for (const line of head.lines) {
-    if (!line.trim()) continue;
-    let obj: unknown;
-    try {
-      obj = JSON.parse(line);
-    } catch {
-      continue; // torn/garbage line — skip
-    }
-    let events: ChatEvent[];
-    try {
-      events = normalize(obj);
-    } catch {
-      continue;
-    }
-    for (const e of events) {
-      if (e.kind === 'user' || e.kind === 'assistant') return true;
-    }
-  }
-  // We saw no message — but if the window did not cover the whole transcript,
-  // "no message" is only true of the part we read. A single JSONL record can
-  // exceed 256 KiB (a pasted file, a large tool result), and a head full of
-  // session metadata can push the first user turn past the boundary; the
-  // partial last line is dropped, so that turn is invisible to us. Uncertain
-  // must resolve the same way unreadable does: HAS messages. The cost of being
-  // wrong here is a refused conversion; the cost the other way is a destroyed
-  // conversation.
-  return !head.complete;
+  return headHasMessages(head.lines, head.complete, session.assistant);
+}
+
+/**
+ * Async counterpart of {@link agentPaneHasMessages}, for the conversion routes
+ * (`POST /:id/agent-backend`, `/as-terminal`, `/as-web`).
+ *
+ * Reads the head window remotely over the host link so an EMPTY remote chat
+ * can be converted, while keeping the exact fail-closed invariant: an offline
+ * host (`unavailable`) or a truncated head (`!complete`) still returns `true`
+ * so a live remote conversation can never be destroyed.
+ */
+export async function agentPaneHasMessagesAsync(
+  db: Database.Database,
+  paneId: string,
+): Promise<boolean> {
+  if (new AgentQueueStore(db).count(paneId) > 0) return true;
+
+  const session = new AgentSessionStore(db).getByPane(paneId);
+  const res = await readTranscriptForPane(
+    db,
+    paneId,
+    session?.current_sid ?? null,
+    session?.assistant,
+    { mode: 'head', maxBytes: PROBE_BYTES },
+  );
+  if (res.kind === 'absent') return false;
+  if (res.kind === 'unavailable') return true; // fail closed: offline != empty
+  return headHasMessages(res.lines, res.complete, res.assistant);
 }

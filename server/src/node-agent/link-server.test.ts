@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { describe, expect, it, vi } from 'vitest';
 import { decodeLink } from './link-protocol.js';
-import { LinkServer, linkUpgradeKind } from './link-server.js';
+import { LinkServer, MAX_TRANSCRIPT_READ_BYTES, linkUpgradeKind } from './link-server.js';
 
 /** A WebSocket stand-in: readyState OPEN, records sends, can fire events. */
 class FakeWs extends EventEmitter {
@@ -259,5 +259,149 @@ describe('reconnect replays the hello', () => {
     const link2 = new FakeWs();
     h.srv.attachLink(link2 as never);
     expect(link2.sent.map((s) => decodeLink(s))).toEqual([]);
+  });
+});
+
+describe('bounded transcript reads', () => {
+  const buildWithReader = (
+    readTranscript: NonNullable<ConstructorParameters<typeof LinkServer>[0]['readTranscript']>,
+  ) => {
+    const ptyd = new FakeWs();
+    const srv = new LinkServer({
+      connectPtyd: () => ptyd as never,
+      makeTail: () => ({ start: vi.fn(), close: vi.fn(), loadOlder: vi.fn() }) as never,
+      readTranscript,
+      log: () => {},
+    });
+    const link = new FakeWs();
+    srv.attachLink(link as never);
+    const up = () => link.sent.map((s) => decodeLink(s));
+    return { srv, link, up };
+  };
+
+  it('prefers the snooped runner hello sid and clamps maxBytes', () => {
+    const calls: Array<{ sid: string; assistant: string; mode: string; maxBytes: number }> = [];
+    const h = buildWithReader((sid, assistant, mode, maxBytes) => {
+      calls.push({ sid, assistant, mode, maxBytes });
+      return { kind: 'lines', lines: ['{"kind":"user","text":"hi"}'], complete: true };
+    });
+    const r = new FakeWs();
+    h.srv.attachRunner('p1', r as never);
+    r.emit(
+      'message',
+      Buffer.from(JSON.stringify({ t: 'hello', sid: 'live-sid', backend: 'codex' })),
+    );
+
+    h.link.emit(
+      'message',
+      JSON.stringify({
+        ch: 'transcript',
+        op: 'read',
+        id: 'req-1',
+        paneId: 'p1',
+        mode: 'tail',
+        maxBytes: MAX_TRANSCRIPT_READ_BYTES * 10,
+        sid: 'stale-db-sid',
+        assistant: 'claude',
+      }),
+    );
+
+    expect(calls).toEqual([
+      { sid: 'live-sid', assistant: 'codex', mode: 'tail', maxBytes: MAX_TRANSCRIPT_READ_BYTES },
+    ]);
+    expect(h.up()).toContainEqual({
+      ch: 'transcript',
+      op: 'lines',
+      id: 'req-1',
+      paneId: 'p1',
+      assistant: 'codex',
+      lines: ['{"kind":"user","text":"hi"}'],
+      complete: true,
+    });
+  });
+
+  it('falls back to the server-supplied sid for a cold chat with no live runner', () => {
+    const calls: Array<{ sid: string; assistant: string; mode: string; maxBytes: number }> = [];
+    const h = buildWithReader((sid, assistant, mode, maxBytes) => {
+      calls.push({ sid, assistant, mode, maxBytes });
+      return {
+        kind: 'lines',
+        lines: ['head-line'],
+        tailLines: ['tail-line'],
+        complete: false,
+      };
+    });
+
+    h.link.emit(
+      'message',
+      JSON.stringify({
+        ch: 'transcript',
+        op: 'read',
+        id: 'req-2',
+        paneId: 'p-cold',
+        mode: 'both',
+        maxBytes: 4096,
+        sid: 'cold-sid-123',
+        assistant: 'claude',
+      }),
+    );
+
+    expect(calls).toEqual([
+      { sid: 'cold-sid-123', assistant: 'claude', mode: 'both', maxBytes: 4096 },
+    ]);
+    expect(h.up()).toContainEqual({
+      ch: 'transcript',
+      op: 'lines',
+      id: 'req-2',
+      paneId: 'p-cold',
+      assistant: 'claude',
+      lines: ['head-line'],
+      tailLines: ['tail-line'],
+      complete: false,
+    });
+  });
+
+  it('refuses path-traversal fallback sids and answers absent when no session is known', () => {
+    const read = vi.fn(() => ({ kind: 'absent' as const }));
+    const h = buildWithReader(read);
+
+    h.link.emit(
+      'message',
+      JSON.stringify({
+        ch: 'transcript',
+        op: 'read',
+        id: 'req-bad',
+        paneId: 'p1',
+        mode: 'tail',
+        maxBytes: 1024,
+        sid: '../../etc/passwd',
+      }),
+    );
+    expect(h.up()).toContainEqual({
+      ch: 'transcript',
+      op: 'read-error',
+      id: 'req-bad',
+      paneId: 'p1',
+      reason: 'invalid session id',
+    });
+
+    h.link.emit(
+      'message',
+      JSON.stringify({
+        ch: 'transcript',
+        op: 'read',
+        id: 'req-none',
+        paneId: 'p1',
+        mode: 'head',
+        maxBytes: 1024,
+      }),
+    );
+    expect(h.up()).toContainEqual({
+      ch: 'transcript',
+      op: 'absent',
+      id: 'req-none',
+      paneId: 'p1',
+    });
+    expect(read).not.toHaveBeenCalled();
   });
 });

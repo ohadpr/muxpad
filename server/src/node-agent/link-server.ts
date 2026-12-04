@@ -1,9 +1,23 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { WebSocket } from 'ws';
+import type { TranscriptReadMode, TranscriptWindow } from '../chat/transcript-access.js';
 import { TranscriptSubscriptions } from '../ptyd/transcript-subscriptions.js';
 import { type LinkUp, decodeLink, encodeLink, hostMaySend } from './link-protocol.js';
 import { sign } from './origin-proof.js';
 import { sendPath } from './send-files.js';
+
+/** Ceiling on a single `transcript/read` window — matches the server's widest
+ *  readers (4 MiB per end in `headline`, `summarize`, and `rebase`). */
+export const MAX_TRANSCRIPT_READ_BYTES = 4 * 1024 * 1024;
+
+/** Same charset the agent runners accept for `--resume`, with `..` / leading
+ *  `.` rejected separately so a server-supplied fallback sid can never escape
+ *  the transcript directory. */
+const SAFE_SID_RE = /^[A-Za-z0-9._-]{1,128}$/;
+
+function isSafeSid(sid: string): boolean {
+  return SAFE_SID_RE.test(sid) && !sid.includes('..') && !sid.startsWith('.');
+}
 
 /** One call this host is relaying, remembered only while it is in flight. */
 interface InFlightCall {
@@ -117,6 +131,22 @@ export interface LinkServerDeps {
   };
   /** Build a transcript tail. See TranscriptSubscriptions. */
   makeTail: ConstructorParameters<typeof TranscriptSubscriptions>[0]['makeTail'];
+  /**
+   * Bounded one-shot transcript read on THIS machine, for server-side readers
+   * (previews, headlines, summaries, spawn reports, cron capture, rebase).
+   *
+   * Optional: tests that omit it get a `read-error` answer rather than silence,
+   * matching `search` above.
+   */
+  readTranscript?: (
+    sid: string,
+    assistant: string,
+    mode: TranscriptReadMode,
+    maxBytes: number,
+  ) =>
+    | ({ kind: 'lines' } & TranscriptWindow)
+    | { kind: 'absent' }
+    | { kind: 'error'; reason: string };
   /**
    * THIS MACHINE'S ORIGIN KEY, and the name it signs as.
    *
@@ -257,6 +287,7 @@ export class LinkServer {
       if (m.op === 'subscribe') this.subs.subscribe(m.paneId, m.tailBytes);
       else if (m.op === 'unsubscribe') this.subs.unsubscribe(m.paneId);
       else if (m.op === 'loadOlder') this.subs.loadOlder(m.paneId);
+      else if (m.op === 'read') this.answerTranscriptRead(m);
       return;
     }
     if (m.ch === 'files') {
@@ -362,6 +393,80 @@ export class LinkServer {
     const nonce = randomUUID();
     const sig = sign(identity.key, { origin: identity.origin, action, payload, ts, nonce });
     this.up({ ch: 'origin', op: 'signed', id, proof: { ts, nonce, sig } });
+  }
+
+  /**
+   * Answer one bounded `transcript/read` request, and ALWAYS answer it.
+   *
+   * Resolves the session from the live runner's snooped `hello` first (which
+   * stays current across session rotations and works even before the server's
+   * DB has seen `current_sid`), falling back to the server-supplied `sid` for
+   * cold chats whose runner has exited or predates a node-agent restart.
+   */
+  private answerTranscriptRead(m: {
+    id: string;
+    paneId: string;
+    mode: TranscriptReadMode;
+    maxBytes: number;
+    sid?: string;
+    assistant?: string;
+  }): void {
+    const err = (reason: string): void => {
+      this.up({ ch: 'transcript', op: 'read-error', id: m.id, paneId: m.paneId, reason });
+    };
+    if (m.mode !== 'tail' && m.mode !== 'head' && m.mode !== 'both') {
+      err('invalid read mode');
+      return;
+    }
+    if (typeof m.maxBytes !== 'number' || !Number.isFinite(m.maxBytes) || m.maxBytes <= 0) {
+      err('invalid maxBytes');
+      return;
+    }
+    const reader = this.deps.readTranscript;
+    if (!reader) {
+      err('transcript reader unavailable on this machine');
+      return;
+    }
+    const live = this.sids.get(m.paneId);
+    let resolved: { sid: string; assistant: string } | null = live ?? null;
+    if (!resolved && typeof m.sid === 'string' && m.sid.length > 0) {
+      if (!isSafeSid(m.sid)) {
+        err('invalid session id');
+        return;
+      }
+      resolved = {
+        sid: m.sid,
+        assistant: typeof m.assistant === 'string' && m.assistant ? m.assistant : 'claude',
+      };
+    }
+    if (!resolved) {
+      this.up({ ch: 'transcript', op: 'absent', id: m.id, paneId: m.paneId });
+      return;
+    }
+    const maxBytes = Math.min(Math.floor(m.maxBytes), MAX_TRANSCRIPT_READ_BYTES);
+    try {
+      const r = reader(resolved.sid, resolved.assistant, m.mode, maxBytes);
+      if (r.kind === 'absent') {
+        this.up({ ch: 'transcript', op: 'absent', id: m.id, paneId: m.paneId });
+        return;
+      }
+      if (r.kind === 'error') {
+        err(r.reason);
+        return;
+      }
+      this.up({
+        ch: 'transcript',
+        op: 'lines',
+        id: m.id,
+        paneId: m.paneId,
+        assistant: resolved.assistant,
+        lines: r.lines,
+        ...(r.tailLines ? { tailLines: r.tailLines } : {}),
+        complete: r.complete,
+      });
+    } catch (e) {
+      err((e as Error).message || 'transcript read failed');
+    }
   }
 
   /**
