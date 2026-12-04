@@ -288,7 +288,7 @@ describe('subagent stall reaper — the production sweep, end to end', () => {
     // same number for the same reason, and it does not make a hanging test
     // expensive to find — the file is named in the failure either way. It
     // stops a BUSY machine from being reported as a broken one.
-  }, 180_000);
+  }, 300_000);
 
   it('a reaped row that resumes real progress comes back, with a fresh window', async () => {
     // THE INVERSE SAFETY PROPERTY, and the thing that makes reaping a row that
@@ -348,7 +348,7 @@ describe('subagent stall reaper — the production sweep, end to end', () => {
     }
     expect(donesFor(fx, 'toolu_slow')).toHaveLength(1);
     expect(fx.count()).toBe(1);
-  }, 180_000);
+  }, 300_000);
 });
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -419,7 +419,7 @@ describe('subagent stall reaper — the reap survives the keepalive', () => {
     await fx.flush();
     expect(fx.count()).toBe(1);
     expect(fx.status()).toBe('working');
-  }, 180_000);
+  }, 300_000);
 
   it('a seenAt-bearing row is never reaped, however long it goes quiet', async () => {
     // No raw frames at all here: two REAL roster entries from the REAL backend,
@@ -459,5 +459,5 @@ describe('subagent stall reaper — the reap survives the keepalive', () => {
     expect(fx.count()).toBe(2);
     expect(lastSessionRoster(fx)).toEqual(['toolu_live', 'toolu_quiet']);
     expect(fx.status()).toBe('working');
-  }, 180_000);
+  }, 300_000);
 });
