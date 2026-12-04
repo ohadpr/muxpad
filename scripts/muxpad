@@ -5328,6 +5328,8 @@ Environment=MUXPAD_PORT=7777
 # node, pnpm, claude or ~/.local/bin. Captured from the shell that ran install.
 Environment="PATH=$PATH"
 Environment=LANG=C.UTF-8
+# Review R3 (live #10): what panes write into the data dir is 0600 too.
+UMask=0077
 EnvironmentFile=-$envfile
 WorkingDirectory=$ROOT
 # A socket left by a crashed ptyd blocks bind(); this unit is only starting
@@ -5369,6 +5371,8 @@ Environment=NODE_ENV=production
 Environment=MUXPAD_AUTH_MODE=proxy
 Environment="PATH=$PATH"
 Environment=LANG=C.UTF-8
+# Review R3 (live #10): every file the team server creates is 0600/0700.
+UMask=0077
 EnvironmentFile=-$envfile
 WorkingDirectory=$ROOT
 ExecStart=$nodebin $ROOT/server/dist/index.js

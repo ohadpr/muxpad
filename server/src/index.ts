@@ -83,6 +83,7 @@ import { ChatClockSweeper } from './tab-clock.js';
 import { ChatRetirer, clearReadyMarks, reconcileDeadChats } from './tab-retire.js';
 import { tailnetHostname } from './tailnet-hostname.js';
 import { adoptTeamDataDir } from './team/data-adopt.js';
+import { lockDownDataDir } from './team/data-perms.js';
 import { teamAuthConfig } from './team/identity.js';
 import { teamAuthStartupError } from './team/identity.js';
 import { captureServiceSecrets } from './team/service-secrets.js';
@@ -104,6 +105,8 @@ if (teamAuthProblem) {
   process.exit(78); // EX_CONFIG
 }
 mkdirSync(config.dataDir, { recursive: true });
+// team-muxpad (review R3, live #10): umask 077 and a 0700 data dir.
+if (teamAuthConfig().mode !== 'off') lockDownDataDir(config.dataDir);
 const db = openDb(join(config.dataDir, 'db.sqlite'));
 // The prompt files (agent-files.ts). agent-instructions.md and chat-mode.md are
 // GENERATED — rewritten from source here on every boot, so they always describe

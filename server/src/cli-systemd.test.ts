@@ -127,6 +127,13 @@ describe('muxpad service print', () => {
     expect(server).toContain('Environment=MUXPAD_AUTH_MODE=proxy');
   });
 
+  it('both units create files 0600/0700 (review R3, live #10)', async () => {
+    const { env } = linuxHost();
+    const [ptyd, server] = (await run(env, ['service', 'print'])).split('\n\n# Generated');
+    expect(ptyd).toContain('UMask=0077');
+    expect(server).toContain('UMask=0077');
+  });
+
   it('cleans and waits for the socket the service actually binds (review R1, L6)', async () => {
     const { env } = linuxHost();
     const [ptyd] = (await run(env, ['service', 'print'])).split('\n\n# Generated');
