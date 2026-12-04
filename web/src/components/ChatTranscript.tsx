@@ -1538,7 +1538,7 @@ export function QuestionCard({
     // which is all an anchor id has to be. A stale one (the question was
     // answered and the card is gone) resolves to no row and falls back exactly
     // as any other removed row does.
-    <div className="chat-turn chat-turn-assistant" data-eid={`q:${pending.qid}`}>
+    <div className="chat-turn chat-turn-arrive chat-turn-assistant" data-eid={`q:${pending.qid}`}>
       <div className="chat-question">
         {qs.map((q, i) => (
           <div className="chat-question-block" key={q.question}>

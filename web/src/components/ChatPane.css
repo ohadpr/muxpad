@@ -246,6 +246,18 @@
 .chat-turn {
   display: flex;
   gap: var(--chat-gutter-gap);
+}
+/* THE RISE IS FOR THINGS THAT APPEAR, NOT FOR ROWS THAT TAKE OVER.
+   It used to be on every `.chat-turn`, so it ran on every MOUNT — and a
+   committed row almost never mounts from nothing. The user's line replaces
+   its optimistic echo; the assistant's prose replaces the preview it was
+   streamed into; a lone tool row is replaced by the group it becomes when a
+   second call lands; on open the whole history mounts at once. Each of those
+   blanked text the reader was already looking at and faded it back in: the
+   message you just sent blinked the moment it was saved.
+   So it lives on the stand-ins — the echo, the live row, the queue, a
+   question — which are what genuinely arrive. See ChatPane.rise.test. */
+.chat-turn-arrive {
   animation: chat-rise 260ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
 }
 @keyframes chat-rise {
@@ -1871,7 +1883,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .chat-turn,
+  .chat-turn-arrive,
   .chat-empty-spinner {
     animation: none;
   }
