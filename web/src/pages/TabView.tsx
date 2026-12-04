@@ -432,14 +432,28 @@ export function TabView({ wsSlug, tabSlug, isActive }: TabViewProps) {
     // something whose whole job is to clear a dot on the tab you're watching.
     const t = window.setTimeout(() => {
       if (!documentVisible()) return;
-      const refresh = () =>
-        Promise.all([refreshTabs(workspace.id), refreshWorkspaces()]).catch(() => {});
       const ack = seenAckTarget({
         singlePane: true,
         activePaneId: mobileActiveResolved,
         tabId: tab.id,
       });
       if (!ack) return;
+      // Only force-refetch the full workspace tab list (up to 1.4 MB on a
+      // large install) + workspace rollup when clearing an actual unread or
+      // attention flag. Switching to an already-read tab still posts `/seen`
+      // for activity tracking, without re-downloading the entire workspace.
+      const cachedRow = cachedTabsFor(workspace.id).find((row) => row.id === tab.id);
+      const panesToCheck =
+        ack.kind === 'pane' ? tab.panes.filter((p) => p.id === ack.id) : tab.panes;
+      const needsSidebarRefresh =
+        !cachedRow ||
+        cachedRow.unread === true ||
+        cachedRow.attention === true ||
+        panesToCheck.some((p) => p.unread === true || p.attention === true);
+      const refresh = () =>
+        needsSidebarRefresh
+          ? Promise.all([refreshTabs(workspace.id), refreshWorkspaces()]).catch(() => {})
+          : undefined;
       (ack.kind === 'pane' ? api.markPaneSeen(ack.id) : api.markTabSeen(ack.id))
         .then(refresh)
         .catch(() => {});

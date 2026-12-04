@@ -6,7 +6,7 @@ import { isEmbedded } from '../lib/embed';
 import { isMobileLayout } from '../lib/mobile-layout';
 import { CHAT_LIST_PATH, rootLanding } from '../lib/mobile-nav';
 import { useDocumentTitle } from '../use-document-title';
-import { refreshWorkspaces, visibleWorkspaces } from '../workspaces';
+import { freshWorkspaces, refreshWorkspaces, visibleWorkspaces } from '../workspaces';
 
 // Module-level so two RootRedirect mounts (StrictMode double-invoke,
 // route remounts, etc.) don't both fire workspace-bootstrap and create
@@ -50,7 +50,9 @@ export function RootRedirect() {
     const run = async () => {
       // Visible only: a hidden system workspace must never be
       // the default landing spot — with only it present, bootstrap a real one.
-      const workspaces = visibleWorkspaces(await refreshWorkspaces());
+      // Join AppLayout's in-flight boot/mount fetch rather than issuing a
+      // duplicate GET /api/workspaces?all=1 on `/`.
+      const workspaces = visibleWorkspaces(await freshWorkspaces());
       if (cancelled) return;
       // Read at fire time, not captured at mount: it is the layout the user is
       // looking at when the answer arrives that decides where they land.

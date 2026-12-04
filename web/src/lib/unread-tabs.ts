@@ -38,6 +38,10 @@ import type { WorkspaceTabs } from './nav-search';
 let cache: WorkspaceTabs[] | null = null;
 let settledAt = 0;
 let inFlight: Promise<WorkspaceTabs[]> | null = null;
+/** Workspace lists that landed from tabs.ts while an initial fetch was in
+ *  flight, replayed onto the response instead of superseding it into a second
+ *  `/api/tabs/unread` request on every cold boot (mirroring lib/all-tabs.ts). */
+let inFlightMerges: Map<string, Tab[]> | null = null;
 /** Bumped by everything that knows something newer than a request in flight;
  *  a landing that finds it moved is not published, and is retried. */
 let generation = 0;
@@ -125,15 +129,18 @@ function scheduleRefetch(): void {
  * tabs.ts. Its unread rows, in its order, are this store's group for it.
  */
 export function mergeUnreadWorkspace(workspaceId: string, tabs: readonly Tab[]): void {
+  const next = tabs.filter((t) => t.unread === true).map(stripReport);
   if (!cache) {
-    if (inFlight) generation++;
+    if (inFlight) {
+      if (inFlightMerges) inFlightMerges.set(workspaceId, next);
+      else generation++;
+    }
     // A workspace list in hand that HAS unread rows, and no answer of our own
     // to put them in: ask for one. (We cannot publish from here — this is one
     // workspace, and the inbox is every workspace in server order.)
-    else if (tabs.some((t) => t.unread === true)) scheduleRefetch();
+    else if (next.length > 0) scheduleRefetch();
     return;
   }
-  const next = tabs.filter((t) => t.unread === true).map(stripReport);
   const group = cache.find((g) => g.id === workspaceId);
   if (!group) {
     // A workspace newer than our answer — the server knows its name; ask.
@@ -263,23 +270,40 @@ export async function loadUnreadTabs(): Promise<WorkspaceTabs[]> {
   if (cache && Date.now() - settledAt < FRESH_MS) return cache;
   if (inFlight) return inFlight;
   const issuedAt = generation;
+  const merges = new Map<string, Tab[]>();
+  inFlightMerges = merges;
   let superseded = false;
   // Through a resolved promise so even a synchronous throw lands in `.catch`
   // below: a reader's mount must never surface as an unhandled rejection.
   inFlight = Promise.resolve()
     .then(() => api.listUnreadTabs())
     .then((res) => {
+      let groups = res.workspaces;
+      if (generation === issuedAt && merges.size > 0) {
+        let missingWithUnread = false;
+        groups = groups.map((g) => {
+          const patched = merges.get(g.id);
+          return patched === undefined ? g : { ...g, tabs: patched };
+        });
+        for (const [wsId, patched] of merges) {
+          if (patched.length > 0 && !groups.some((g) => g.id === wsId)) {
+            missingWithUnread = true;
+            break;
+          }
+        }
+        if (missingWithUnread) generation++;
+      }
       if (generation !== issuedAt) {
         superseded = true;
         if (cache) return cache;
-        publish(res.workspaces);
-        return res.workspaces;
+        publish(groups);
+        return groups;
       }
       supersededRetries = 0;
       settledAt = Date.now();
-      if (cache && same(cache, res.workspaces)) return cache;
-      publish(res.workspaces);
-      return res.workspaces;
+      if (cache && same(cache, groups)) return cache;
+      publish(groups);
+      return groups;
     })
     .catch((err: unknown) => {
       if ((err as { status?: number } | null)?.status === 404) unsupported = true;
@@ -287,6 +311,7 @@ export async function loadUnreadTabs(): Promise<WorkspaceTabs[]> {
     })
     .finally(() => {
       inFlight = null;
+      inFlightMerges = null;
       if (superseded && supersededRetries < MAX_SUPERSEDED_RETRIES) {
         supersededRetries++;
         void loadUnreadTabs();
@@ -300,6 +325,7 @@ export function resetUnreadTabsCache(): void {
   cache = null;
   settledAt = 0;
   inFlight = null;
+  inFlightMerges = null;
   generation = 0;
   supersededRetries = 0;
   unsupported = false;

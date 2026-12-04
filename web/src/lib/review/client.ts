@@ -9,15 +9,30 @@ export interface ReviewStatus {
   configured: boolean;
 }
 
+let cachedStatus: ReviewStatus | null = null;
+let inFlightStatus: Promise<ReviewStatus | null> | null = null;
+
 /** Is review even possible on this server? null = the endpoint is unreachable,
  *  which is different from "no key" and the UI treats it differently: the first
- *  hides the control, the second shows it with a reason. */
+ *  hides the control, the second shows it with a reason.
+ *
+ *  Cached once resolved: whether an OpenAI key is configured is an install-wide
+ *  property, not a per-pane one — without caching, every cold tab switch
+ *  re-fetched `/api/review/status`. Failures stay uncached so a restarted
+ *  server still recovers. */
 export async function fetchReviewStatus(): Promise<ReviewStatus | null> {
-  try {
-    return await req<ReviewStatus>('/api/review/status');
-  } catch {
-    return null;
-  }
+  if (cachedStatus !== null) return cachedStatus;
+  if (inFlightStatus) return inFlightStatus;
+  inFlightStatus = req<ReviewStatus>('/api/review/status')
+    .then((res) => {
+      cachedStatus = res;
+      return res;
+    })
+    .catch(() => null)
+    .finally(() => {
+      inFlightStatus = null;
+    });
+  return inFlightStatus;
 }
 
 /** One utterance of WAV → what was said. Empty string means "nothing was

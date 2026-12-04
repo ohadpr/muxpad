@@ -84,6 +84,28 @@ describe('one shared read', () => {
     await loadUnreadTabs();
     expect(listUnreadTabs).toHaveBeenCalledTimes(1);
   });
+
+  it('does not re-fetch on cold boot when mergeUnreadWorkspace lands while the first read is in flight', async () => {
+    // Measured live: /api/tabs/unread fired twice at 64ms and 213ms because
+    // /api/boot populated tabs.ts and called mergeUnreadWorkspace while the
+    // initial /api/tabs/unread was still travelling, bumping generation.
+    let release!: () => void;
+    listUnreadTabs.mockImplementationOnce(
+      () =>
+        new Promise((r) => {
+          release = () => r({ workspaces: SERVER });
+        }),
+    );
+    const first = loadUnreadTabs();
+    await Promise.resolve();
+    // Boot lands the workspace list with w1's `old` already read.
+    mergeUnreadWorkspace('w1', [tab('old', { unread: false, done: true })]);
+    release();
+    await first;
+    await new Promise((r) => setTimeout(r, 0));
+    expect(listUnreadTabs).toHaveBeenCalledTimes(1);
+    expect(ids()).toEqual([[], ['t3']]);
+  });
 });
 
 describe('a landed workspace list is the group, for free', () => {
