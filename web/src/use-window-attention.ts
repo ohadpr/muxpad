@@ -36,8 +36,8 @@ const FAVICON = '/favicon.svg';
  */
 export type WindowActivity = 'attention' | 'working-here' | 'working-elsewhere' | 'idle';
 
-/** Positions in one turn of the spinner. Twelve is smooth at 120 ms and costs
- *  nothing: the frames are built, not shipped (see {@link spinnerDataUrl}). */
+/** Positions in one cycle. Twelve is four steps per box — see markFrameSvg —
+ *  and costs nothing, because the frames are built rather than shipped. */
 export const FAVICON_SPIN_FRAMES = 12;
 
 /** How fast it turns. Chrome throttles a BACKGROUND tab's timers to about
@@ -73,23 +73,61 @@ const RETIRED_MARKS = [
 
 const SVG_HEAD = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">';
 
+/** The muxpad mark, in the order the amber travels: the tall left panel, then
+ *  the top-right box, then the bottom-right one. `[x, y, w, h]`. */
+const MARK_BOXES: ReadonlyArray<readonly [number, number, number, number]> = [
+  [2, 2, 14, 28],
+  [18, 2, 12, 13],
+  [18, 17, 12, 13],
+];
+const SLATE = '#334155';
+const AMBER = '#f59e0b';
+
 /**
- * One frame of the working icon: a thick amber arc with round caps, turned a
- * twelfth of a circle per frame, over a faint track that gives it body on a
- * light strip. Amber because it is already muxpad's working colour and the
- * one hue that holds up against both tab-strip greys.
+ * THE WORKING ICON IS THE LOGO ITSELF.
+ *
+ * The owner's idea, verbatim: "make the indicator be the muxpad logo but the
+ * animation is like each box in the logo gets the orange color in different
+ * frame. that's only 3 frames so try to come up with something even better."
+ *
+ * Three boxes is three frames, and three frames is a strobe. So the amber
+ * POURS: box `i` fills from its bottom edge while box `i-1` drains from the
+ * same edge, which turns one step into four and the cycle into twelve.
+ *
+ * It pours rather than CROSS-FADES on purpose. Interpolating slate→amber per
+ * box is the obvious way to add frames and it is the wrong one: sRGB between
+ * those two runs through brown, so every intermediate frame is a muddy smear
+ * and the icon looks dirty rather than busy. A moving fill boundary keeps
+ * every pixel either slate or amber, at any frame count.
+ *
+ * And it never goes dark. At every phase the amber leaving one box equals the
+ * amber entering the next, so the quantity on screen is constant — a loop with
+ * an empty frame reads as "it stopped", which is the one thing this must never
+ * say while a turn is running.
  */
-function spinnerSvg(frame: number): string {
-  const r = 11;
-  const circ = 2 * Math.PI * r;
-  const arc = circ * 0.7;
-  const deg = (360 / FAVICON_SPIN_FRAMES) * frame;
-  return (
-    `${SVG_HEAD}<circle cx="16" cy="16" r="${r}" fill="none" stroke="#1e293b" stroke-width="7" opacity="0.18"/>` +
-    `<circle cx="16" cy="16" r="${r}" fill="none" stroke="#f59e0b" stroke-width="7" ` +
-    `stroke-linecap="round" stroke-dasharray="${arc.toFixed(2)} ${(circ - arc).toFixed(2)}" ` +
-    `transform="rotate(${deg.toFixed(1)} 16 16)"/></svg>`
-  );
+function markFrameSvg(frame: number): string {
+  const phase = frame / FAVICON_SPIN_FRAMES;
+  const step = phase * MARK_BOXES.length;
+  const filling = Math.floor(step);
+  const t = step - filling;
+  const draining = (filling + MARK_BOXES.length - 1) % MARK_BOXES.length;
+  let out = SVG_HEAD;
+  // Every box in slate first, so a partial fill has something to sit in.
+  for (const [x, y, w, h] of MARK_BOXES) {
+    out += `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="3" fill="${SLATE}"/>`;
+  }
+  MARK_BOXES.forEach(([x, y, w, h], i) => {
+    const amount = i === filling ? t : i === draining ? 1 - t : 0;
+    if (amount <= 0.001) return;
+    const fill = h * amount;
+    // Clipped to the box's own rounded rect so the amber keeps the corner
+    // radius instead of squaring it off at the fill line.
+    out +=
+      `<clipPath id="b${i}"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="3"/></clipPath>` +
+      `<rect clip-path="url(#b${i})" x="${x}" y="${(y + h - fill).toFixed(2)}" ` +
+      `width="${w}" height="${fill.toFixed(2)}" fill="${AMBER}"/>`;
+  });
+  return `${out}</svg>`;
 }
 
 /** A filled red disc with an exclamation — readable at 16px with no label. */
@@ -107,7 +145,7 @@ export function spinnerDataUrl(frame: number): string {
   const i = ((frame % FAVICON_SPIN_FRAMES) + FAVICON_SPIN_FRAMES) % FAVICON_SPIN_FRAMES;
   const hit = spinCache.get(i);
   if (hit) return hit;
-  const url = dataUrl(spinnerSvg(i));
+  const url = dataUrl(markFrameSvg(i));
   spinCache.set(i, url);
   return url;
 }

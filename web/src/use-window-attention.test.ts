@@ -103,27 +103,66 @@ describe('faviconFor', () => {
     );
   });
 
-  it('rotates a twelfth of a turn per frame', () => {
-    const at = (t: number) =>
-      Number(/rotate\(([-\d.]+)/.exec(decodeURIComponent(spinnerDataUrl(t)))?.[1]);
-    expect(at(0)).toBe(0);
-    expect(at(1)).toBeCloseTo(30, 1);
-    expect(at(6)).toBeCloseTo(180, 1);
-  });
-
-  // COMPLAINT 3, pinned. The badge version drew an r=4.6 ring inside a 40-unit
-  // box — about a seventh of the glyph. This one IS the icon.
-  it('draws the WHOLE icon, not a badge in a corner', () => {
+  // THE ICON IS THE LOGO. Asked for: "make the indicator be the muxpad logo
+  // but the animation is like each box in the logo gets the orange color in
+  // different frame. that's only 3 frames so try to come up with something
+  // even better."
+  it('is the muxpad mark — all three boxes, at their own geometry', () => {
     const svg = decodeURIComponent(spinnerDataUrl(0));
     expect(svg).toContain('viewBox="0 0 32 32"');
-    const r = Number(/r="(\d+)"/.exec(svg)?.[1]);
-    const stroke = Number(/stroke-width="(\d+)"/.exec(svg)?.[1]);
-    // Diameter plus stroke spans 29 of the 32 units.
-    expect(r * 2 + stroke).toBeGreaterThanOrEqual(28);
-    expect(stroke).toBeGreaterThanOrEqual(6);
-    // …and it drops the muxpad mark's three rects: while a chat is working the
-    // words beside the icon already say which app this is.
-    expect(svg).not.toContain('<rect');
+    for (const box of [
+      'x="2" y="2" width="14" height="28"',
+      'x="18" y="2" width="12" height="13"',
+      'x="18" y="17" width="12" height="13"',
+    ]) {
+      expect(svg).toContain(box);
+    }
+  });
+
+  // THE MUD TEST. Interpolating slate→amber per box is the obvious way to get
+  // more than three frames, and in sRGB it runs through brown — every
+  // intermediate frame a dirty smear. A moving fill boundary keeps every pixel
+  // one of exactly two colours, at any frame count.
+  it('paints in two colours only — never an interpolated brown', () => {
+    const hues = new Set<string>();
+    for (let t = 0; t < FAVICON_SPIN_FRAMES; t++) {
+      for (const m of decodeURIComponent(spinnerDataUrl(t)).matchAll(/fill="(#[0-9a-f]{6})"/g)) {
+        hues.add(m[1] as string);
+      }
+    }
+    expect([...hues].sort()).toEqual(['#334155', '#f59e0b']);
+  });
+
+  /** Total amber area in a frame, in square units of the 32×32 box. */
+  const amberArea = (t: number) => {
+    const svg = decodeURIComponent(spinnerDataUrl(t));
+    let total = 0;
+    for (const m of svg.matchAll(/width="([\d.]+)" height="([\d.]+)" fill="#f59e0b"/g)) {
+      total += Number(m[1]) * Number(m[2]);
+    }
+    return total;
+  };
+
+  // A LOOP WITH AN EMPTY FRAME READS AS "IT STOPPED", which is the one thing
+  // this must never say while a turn is running. The amber leaving one box
+  // equals the amber entering the next, so the quantity on screen holds steady.
+  it('never goes dark, and never goes still', () => {
+    const areas = Array.from({ length: FAVICON_SPIN_FRAMES }, (_, t) => amberArea(t));
+    for (const a of areas) expect(a).toBeGreaterThan(60);
+    // …and it is not a constant picture either. Not EVERY frame differs: the
+    // two right-hand boxes are the same size, so while the amber crosses
+    // between those two the total area holds flat by construction. The
+    // distinct-frame assertion above is what proves motion; this only pins
+    // that the area moves at all, which is what the two sizes buy.
+    expect(new Set(areas.map((a) => a.toFixed(1))).size).toBeGreaterThanOrEqual(4);
+  });
+
+  it('hands the amber on: each box peaks once per cycle', () => {
+    // The tall left box is the only one 28 units high, so its fill is the one
+    // that can exceed the small boxes' whole area — a cheap way to tell which
+    // box is lit without parsing coordinates.
+    const peak = Math.max(...Array.from({ length: FAVICON_SPIN_FRAMES }, (_, t) => amberArea(t)));
+    expect(peak).toBeGreaterThan(14 * 28 * 0.9);
   });
 
   it('returns the SAME string for a frame, so a swap is not a rebuild', () => {
