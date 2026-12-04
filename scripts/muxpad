@@ -4983,6 +4983,32 @@ cmd_publish() {
     /*) ;;
     *) src="$PWD/$src" ;;
   esac
+  # team-muxpad (review R3): in team mode the server publishes only from this
+  # chat owner's $MUXPAD_ARTIFACTS_DIR (or an admin root). Copy the source
+  # there first, with THIS agent's rights — the server never reads a path on
+  # an agent's say-so. Symlinks are followed (-L) so the copy is plain files.
+  if [ -n "${MUXPAD_ARTIFACTS_DIR:-}" ] && [ -e "$src" ]; then
+    local art_real src_real
+    mkdir -p "$MUXPAD_ARTIFACTS_DIR" 2>/dev/null
+    art_real="$(cd "$MUXPAD_ARTIFACTS_DIR" 2>/dev/null && pwd -P)"
+    src_real="$(cd "$(dirname "$src")" 2>/dev/null && pwd -P)/$(basename "$src")"
+    case "$src_real/" in
+      "$art_real"/*) ;;
+      *)
+        local stage
+        stage="$MUXPAD_ARTIFACTS_DIR/.publish-$(date +%s)-$$"
+        mkdir -p "$stage" && chmod 700 "$stage"
+        if ! cp -RL "$src" "$stage/"; then
+          echo "muxpad publish: could not copy $src into \$MUXPAD_ARTIFACTS_DIR" >&2
+          rm -rf "$stage"
+          exit 1
+        fi
+        src="$stage/$(basename "$src")"
+        # shellcheck disable=SC2064
+        trap "rm -rf '$stage'" EXIT
+        ;;
+    esac
+  fi
   local body base_url slug
   base_url="$(publish_base_url)"
   slug="${update_slug:-$FLAG_name}"

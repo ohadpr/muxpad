@@ -1,5 +1,12 @@
 import { randomBytes } from 'node:crypto';
-import { copyFileSync, createReadStream, createWriteStream, mkdirSync, statSync } from 'node:fs';
+import {
+  copyFileSync,
+  createReadStream,
+  createWriteStream,
+  mkdirSync,
+  rmSync,
+  statSync,
+} from 'node:fs';
 import { basename, extname, join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -17,6 +24,7 @@ import { attachmentNameProblem } from '../attachment-files.js';
 import { PaneStore } from '../store/PaneStore.js';
 import { attachmentAccess } from '../team/attachment-access.js';
 import { principalOf } from '../team/identity.js';
+import { copyPinned, inspectFile, publishSourcePolicy } from '../team/publish-sources.js';
 
 export function attachmentsRoutes(deps: {
   db: Database.Database;
@@ -145,6 +153,51 @@ export function attachmentsRoutes(deps: {
         },
         400,
       );
+    // team-muxpad (review R3, live #2): the server reading a file by PATH on
+    // someone's behalf gets the publish source policy. A browser has no path
+    // on this host to hand over (it uploads instead), so a person is refused
+    // outright; an agent shares from its artifacts dir. The staged copy is
+    // inspected before it is kept.
+    const p = principalOf(c);
+    const policy = publishSourcePolicy(deps.db, p, deps.dataDir);
+    if (policy) {
+      if (p?.kind === 'user')
+        return c.json(
+          {
+            error: {
+              code: 'forbidden',
+              message: 'attaching by path is for agents; upload the file instead',
+            },
+          },
+          403,
+        );
+      const admitted = policy.admit(src);
+      if ('refused' in admitted)
+        return c.json({ error: { code: 'forbidden', message: admitted.refused } }, 403);
+      if (!admitted.st.isFile())
+        return c.json(
+          { error: { code: 'forbidden', message: 'only a file can be attached' } },
+          403,
+        );
+      if (admitted.st.size > MAX_BYTES)
+        return c.json({ error: { code: 'too_large', message: 'file exceeds 512 MB' } }, 413);
+      const dir = join(deps.dataDir, 'attachments');
+      mkdirSync(dir, { recursive: true });
+      const dest = join(dir, `${randomBytes(4).toString('hex')}${ext}`);
+      const why =
+        copyPinned(admitted.real, dest, admitted.st) ??
+        inspectFile(dest, { media: /^(image|video|audio)\//.test(mime) });
+      if (why) {
+        rmSync(dest, { force: true });
+        return c.json({ error: { code: 'forbidden', message: why } }, 403);
+      }
+      deps.db
+        .prepare(
+          'INSERT INTO attachments (id, pane_id, mime, path, created_at) VALUES (?, ?, ?, ?, ?)',
+        )
+        .run(ulid(), paneId, mime, dest, Date.now());
+      return c.json({ path: dest }, 201);
+    }
     let stat: ReturnType<typeof statSync>;
     try {
       stat = statSync(src);

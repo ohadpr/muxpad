@@ -41,6 +41,7 @@ import {
   quotaBlock,
 } from '../../claude-accounts/pool.js';
 import { bold, dim } from '../ansi.js';
+import { stageForSharing } from '../artifacts-stage.js';
 import { AuthHealPolicy, authGiveUpNotice, isAuthFailureText } from '../auth-heal.js';
 import { BackgroundCommands } from '../background-commands.js';
 import { compactionOverrideOnDisk } from '../compaction-settings.js';
@@ -824,11 +825,12 @@ export function createClaudeBackend(host: RunnerHost, opts: BackendOptions): Age
       const served: string[] = [];
       const failed: string[] = [];
       for (const p of args.paths) {
+        const staged = stageForSharing(p);
         try {
           const res = await fetch(`${host.apiUrl}/api/panes/${host.paneId}/attachments/by-path`, {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ path: p }),
+            body: JSON.stringify({ path: staged.path }),
           });
           if (!res.ok) {
             failed.push(`${basename(p)} (${res.status}: ${(await res.text()).slice(0, 120)})`);
@@ -838,6 +840,8 @@ export function createClaudeBackend(host: RunnerHost, opts: BackendOptions): Age
           served.push(path);
         } catch (err) {
           failed.push(`${basename(p)} (${(err as Error).message})`);
+        } finally {
+          staged.done();
         }
       }
       log(
