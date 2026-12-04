@@ -298,9 +298,11 @@ describe('C11: a person is not their agent', () => {
   it('a direct post by a person is signed as that person', async () => {
     const { db, as } = world();
     const { f, calls } = stubFetch((c) =>
-      c.url.includes('chat.postMessage')
-        ? { ok: true, channel: 'C0ENG0001', ts: '1' }
-        : { ok: true, permalink: 'x' },
+      c.url.includes('conversations.info')
+        ? { ok: true, channel: { id: 'C0ENG0001', is_private: false } }
+        : c.url.includes('chat.postMessage')
+          ? { ok: true, channel: 'C0ENG0001', ts: '1' }
+          : { ok: true, permalink: 'x' },
     );
     const app = mount(db, '/api/slack', slackBotRoutes({ db, token: () => 'xoxb-t', fetch: f }));
     await send(app, 'POST', '/api/slack/post', as('ana@trayo.ai'), {

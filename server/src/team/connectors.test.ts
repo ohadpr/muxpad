@@ -118,6 +118,8 @@ describe('Slack bot', () => {
     const { f, calls } = stubFetch((c) => {
       if (c.url.includes('conversations.list'))
         return { ok: true, channels: [{ id: 'C0ENG0001', name: 'eng' }] };
+      if (c.url.includes('conversations.info'))
+        return { ok: true, channel: { id: 'C0ENG0001', is_private: false } };
       if (c.url.includes('chat.postMessage')) return { ok: true, channel: 'C0ENG0001', ts: '17.1' };
       if (c.url.includes('chat.getPermalink')) return { ok: true, permalink: 'https://s/p1' };
       return { ok: false, error: 'unknown_method' };

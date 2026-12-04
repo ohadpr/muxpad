@@ -184,7 +184,11 @@ A Slack workspace admin creates the app; nobody's personal token is used.
    - `reactions:write`: `muxpad slack react`
    - optional `chat:write.customize`: lets a post show as "Ana's agent" (set
      `MUXPAD_SLACK_CUSTOMIZE=1`)
-   - optional `im:history`, `mpim:history`: only if the bot should read DMs it is in
+   - `users:read`, `users:read.email`: a private channel is usable only by an
+     agent whose owner is a member of it (the server looks the owner up by
+     email and checks the channel's members). Without these scopes private
+     channels are refused.
+   - do NOT add `im:history`/`mpim:history`: DMs are refused in team mode.
 3. **Install to Workspace**, then copy the **Bot User OAuth Token** (`xoxb-…`).
 4. In `~/.config/muxpad/env`:
 
@@ -195,8 +199,12 @@ A Slack workspace admin creates the app; nobody's personal token is used.
 
 5. `systemctl --user restart muxpad`. To check it, run `muxpad slack status` from a pane
    (`{"configured":true}`), then `muxpad slack channels`.
-6. `/invite @team-muxpad` in each channel agents may read or post in. **That
-   invitation list is the access control**: the bot cannot see anything else.
+6. `/invite @team-muxpad` in each channel agents may read or post in. The
+   bot cannot see anything else. That list is the union of what everyone may
+   reach, so in team mode the server also enforces (review R2): only agents
+   read, list and react (a signed-in person may only post, as themselves); a
+   private channel only for agents whose owner is a member; no DMs;
+   `@channel`/`@here` escaped; 30 posts/minute and 300/day per person.
 
 Every post carries a context line, "Sent by <person>'s agent (chat: …) via
 team-muxpad". Each post is recorded as a card in the chat and in the audit log.
