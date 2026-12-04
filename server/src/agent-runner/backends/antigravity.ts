@@ -615,8 +615,11 @@ export function createAntigravityBackend(
         if (!mine()) return;
         const s = d.toString().trim();
         if (!s) return;
-        stderrTail = s.slice(-300);
-        log(dim(s.length > 300 ? `${s.slice(0, 300)}…` : s));
+        // 600, not 300: agy reports a quota wall as a JSON object whose
+        // useful half ("Individual quota reached … Resets in 162h31m1s") sits
+        // past the first 300 characters.
+        stderrTail = s.slice(-600);
+        log(dim(s.length > 600 ? `${s.slice(0, 600)}…` : s));
       });
       proc.on('error', (e) => {
         if (!mine()) return;
@@ -644,13 +647,27 @@ export function createAntigravityBackend(
         }
         if (!finished) {
           finished = true;
-          // The stderr tail is the whole value of a non-zero exit here: "not
-          // signed in" and "no such model" both arrive this way, and a bare
-          // exit code sends somebody reading logs they cannot reach.
-          finishTurn(
-            code === 0,
-            code === 0 ? undefined : `agy exited (${code})${stderrTail ? `: ${stderrTail}` : ''}`,
-          );
+          // ── NO `result` MEANS THE TURN FAILED, WHATEVER THE EXIT CODE ──
+          //
+          // This read `code === 0` as success, and a turn that produced
+          // nothing was therefore reported as a SUCCESSFUL empty turn.
+          // Measured, on five review agents at once: agy hit
+          // `RESOURCE_EXHAUSTED (code 429): Individual quota reached` mid-work
+          // and stopped. One of the five printed it on stderr; four printed
+          // nothing at all and exited 0. All five reported success with no
+          // output, so the only account anyone got of a hard quota wall was
+          // "this worker produced no assistant messages".
+          //
+          // A print-mode run that is going to succeed ALWAYS emits `result`
+          // (it carries the status and the full response). So its absence is
+          // the failure, and the exit code is not evidence of anything —
+          // a dead conversation exits 0 too.
+          //
+          // The stderr tail is the whole value here: "not signed in", "no
+          // such model" and the quota wall all arrive that way, and a bare
+          // code sends somebody to logs they cannot reach.
+          const why = stderrTail || `agy exited (${code}) without finishing the turn`;
+          finishTurn(false, why);
         }
       });
     };

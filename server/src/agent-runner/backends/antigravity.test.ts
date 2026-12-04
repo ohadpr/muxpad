@@ -682,3 +682,103 @@ describe('muxpad’s instructions reach agy', () => {
     expect(promptOf(args)).toContain('<muxpad-instructions>');
   });
 });
+
+/**
+ * ── A TURN THAT PRODUCED NOTHING IS NOT A SUCCESSFUL TURN ───────────────
+ *
+ * Measured, on five review agents at once: agy hit
+ * `RESOURCE_EXHAUSTED (code 429): Individual quota reached` part-way through
+ * and stopped. One of the five printed it on stderr; four printed nothing at
+ * all and exited 0. The backend read `code === 0` as success, so all five
+ * reported a successful empty turn — and the only account anyone got of a
+ * hard quota wall was "this worker produced no assistant messages".
+ *
+ * A print-mode run that is going to succeed ALWAYS emits `result`; it
+ * carries the status and the whole response. So its ABSENCE is the failure,
+ * and the exit code is evidence of nothing — a dead conversation exits 0 as
+ * well.
+ */
+describe('a turn that ends without a result', () => {
+  let dataDir: string;
+  let prev: string | undefined;
+  beforeEach(() => {
+    dataDir = mkdtempSync(join(tmpdir(), 'agy-noresult-'));
+    prev = process.env.MUXPAD_DATA_DIR;
+    process.env.MUXPAD_DATA_DIR = dataDir;
+  });
+  afterEach(() => {
+    // biome-ignore lint/performance/noDelete: restoring an env var
+    if (prev === undefined) delete process.env.MUXPAD_DATA_DIR;
+    else process.env.MUXPAD_DATA_DIR = prev;
+    rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  async function boot() {
+    const { host, frames } = makeHost();
+    const { spawn, calls } = fakeSpawner();
+    const b = createAntigravityBackend(
+      host,
+      { requestedSid: null, requestedModel: null, mode: 'agent' },
+      { spawn, listModels: noModels, bin: 'agy' },
+    );
+    b.start();
+    await tick();
+    calls[0]?.child.emit('close', 0);
+    await tick();
+    return { b, frames, calls };
+  }
+
+  it('FAILS even on exit 0 — four of the five died exactly this way', async () => {
+    const { b, frames, calls } = await boot();
+    b.send('review the repo');
+    await tick();
+    const c = calls[1]!.child;
+    line(c, { event: 'init', conversation_id: 'c-quota', init: {} });
+    line(c, {
+      event: 'step_update',
+      step_update: { step_type: 'tool', state: 'DONE', step_index: 1, tool_name: 'read_file' },
+    });
+    c.emit('close', 0); // …and simply stops. No result.
+    await tick();
+    const done = frames.find((f) => f.t === 'turn-done') as { ok: boolean; error?: string };
+    expect(done.ok).toBe(false);
+    expect(done.error).toContain('without finishing the turn');
+  });
+
+  it('hands back what agy said on stderr, which is the only diagnosis there is', async () => {
+    const { b, frames, calls } = await boot();
+    b.send('review the repo');
+    await tick();
+    const c = calls[1]!.child;
+    line(c, { event: 'init', conversation_id: 'c-quota2', init: {} });
+    c.stderr.emit(
+      'data',
+      Buffer.from(
+        'AGY_ERROR: {"short_error":"RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 162h31m1s."}',
+      ),
+    );
+    c.emit('close', 0);
+    await tick();
+    const done = frames.find((f) => f.t === 'turn-done') as { ok: boolean; error?: string };
+    expect(done.ok).toBe(false);
+    // The useful half sits past the first 300 characters of that payload,
+    // which is why the tail is 600.
+    expect(done.error).toContain('Individual quota reached');
+    expect(done.error).toContain('Resets in');
+  });
+
+  it('a deliberate Stop is still a clean finish, not this', async () => {
+    // Interrupt sets `interrupted`, and the close handler answers that first
+    // — otherwise every Stop would be reported to the user as a failure.
+    const { b, frames, calls } = await boot();
+    b.send('long job');
+    await tick();
+    const c = calls[1]!.child;
+    line(c, { event: 'init', conversation_id: 'c-stop', init: {} });
+    b.stop();
+    c.emit('close', 0);
+    await tick();
+    const done = frames.find((f) => f.t === 'turn-done') as { ok: boolean };
+    expect(done.ok).toBe(true);
+  });
+});
