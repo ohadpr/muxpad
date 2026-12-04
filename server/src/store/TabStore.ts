@@ -1219,7 +1219,7 @@ export class TabStore {
       ...(x.spawn_artifacts ? { spawn_artifacts: parseArtifacts(x.spawn_artifacts) } : {}),
       ...(x.spawn_report_state
         ? {
-            spawn_report: x.spawn_report,
+            ...(x.spawn_report !== undefined ? { spawn_report: x.spawn_report } : {}),
             spawn_report_at: x.spawn_report_at,
             spawn_report_state: x.spawn_report_state as SpawnReportState,
           }
