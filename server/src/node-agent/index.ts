@@ -206,15 +206,31 @@ export function isApiFunnelPath(path: string): boolean {
 const MAX_API_BODY = 256 * 1024;
 
 /**
+ * Resolve the node agent's ptyd socket path, keeping isolated `dataDir` /
+ * `MUXPAD_DATA_DIR` boots off the live install's `~/.muxpad/ptyd.sock`.
+ *
+ * Previously `ptydSocket` fell straight back to `join(homedir(), '.muxpad', 'ptyd.sock')`
+ * even when `opts.dataDir` or `MUXPAD_DATA_DIR` pointed elsewhere, so every
+ * `startNodeAgent({ dataDir: scratch })` test and dev boot defaulted to the
+ * owner's live ptyd socket.
+ */
+export function resolveNodePtydSocket(
+  opts: { ptydSocket?: string; dataDir?: string },
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  const dataDir = opts.dataDir ?? env.MUXPAD_DATA_DIR ?? join(homedir(), '.muxpad');
+  return opts.ptydSocket ?? env.MUXPAD_PTYD_SOCKET ?? join(dataDir, 'ptyd.sock');
+}
+
+/**
  * Start the agent. Resolves once it is listening.
  */
 export async function startNodeAgent(opts: NodeAgentOptions): Promise<{ close: () => void }> {
   const port = opts.port ?? DEFAULT_NODE_PORT;
   const host = opts.host ?? '0.0.0.0';
-  const ptydSocket =
-    opts.ptydSocket ?? process.env.MUXPAD_PTYD_SOCKET ?? join(homedir(), '.muxpad', 'ptyd.sock');
-  const log = opts.log ?? ((l: string) => console.log(l));
   const dataDir = opts.dataDir ?? process.env.MUXPAD_DATA_DIR ?? join(homedir(), '.muxpad');
+  const ptydSocket = resolveNodePtydSocket({ ...opts, dataDir });
+  const log = opts.log ?? ((l: string) => console.log(l));
 
   // ── THIS MACHINE'S OWN PROMPT FILES ─────────────────────────────────────
   //

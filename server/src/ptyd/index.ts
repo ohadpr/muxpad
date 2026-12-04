@@ -1,6 +1,8 @@
 import { existsSync, realpathSync } from 'node:fs';
 import { chmod, unlink } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { WebSocket, WebSocketServer } from 'ws';
 import { PaneManager } from '../runtime/PaneManager.js';
@@ -313,8 +315,21 @@ const invokedAs = (() => {
     return argv1;
   }
 })();
+/**
+ * Where standalone ptyd listens when invoked directly. Matches `config.ts`:
+ * explicit `MUXPAD_PTYD_SOCKET` wins, then `<MUXPAD_DATA_DIR>/ptyd.sock`, and
+ * only falls back to `~/.muxpad/ptyd.sock` when neither is set. Ignoring
+ * `MUXPAD_DATA_DIR` meant a dev boot with `MUXPAD_DATA_DIR=/tmp/dev` unlinked
+ * and replaced the owner's live `~/.muxpad/ptyd.sock`.
+ */
+export function resolvePtydSocketPath(env: NodeJS.ProcessEnv = process.env): string {
+  if (env.MUXPAD_PTYD_SOCKET) return env.MUXPAD_PTYD_SOCKET;
+  const dataDir = env.MUXPAD_DATA_DIR ?? join(homedir(), '.muxpad');
+  return join(dataDir, 'ptyd.sock');
+}
+
 if (import.meta.url === pathToFileURL(invokedAs).href) {
-  const socketPath = process.env.MUXPAD_PTYD_SOCKET ?? `${process.env.HOME}/.muxpad/ptyd.sock`;
+  const socketPath = resolvePtydSocketPath();
   startPtyd({ socketPath }).then(() => {
     console.log(`ptyd listening on ${socketPath}`);
   });

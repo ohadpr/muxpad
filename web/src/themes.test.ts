@@ -1214,6 +1214,34 @@ describe('state marks differ by more than hue', () => {
       expect(at(a), `${a} and ${b} share a shape`).not.toBe(at(b));
     },
   );
+
+  it('NavTree fallback working mark under reduced motion stays a hollow ring, not a filled disc like ready', () => {
+    // Once `ready` changed from ✓ to a 10px filled disc, filling the unthemed
+    // reduced-motion `working` mark turned both into identical 10px solid
+    // circles distinguishable only by hue.
+    const navCss = readFileSync(join(HERE, 'components', 'NavTree.css'), 'utf8').replace(
+      /\/\*[\s\S]*?\*\//g,
+      '',
+    );
+    const rmStart = navCss.indexOf('@media (prefers-reduced-motion: reduce)');
+    expect(rmStart).toBeGreaterThan(-1);
+    const open = navCss.indexOf('{', rmStart);
+    let depth = 0;
+    let end = open;
+    for (let i = open; i < navCss.length; i++) {
+      if (navCss[i] === '{') depth += 1;
+      else if (navCss[i] === '}') {
+        depth -= 1;
+        if (depth === 0) {
+          end = i;
+          break;
+        }
+      }
+    }
+    const rmBody = navCss.slice(open + 1, end);
+    const workingDecls = merged(rmBody, '.navtree-mark[data-state="working"]');
+    expect(workingDecls.background).toBe('transparent');
+  });
 });
 
 /**

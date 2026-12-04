@@ -158,10 +158,20 @@ export async function resolveSessionBrowser(
   }
 }
 
+/**
+ * Default cookie jar path when `--jar=` is omitted. Matches
+ * `playwrightMcpVersion`: honors `MUXPAD_DATA_DIR` before falling back to
+ * `~/.muxpad`, so an isolated dev/test run does not hand the owner's live
+ * logged-in cookie jar to playwright-mcp.
+ */
+export function defaultJarPath(env: NodeJS.ProcessEnv = process.env): string {
+  const dataDir = env.MUXPAD_DATA_DIR ?? join(homedir(), '.muxpad');
+  return join(dataDir, 'browser-profiles', 'default.cookies.json');
+}
+
 export async function main(argv: string[] = process.argv.slice(2)) {
   const jarPath =
-    argv.find((a) => a.startsWith('--jar='))?.slice('--jar='.length) ??
-    `${process.env.HOME}/.muxpad/browser-profiles/default.cookies.json`;
+    argv.find((a) => a.startsWith('--jar='))?.slice('--jar='.length) ?? defaultJarPath();
 
   // NOT waited on, deliberately. There is nothing listening yet and there is
   // not meant to be: the endpoint starts a browser when something first asks it

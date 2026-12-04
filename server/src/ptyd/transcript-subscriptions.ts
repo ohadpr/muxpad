@@ -128,6 +128,11 @@ export class TranscriptSubscriptions {
     this.tails.clear();
   }
 
+  /** Is THIS pane currently being tailed? */
+  has(paneId: string): boolean {
+    return this.tails.has(paneId);
+  }
+
   /** For assertions and for a health line. */
   count(): number {
     return this.tails.size;

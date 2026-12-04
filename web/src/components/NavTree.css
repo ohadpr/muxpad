@@ -1802,26 +1802,21 @@
    row in the list whose state you could not read: `ready`, `blocked` and `dead`
    are told apart BY colour and nothing else. */
 /* ─── Reduced motion ──────────────────────────────────────────────────────
-   `working` becomes a SOLID mark in its own hue: the same 10px in the same
-   slot as the other three states, told apart by colour rather than by turning.
-   Not a static ring (indistinguishable from a decoration) and not a fainter
-   mark (it would make the busiest row the quietest thing on screen) — the same
-   two rules the chip's own reduced-motion fallback follows.
+   `working` closes its cut ring into a HOLLOW RING rather than filling its
+   centre. It used to fill the disc (`background: var(--status-working)`), back
+   when `ready` was a `✓` glyph — once `ready` became a 10px filled disc too,
+   that left unthemed reduced-motion `working` and `ready` as the exact same
+   solid circle told apart by hue alone.
 
-   Note what this does NOT do: cancel the animation. Closing the ring's gap and
-   filling its centre makes the mark rotationally symmetric, so there is no
-   visible motion left to cancel — and a cancelling declaration here would be a
-   second animation property in this rail, which is the thing the
-   one-animation test exists to prevent. Same pixels, invariant intact. */
+   A closed ring is still rotationally symmetric (so there is no visible motion
+   left to cancel without adding a second `animation` declaration in this rail,
+   preserving the one-animation invariant) and matches the repo's shape
+   vocabulary (`ready` filled, `working` ring, `blocked` !, `dead` ×). */
 @media (prefers-reduced-motion: reduce) {
   .navtree-mark[data-state="working"] {
     border-color: var(--status-working);
-    background: var(--status-working);
+    background: transparent;
   }
-  /* The active-row arm is gone with the slab, like the four hues above it. It
-     mattered here more than anywhere: under reduced motion `working` is told
-     ONLY by its colour, so re-inking it on the selected row left that row with
-     no way to say it was working at all. */
 }
 
 /* ─── The done group ──────────────────────────────────────────────────────

@@ -634,8 +634,12 @@ export class LinkServer {
       this.lastHello.set(paneId, text);
       // A hello with a NEW sid means the session rotated (a /clear, a resume
       // onto a different id). Re-tail, or the chat would keep showing the old
-      // conversation. Only when something is actually subscribed.
-      if (prev && prev.sid !== f.sid && this.subs.count() > 0) this.subs.subscribe(paneId);
+      // conversation — ONLY when THIS pane is actually subscribed. Checking
+      // `subs.count() > 0` instead of `subs.has(paneId)` started a tail for any
+      // unviewed pane that rotated while another chat was open, and because the
+      // server never subscribed to that pane it would never send unsubscribe —
+      // leaking a live file-polling tail until the host link dropped.
+      if (prev && prev.sid !== f.sid && this.subs.has(paneId)) this.subs.subscribe(paneId);
     } catch {
       /* not JSON, not a hello */
     }

@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+import { constants, copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { isAuthFailureText } from '../server/dist/agent-runner/auth-heal.js';
 /**
  * ASK EACH CLAUDE SUBSCRIPTION HOW FULL IT IS, now, without waiting for work.
@@ -18,13 +21,15 @@ import { isAuthFailureText } from '../server/dist/agent-runner/auth-heal.js';
  * request produces anyway.
  */
 import { AccountPool, accountEnv } from '../server/dist/claude-accounts/pool.js';
-import { constants, copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 
 // Keep the next primary failure's native CLI diagnostics, not just the SDK's
 // generic auth error. Two private files only; no extra requests or scheduler.
-const diagnosticDir = join(homedir(), '.muxpad', 'auth-diagnostics');
+// Honors MUXPAD_DATA_DIR (matching AccountPool.open() below) so isolated runs
+// never write into the owner's live ~/.muxpad/auth-diagnostics.
+const diagnosticDir = join(
+  process.env.MUXPAD_DATA_DIR ?? join(homedir(), '.muxpad'),
+  'auth-diagnostics',
+);
 function startDiagnostic(account) {
   if (account.id !== 'primary') return undefined;
   try {
@@ -115,10 +120,15 @@ for (const account of pool.accounts().filter((a) => a.enabled)) {
     if (isAuthFailureText(message.replace(/^Claude Code returned an error result:\s*/i, ''))) {
       if (debugFile) {
         try {
-          copyFileSync(debugFile, join(diagnosticDir, 'primary-first-auth-failure.log'), constants.COPYFILE_EXCL);
+          copyFileSync(
+            debugFile,
+            join(diagnosticDir, 'primary-first-auth-failure.log'),
+            constants.COPYFILE_EXCL,
+          );
           console.error('primary: preserved private native authentication failure diagnostics');
         } catch (error) {
-          if (error.code !== 'EEXIST') console.error('primary: could not preserve authentication diagnostics');
+          if (error.code !== 'EEXIST')
+            console.error('primary: could not preserve authentication diagnostics');
         }
       }
       pool.markCredential(account.id, 'dead', message);

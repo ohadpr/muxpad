@@ -30,7 +30,7 @@ export interface OriginIdentity {
 const NAME = /^[a-z0-9][a-z0-9-]{0,30}[a-z0-9]$/;
 
 export function readOriginIdentity(
-  dataDir = join(homedir(), '.muxpad'),
+  dataDir = process.env.MUXPAD_DATA_DIR ?? join(homedir(), '.muxpad'),
   io = { readFileSync, statSync },
 ): OriginIdentity | null {
   const path = join(dataDir, 'origin-key');

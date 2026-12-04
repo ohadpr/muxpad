@@ -24,6 +24,7 @@ class FakeWs extends EventEmitter {
 const build = () => {
   const ptyd = new FakeWs();
   const tails: Array<{
+    sid: string;
     start: ReturnType<typeof vi.fn>;
     close: ReturnType<typeof vi.fn>;
     loadOlder: ReturnType<typeof vi.fn>;
@@ -31,8 +32,8 @@ const build = () => {
   }> = [];
   const srv = new LinkServer({
     connectPtyd: () => ptyd as never,
-    makeTail: (_sid, _a, sink) => {
-      const t = { start: vi.fn(), close: vi.fn(), loadOlder: vi.fn(), sink };
+    makeTail: (sid, _a, sink) => {
+      const t = { sid, start: vi.fn(), close: vi.fn(), loadOlder: vi.fn(), sink };
       tails.push(t);
       return t as never;
     },
@@ -403,5 +404,37 @@ describe('bounded transcript reads', () => {
       paneId: 'p1',
     });
     expect(read).not.toHaveBeenCalled();
+  });
+});
+
+describe('sid rotation re-tailing', () => {
+  it('does not leak a tail for an unsubscribed pane that rotates its sid while another pane is viewed', () => {
+    const h = build();
+    const viewed = new FakeWs();
+    const unviewed = new FakeWs();
+    h.srv.attachRunner('p-viewed', viewed as never);
+    h.srv.attachRunner('p-other', unviewed as never);
+    viewed.emit('message', Buffer.from(JSON.stringify({ t: 'hello', sid: 'sid-a1' })));
+    unviewed.emit('message', Buffer.from(JSON.stringify({ t: 'hello', sid: 'sid-b1' })));
+
+    // Server subscribes ONLY to p-viewed.
+    h.link.emit(
+      'message',
+      JSON.stringify({ ch: 'transcript', op: 'subscribe', paneId: 'p-viewed' }),
+    );
+    expect(h.srv.stats().subscriptions).toBe(1);
+
+    // Unviewed pane rotates its session id (/clear or resume fallback).
+    // Must NOT start a tail for p-other, because the server never subscribed
+    // to it and will never send an unsubscribe.
+    unviewed.emit('message', Buffer.from(JSON.stringify({ t: 'hello', sid: 'sid-b2' })));
+    expect(h.srv.stats().subscriptions).toBe(1);
+    expect(h.tails).toHaveLength(1);
+
+    // Viewed pane rotating its own sid STILL re-tails onto the new sid.
+    viewed.emit('message', Buffer.from(JSON.stringify({ t: 'hello', sid: 'sid-a2' })));
+    expect(h.srv.stats().subscriptions).toBe(1);
+    expect(h.tails).toHaveLength(2);
+    expect(h.tails.at(-1)?.sid).toBe('sid-a2');
   });
 });
