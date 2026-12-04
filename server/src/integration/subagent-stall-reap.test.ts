@@ -39,6 +39,24 @@
 //   …then one materially different frame            → back, with a fresh window
 //   `seenAt`-bearing row, however quiet             → never touched
 
+/*
+ * ── THE BUDGET, AND WHY IT IS FIVE MINUTES ───────────────────────────────
+ *
+ * Each test here advances a clock through ~37 simulated minutes against REAL
+ * ptyd and server processes. Measured alone on this machine: 52 s, 79 s, 97 s
+ * and 83 s — 311 s for the file. Measured with two other serial suites sharing
+ * the machine, the 97 s one blew through 180 s and lost its result.
+ *
+ * So 300 s, which is headroom for roughly a 3x slowdown rather than a number
+ * picked to make today's run pass — this is the third time a run of this file
+ * was lost to a timeout that was fine in isolation.
+ *
+ * It is a plaster on the real problem, which is that four tests take five
+ * minutes of the serial suite. The honest fix is to stop driving 37 minutes of
+ * wall-clock semantics through live processes to assert a sweep's arithmetic.
+ * Left for the owner, deliberately: restructuring the one test that proves the
+ * reaper does not strand work is not a thing to do in passing.
+ */
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
