@@ -254,9 +254,28 @@ if (gem)
     // A word where the others have a number — see gemini() for why there is
     // no percentage to put here.
     note: gem.note,
+    noteShort: gem.ok ? 'ok' : 'personal',
     noteWarns: !gem.ok,
     noteTitle: gem.detail,
   });
+
+/**
+ * A VALUE THAT HAS A SHORTER WAY OF SAYING ITSELF.
+ *
+ * "needs /login" and "personal tier" are the two strings on this card made of
+ * two words, and two words are what broke the single line: under 430px they
+ * wrapped INSIDE their segment, which turned one row into two and pushed every
+ * name into an ellipsis ("claud…", "co…", "gem…"). Measured at the widest
+ * content the card can ever hold — both Claudes full, Codex full, Gemini on
+ * the personal tier — which is the case worth designing for, not today's.
+ *
+ * So both forms are in the markup and the width picks one. The long form is
+ * the better sentence and desktop can afford it; the short form is what fits a
+ * phone. Neither is a truncation: "login" and "personal" are words, and the
+ * full explanation is on the title either way.
+ */
+const pair = (long, short) =>
+  `<span class=lg>${esc(long)}</span><span class=sm>${esc(short)}</span>`;
 
 const esc = (t) =>
   String(t).replace(
@@ -281,7 +300,7 @@ const esc = (t) =>
 const seg = (r) => {
   const cur = r.cur ? ' class=c' : '';
   if (r.needsLogin)
-    return `<span class="s n" title="${esc(r.name)} is signed out — run /login on the muxpad host; muxpad is skipping it until you do"><b${cur}>${esc(r.name)}</b><em class=w>needs /login</em></span>`;
+    return `<span class="s n" title="${esc(r.name)} is signed out — run /login on the muxpad host; muxpad is skipping it until you do"><b${cur}>${esc(r.name)}</b><em class=w>${pair('needs /login', 'login')}</em></span>`;
   // A WORD INSTEAD OF A NUMBER. Only Gemini uses this, and only because there
   // is no percentage to be had (see gemini()). It reuses the signed-out ink
   // when it is a warning, because it is the same kind of fact: something is
@@ -289,7 +308,7 @@ const seg = (r) => {
   if (r.note)
     return `<span class="s n" title="${esc(r.noteTitle ?? '')}"><b${cur}>${esc(r.name)}</b><em${
       r.noteWarns ? ' class=w' : ''
-    }>${esc(r.note)}</em></span>`;
+    }>${r.noteShort ? pair(r.note, r.noteShort) : esc(r.note)}</em></span>`;
   if (!r.top)
     return `<span class="s n" title="no reading — the account may not be logged in"><b${cur}>${esc(r.name)}</b><em>—</em></span>`;
   const pct = r.top.utilization;
@@ -398,25 +417,35 @@ const html = `<style>
     self-corrects on both polarities, exactly as the gauge ink above does.
     Worst case across the six themes at 50%: 5.18:1. */
  .q em.w{opacity:1;font-weight:700;color:color-mix(in srgb, #c2410c 50%, var(--fg,#222))}
- /* ── FOUR SEGMENTS DO NOT FIT A PHONE IN ONE LINE ─────────────────────
-    Three fitted 390px with the auto-basis share above; a fourth does not,
-    and the way this card fails is not graceful — the slack runs out, the
-    share goes negative, and the thing that gives is a NAME, ellipsised to
-    "clau…" or a percentage cut to "10" when it said 100%. A wrong number is
-    the one failure this card cannot have.
-    So under 430px it becomes two rows of two, which the house rule allows
-    ("one line on desktop and mobile; two at the absolute most"). The frame
-    is sized to the card, so this media query keys off the CARD's width, not
-    the window's — a narrow chat pane on a wide screen wraps too, which is
-    correct.
-    The dividers go with it: a left border is only a divider when there is
-    something to its left, and on a wrapped row the first segment has
-    nothing. Keeping them would draw a stray tick down the left edge of the
-    second line. The row gap and the bold names carry the separation. */
+ /* A VALUE NEVER WRAPS. The name is the only text on this card allowed to
+    lose characters, and it loses them to an ellipsis — see .q b. */
+ .q em { white-space: nowrap }
+ .q .sm { display: none }
+ /* ── FOUR SEGMENTS, ONE LINE, ON A PHONE ─────────────────────────────
+    Asked for directly after a first attempt wrapped to two rows: fit it in
+    one. Three segments fitted 390px with the auto-basis share above; four do
+    not, so something has to go, and the order is already written down on this
+    card — detail first, then the bar, and never a name or a number.
+    THE BAR GOES. It is the part that can be read without reading, which is
+    why it outranks the window and its reset — but it is also the only part
+    that restates something already on the line beside it. A number cannot be
+    dropped (it IS the answer) and a name cannot (a segment that cannot say
+    which subscription it is about is worse than no segment), so the bar is
+    what is left.
+    Two words are what actually broke the line, though: under 430px
+    "needs /login" and "personal tier" wrapped INSIDE their segments, which
+    made one row into two and ellipsised every name to "claud…", "co…",
+    "gem…". white-space: nowrap on the value and a short form for each (see
+    pair) is the half that matters; the bar going is what buys the slack.
+    Measured on the WIDEST content this card can hold — both Claudes at 100%,
+    Codex at 100%, Gemini on the personal tier — at 320, 360, 390 and 430. */
  @media (max-width: 430px) {
-   .q { flex-wrap: wrap; row-gap: 5px; column-gap: 12px }
-   .q .s, .q .s.n { flex: 1 1 42% }
-   .q .s + .s { border-left: 0; padding-left: 0 }
+   .q { gap: 4px }
+   .q .t { display: none }
+   .q .s + .s { padding-left: 4px }
+   .q b, .q u, .q em { font-size: 11px }
+   .q .lg { display: none }
+   .q .sm { display: inline }
  }
 </style><div class=q>${rows.map(seg).join('')}</div>`;
 
