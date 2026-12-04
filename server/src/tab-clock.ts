@@ -426,6 +426,73 @@ export function tabLiveChildCount(
   return liveChildCount(index, tabId, now);
 }
 
+/**
+ * Has this live sub-chat NOT returned to its parent yet?
+ *
+ * `liveChildTabs` returns every child whose clock says `!done`, which is a
+ * wider set than "still owes its parent a result":
+ *   · a PINNED sub-chat is never `done`, even after it retired `delivered`;
+ *   · a CRASHED or HELD-OPEN sub-chat (`fatal`, `awaiting`, artifact) keeps
+ *     `retired_at IS NULL` after its report is delivered — and `fatal` is
+ *     exempt from `HOLD_FLOOR_MS`, so it stays unretired forever;
+ *   · an UNARCHIVED sub-chat (`POST /:id/unarchive`) clears `retired_at`
+ *     without starting a new round, so no turn ends to re-retire it.
+ *
+ * Treating all of `liveChildTabs` as "still busy" pinned the parent chat (and
+ * its browser favicon) to `working` forever. The truth sits on the child's
+ * rounds and retirement state:
+ *   · `retired_at !== null` (reachable here only when pinned) → already returned.
+ *   · `owes_report` (`spawn_rounds.delivered_at IS NULL`) → still owed, busy.
+ *   · `has_rounds` with `!owes_report` → every round already delivered/abandoned.
+ *   · `spawn_report_state !== null` with `!owes_report` → crashed/settled row.
+ *   · otherwise (freshly spawned before its first message/round opens) → busy.
+ */
+export function childAwaitingReturn(row: TabClockRow): boolean {
+  if (row.retired_at !== null) return false;
+  if (row.owes_report) return true;
+  if (row.has_rounds) return false;
+  if (row.spawn_report_state !== null) return false;
+  return true;
+}
+
+/** How many live children of `tabId` have NOT returned yet. */
+export function unreturnedChildCount(
+  index: ClockIndex,
+  tabId: string,
+  now: number,
+  childrenOf?: Map<string, string[]>,
+): number {
+  let n = 0;
+  for (const id of liveChildTabs(index, tabId, now, childrenOf)) {
+    const row = index.get(id);
+    if (row && childAwaitingReturn(row)) n++;
+  }
+  return n;
+}
+
+/** Live child clock rows of ONE tab — same two indexed reads as
+ *  {@link tabLiveChildTabs}, returning full rows so single-row `decorateTab`
+ *  can read `owes_report`, `has_rounds`, and `spawn_report_state` without a
+ *  whole-table scan. */
+export function tabLiveChildRows(
+  db: Database.Database,
+  tabId: string,
+  now: number = Date.now(),
+): TabClockRow[] {
+  const tabs = new TabStore(db);
+  const self = tabs.clockRow(tabId);
+  if (!self) return [];
+  const kids = tabs.childClockRows(tabId);
+  if (kids.length === 0) return [];
+  const index: ClockIndex = new Map([[self.id, self], ...kids.map((k) => [k.id, k] as const)]);
+  const out: TabClockRow[] = [];
+  for (const id of liveChildTabs(index, tabId, now)) {
+    const row = index.get(id);
+    if (row) out.push(row);
+  }
+  return out;
+}
+
 /** {@link liveChildTabs} for a caller decorating ONE row — same two indexed
  *  reads as {@link tabLiveChildCount}, which is now its only other caller. */
 export function tabLiveChildTabs(
@@ -433,13 +500,20 @@ export function tabLiveChildTabs(
   tabId: string,
   now: number = Date.now(),
 ): string[] {
-  const tabs = new TabStore(db);
-  const self = tabs.clockRow(tabId);
-  if (!self) return [];
-  const kids = tabs.childClockRows(tabId);
-  if (kids.length === 0) return [];
-  const index: ClockIndex = new Map([[self.id, self], ...kids.map((k) => [k.id, k] as const)]);
-  return liveChildTabs(index, tabId, now);
+  return tabLiveChildRows(db, tabId, now).map((r) => r.id);
+}
+
+/** Single-row counterpart of {@link unreturnedChildCount}. */
+export function tabUnreturnedChildCount(
+  db: Database.Database,
+  tabId: string,
+  now: number = Date.now(),
+): number {
+  let n = 0;
+  for (const r of tabLiveChildRows(db, tabId, now)) {
+    if (childAwaitingReturn(r)) n++;
+  }
+  return n;
 }
 
 /**

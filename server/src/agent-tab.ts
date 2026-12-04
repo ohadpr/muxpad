@@ -356,7 +356,9 @@ export async function deleteTabCascade(
 ): Promise<boolean> {
   const tabs = new TabStore(deps.db);
   const panes = new PaneStore(deps.db);
-  if (!tabs.getById(tabId)) return false;
+  const doomedTab = tabs.getById(tabId);
+  if (!doomedTab) return false;
+  const parentId = doomedTab.spawned_by ?? null;
   const workspaceId = tabs.getWorkspaceId(tabId);
   const doomed = panes.listByTab(tabId);
   for (const p of doomed) {
@@ -412,6 +414,23 @@ export async function deleteTabCascade(
   }
   if (workspaceId) {
     deps.events.emit({ type: 'tab.removed', workspace_id: workspaceId, tab_id: tabId });
+  }
+  // Deleting a live sub-chat drops its parent's `status` (working → idle) and
+  // `agents` count; announce the parent's updated tab and panes so the sidebar,
+  // favicon, and open TabView drop the spinner immediately instead of waiting
+  // on a poll or staying stuck until reload.
+  if (parentId) {
+    const parent = tabs.getById(parentId);
+    if (parent) {
+      deps.events.emit({ type: 'tab.updated', tab: decorateTab(deps.cache, deps.db, parent) });
+      for (const p of panes.listByTab(parentId)) {
+        deps.events.emit({
+          type: 'pane.updated',
+          tab_id: parentId,
+          pane: decoratePane(deps.cache, p, deps.db),
+        });
+      }
+    }
   }
   return true;
 }
