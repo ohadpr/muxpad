@@ -2192,7 +2192,7 @@ export function attachWsServer(deps: {
         keepAlive(ws);
         const unsub = deps.events.subscribe((e) => {
           // team-muxpad: private rows never reach a socket that may not see them.
-          const out = filterEventFor(deps.db, upgradePrincipal, e);
+          const out = filterEventFor(deps.db, upgradePrincipal, e, deps.cache);
           if (out && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(out));
         });
         ws.on('close', unsub);

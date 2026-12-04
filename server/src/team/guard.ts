@@ -37,8 +37,8 @@ const NOT_AN_ID = new Set([
   'by-pane',
 ]);
 
-/** Actions anyone who can SEE the row may take: they record that a person
- *  looked, which the UI does on its own when a viewer opens a chat. */
+/** Actions the UI fires on its own when anyone opens a chat. A viewer's are
+ *  allowed through the visibility check but never change state (see below). */
 const VIEWER_ACTIONS = /\/(seen|unread)$/;
 
 export function targetOf(path: string): { kind: Kind; ref: string } | null {
@@ -139,6 +139,14 @@ export function teamGuard(deps: { db: Database.Database }): MiddlewareHandler {
         },
         403,
       );
+    }
+    // A VIEWER marking seen/unread is acknowledged and dropped. Unread is ONE
+    // flag per chat, not one per person, so letting a teammate's glance clear
+    // it would erase the owner's "there is something here for you" (Upstream
+    // merge 1; the M4 assumption that this was the viewer's own state was
+    // wrong). 204 is what the real routes answer, so the UI is unchanged.
+    if (method === 'POST' && VIEWER_ACTIONS.test(path) && allowed(deps.db, p, t, true) !== 'ok') {
+      return c.body(null, 204);
     }
     return next();
   };

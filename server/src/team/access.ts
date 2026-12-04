@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3';
 import { setPaneOwnerEnv } from '../pane-key.js';
 import { UserStore } from './UserStore.js';
+import { currentPrincipal } from './actor.js';
 import { type Principal, isAdmin, principalUser, setPaneUserResolver } from './identity.js';
 
 /**
@@ -159,6 +160,17 @@ export function visibleTabIds(db: Database.Database, p: Principal | null): (id: 
     ).map((r) => r.id),
   );
   return (id) => !hidden.has(id);
+}
+
+/**
+ * The tab filter for WHOEVER IS ASKING right now (the request's actor), for
+ * code deep in a route that rolls tabs up — workspace unread/attention/status.
+ * Outside a request, or for the install/admins, everything counts.
+ */
+export function viewerTabFilter(db: Database.Database): (id: string) => boolean {
+  const p = currentPrincipal();
+  if (!p || p.kind === 'system' || isAdmin(p)) return () => true;
+  return visibleTabIds(db, p);
 }
 
 export function visibleWorkspaceIds(

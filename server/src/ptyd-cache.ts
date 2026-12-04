@@ -19,6 +19,7 @@ import {
   tabLiveChildCount,
   tabLiveChildTabs,
 } from './tab-clock.js';
+import { viewerTabFilter } from './team/access.js';
 
 /**
  * Per-pane decoration state cached on the main server from ptyd push events.
@@ -1189,7 +1190,11 @@ export function decorateWorkspace(
   let unread = false;
   let agents = 0;
   const statuses: PaneStatus[] = [];
+  // team-muxpad: the rollup answers for the chats THIS viewer can see — a
+  // teammate's private chat must not light a shared workspace's dot.
+  const viewerSees = viewerTabFilter(db);
   for (const t of tabs.listByWorkspace(workspace.id)) {
+    if (!viewerSees(t.id)) continue;
     if (manualUnreadIds.has(t.id)) {
       unread = true;
       statuses.push('ready');

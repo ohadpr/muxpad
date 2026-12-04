@@ -9,6 +9,7 @@ import { PaneStore } from './store/PaneStore.js';
 import { TabStore } from './store/TabStore.js';
 import { WorkspaceStore } from './store/WorkspaceStore.js';
 import { clockIndex, isSubChat } from './tab-clock.js';
+import { forgetPushOwner, pushRecipients, recordPushOwner } from './team/push-scope.js';
 
 /**
  * Web Push for the installed PWA (iOS home-screen app included). VAPID
@@ -112,10 +113,12 @@ export class PushService {
          ON CONFLICT(endpoint) DO UPDATE SET subscription = excluded.subscription`,
       )
       .run(subscription.endpoint, JSON.stringify(subscription), Date.now());
+    recordPushOwner(this.db, subscription.endpoint);
   }
 
   unsubscribe(endpoint: string): void {
     this.db.prepare('DELETE FROM push_subscriptions WHERE endpoint = ?').run(endpoint);
+    forgetPushOwner(this.db, endpoint);
   }
 
   count(): number {
@@ -137,9 +140,12 @@ export class PushService {
    * next enable/boot check).
    */
   async send(payload: PushPayload): Promise<void> {
-    const rows = this.db
+    const all = this.db
       .prepare('SELECT endpoint, subscription FROM push_subscriptions')
       .all() as SubscriptionRow[];
+    // team-muxpad: only the devices of the person this is about.
+    const forWhom = pushRecipients(this.db, payload);
+    const rows = all.filter((r) => forWhom(r.endpoint));
     const body = JSON.stringify(payload);
     const topic = topicFor(payload.tag);
     await Promise.all(

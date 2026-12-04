@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3';
 import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import type { EventBus } from '../events.js';
+import type { PtydCache } from '../ptyd-cache.js';
 import { filterEventFor } from '../team/event-filter.js';
 import { principalOf } from '../team/identity.js';
 
@@ -25,7 +26,11 @@ import { principalOf } from '../team/identity.js';
 
 const HEARTBEAT_MS = 15_000;
 
-export function eventsRoutes(deps: { events: EventBus; db?: Database.Database }): Hono {
+export function eventsRoutes(deps: {
+  events: EventBus;
+  db?: Database.Database;
+  cache?: PtydCache;
+}): Hono {
   const app = new Hono();
 
   app.get('/', (c) => {
@@ -43,7 +48,7 @@ export function eventsRoutes(deps: { events: EventBus; db?: Database.Database })
       const unsub = deps.events.subscribe((e) => {
         if (types && !types.has(e.type)) return;
         // team-muxpad: same per-subscriber visibility as /ws/events.
-        const out = deps.db ? filterEventFor(deps.db, who, e) : e;
+        const out = deps.db ? filterEventFor(deps.db, who, e, deps.cache) : e;
         if (out) void stream.writeSSE({ data: JSON.stringify(out) });
       });
       const hb = setInterval(() => {

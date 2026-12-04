@@ -1,6 +1,8 @@
 import type { MuxpadEvent } from '@muxpad/shared';
 import type Database from 'better-sqlite3';
+import { type PtydCache, decorateWorkspace } from '../ptyd-cache.js';
 import { canSeePane, canSeeTab, canSeeWorkspace } from './access.js';
+import { runAs } from './actor.js';
 import { type Principal, isAdmin } from './identity.js';
 
 /**
@@ -36,12 +38,49 @@ export function resetEventFilterCache(): void {
   cachedAt = 0;
 }
 
+/**
+ * A workspace's rollups (unread, attention, status, agents) are per VIEWER
+ * (ptyd-cache.ts `decorateWorkspace`), but a `workspace.updated` is decorated
+ * once, in whatever context emitted it. Where the workspace holds a private
+ * chat, re-decorate it as this subscriber, so nobody gets a dot for a chat
+ * they cannot see — and the owner does not lose one because a teammate's
+ * action emitted the event.
+ */
+function hasPrivateTab(db: Database.Database, workspaceId: string): boolean {
+  return !!db
+    .prepare(
+      `SELECT 1 FROM tabs t JOIN workspaces w ON w.id = t.workspace_id
+        WHERE t.workspace_id = ? AND (t.visibility = 'private' OR w.visibility = 'private') LIMIT 1`,
+    )
+    .get(workspaceId);
+}
+
+function perViewer(
+  db: Database.Database,
+  p: Principal,
+  e: MuxpadEvent,
+  cache: PtydCache | undefined,
+): MuxpadEvent {
+  if (!cache || e.type !== 'workspace.updated' || !hasPrivateTab(db, e.workspace.id)) return e;
+  try {
+    return { ...e, workspace: runAs(p, () => decorateWorkspace(cache, db, e.workspace)) };
+  } catch {
+    return e;
+  }
+}
+
 export function filterEventFor(
   db: Database.Database,
   p: Principal | null,
   e: MuxpadEvent,
+  cache?: PtydCache,
 ): MuxpadEvent | null {
   if (!p) return null;
+  const out = filterVisibility(db, p, e);
+  return out ? perViewer(db, p, out, cache) : null;
+}
+
+function filterVisibility(db: Database.Database, p: Principal, e: MuxpadEvent): MuxpadEvent | null {
   if (p.kind === 'system' || isAdmin(p)) return e;
   if (!anyPrivate(db)) return e;
   switch (e.type) {

@@ -146,6 +146,18 @@ export const TEAM_MIGRATIONS: TeamMigration[] = [
         db.exec('ALTER TABLE users ADD COLUMN daily_cap_usd REAL');
     },
   },
+  {
+    // Upstream merge 1: whose device each push subscription is, so a
+    // notification about a chat reaches its owner and not the whole team.
+    // A side table rather than a column on upstream's push_subscriptions.
+    version: 6,
+    apply: (db) => {
+      db.exec(`CREATE TABLE IF NOT EXISTS push_owners (
+        endpoint TEXT PRIMARY KEY,
+        user_id TEXT
+      )`);
+    },
+  },
 ];
 
 export function runTeamMigrations(db: Database.Database): void {

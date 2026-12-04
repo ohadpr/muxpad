@@ -473,3 +473,56 @@ Known leftovers:
 - the approval banner polls rather than riding the event bus (M5)
 - upstream code comments still carry the original owner's anecdotes (not
   injected into agents; left to avoid churn against upstream merges)
+
+---
+
+## Upstream merge 1
+
+**What**: merged 9 upstream commits (`ohadpr/muxpad` main, through `fd7be479`)
+with a real merge commit, `f992c868`. They were all web: the unread dot on rail
+rows, the bottom-bar Unread control, the swipe surface, and keyboard inset. No
+conflicts, and nothing re-adds what M1 stripped (the incoming diff was
+grepped for broker, msgvault, passkey, Slack-as-user and owner identifiers).
+Recipe for next time: `docs/team/UPSTREAM.md`.
+
+**Visibility fixes it surfaced** (separate commit after the merge). The new
+dots draw from signals that already ignored M4:
+- **Workspace rollups** (`unread`, `attention`, `status`, `agents`) counted
+  every tab, so a teammate's private unread chat lit a shared workspace for
+  everyone.
+  - `decorateWorkspace` now skips tabs the requesting viewer cannot see
+    (`viewerTabFilter`, from the request's actor).
+  - The event path re-decorates `workspace.updated` per subscriber when the
+    workspace holds a private chat. A teammate's action can no longer hide
+    the owner's dot, and a viewer never gets one for a chat they can't see.
+- **Unread is one flag per chat, not per person**, so a viewer opening a
+  teammate's chat cleared the owner's unread. A viewer's `POST …/seen` and
+  `…/unread` now answer 204 and change nothing. This corrects my M4
+  assumption that it was the viewer's own state.
+- **Push notifications went to every device**, including turn summaries from
+  private chats.
+  - Subscriptions now record their person (team schema v6, `push_owners`).
+  - A notification about a chat reaches its owner's devices only. An unowned
+    chat goes to the people who can see it; a notification about no chat
+    (cron disabled, test) goes to admins.
+  - With sign-in off, upstream behaviour is unchanged.
+
+**Verified**: `team/viewer-signals.test.ts` (5):
+- the rollup per viewer over HTTP, for owner, admin and teammate
+- the rollup per viewer over the event stream, when decorated in someone
+  else's context
+- a viewer's seen is dropped (tab and pane routes); the owner's is applied
+- push routing to owner, admins and unowned chats, and off-mode passthrough
+
+Typecheck clean. Suites: shared 332, server unit 250 files / 4,172, web
+255 / 4,236, serial 41 / 453 — all green.
+
+**Left / known**:
+- Unread is still a single shared flag. The owner's view is now right, but an
+  admin who opens a chat still clears it for the owner, since admins can act.
+  Per-person read state would need its own table.
+- A tab's own `agents` count includes live child chats even when a child is
+  private (a count, no names).
+- Devices subscribed before this change have no recorded person and receive
+  nothing in proxy mode until they re-subscribe. The web app re-subscribes on
+  its next enable/boot check.
