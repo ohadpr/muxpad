@@ -26,4 +26,17 @@ describe('createBackend lazy loading', () => {
       expect(backend.id).toBe(id);
     },
   );
+
+  it('surfaces a usable error naming the backend (with cause) when a dynamic import fails', async () => {
+    let caught: unknown;
+    try {
+      await createBackend('claude', host, opts);
+    } catch (e) {
+      caught = e;
+    }
+    expect(caught).toBeInstanceOf(Error);
+    const err = caught as Error & { cause?: unknown };
+    expect(err.message).toMatch(/^failed to load "claude" backend: .+/);
+    expect(err.cause).toBeInstanceOf(Error);
+  });
 });
