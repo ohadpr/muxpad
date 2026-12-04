@@ -9,6 +9,8 @@ import type { AppStatusProbe } from '../apps/AppStatus.js';
 import { profileFromAppSlug } from '../browser/BrowserProfile.js';
 import { AppStore } from '../store/AppStore.js';
 import { viewerTabFilter } from '../team/access.js';
+import { principalOf } from '../team/identity.js';
+import { NO_TERMINAL, memberWithoutTerminal } from '../team/terminal-access.js';
 import { classifyUrlHost } from '../url-health.js';
 
 /**
@@ -109,6 +111,10 @@ export function appsRoutes(deps: {
   });
 
   app.post('/', async (c) => {
+    // Review R3 (L1): an app's command runs as the server's account; a
+    // member's browser does not choose one (their agents still can).
+    if (memberWithoutTerminal(principalOf(c)))
+      return c.json({ error: { code: 'forbidden', message: NO_TERMINAL } }, 403);
     if (!deps.registry) return c.json(bad('app registry unavailable'), 503);
     const parsed = z
       .object({
@@ -183,6 +189,17 @@ export function appsRoutes(deps: {
     if (!row) return c.json(notFound(`no such app: ${c.req.param('ref')}`), 404);
     if (profileFromAppSlug(row.slug))
       return c.json(bad('a muxpad browser is configured by muxpad, not edited'), 400);
+    const raw = await c.req.raw
+      .clone()
+      .json()
+      .catch(() => ({}));
+    if (
+      memberWithoutTerminal(principalOf(c)) &&
+      raw &&
+      typeof raw === 'object' &&
+      ('command' in raw || 'cwd' in raw)
+    )
+      return c.json({ error: { code: 'forbidden', message: NO_TERMINAL } }, 403);
     const parsed = z
       .object({
         name: z.string().trim().min(1).max(64).optional(),

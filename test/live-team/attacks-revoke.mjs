@@ -117,7 +117,8 @@ check(
 );
 // disable bob with sockets open
 const ev = await open('bob', '/ws/events');
-const ps2 = await open('bob', `/ws/pane/${tp}`);
+// A member watches only an agent chat's pty now (R3 L1): bob's own.
+const ps2 = await open('bob', `/ws/pane/${fx.pane_bob_chat ?? tp}`);
 expectStatus(
   'R9',
   'admin disables bob',

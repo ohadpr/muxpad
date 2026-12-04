@@ -1,6 +1,6 @@
 // Alice/bob generate content: canaries in terminals, cards, crons.
 import { readFileSync, writeFileSync } from 'node:fs';
-import { get, post, put, sleep } from './lib.mjs';
+import { get, patch, post, put, sleep } from './lib.mjs';
 const fx = JSON.parse(readFileSync(`${process.env.LIVE_ROOT}/fixture.json`));
 const pane = (k) => fx[k + '_obj'].panes[0].id;
 for (const k of [
@@ -38,4 +38,6 @@ fx.cron_alice_obj = r.json;
 r = await put('alice', `/api/crons/${fx.cron_alice}/visibility`, { visibility: 'private' });
 console.log('alice cron private', r.status, r.text.slice(0, 200));
 await sleep(800);
+for (const w of ['alice', 'bob'])
+  console.log('demote', w, (await patch('admin', `/api/users/${fx[w]}`, { role: 'member' })).status);
 writeFileSync(`${process.env.LIVE_ROOT}/fixture.json`, JSON.stringify(fx, null, 2));

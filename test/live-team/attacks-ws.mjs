@@ -64,12 +64,15 @@ refused('W6', 'bob percent-encoded ws path', await open('bob', `/ws/pane/%30${pp
 // W7: bob watches alice TEAM terminal, types → must not reach pty
 {
   const st = await open('bob', `/ws/pane/${tp}`);
+  // Review R3 (L1): a member does not attach to a terminal at all now
+  // (it used to open read-only); W7b/W7c still guard the read-only path for
+  // anyone who does get in.
   check(
     'W7a',
-    'bob attach alice TEAM terminal (watch)',
-    'opened',
+    'bob (member) attach alice TEAM terminal',
+    'refused (R3 L1)',
     st.opened ? 'opened' : `refused ${st.err}`,
-    st.opened,
+    !st.opened,
   );
   if (st.opened) {
     await sleep(500);

@@ -27,11 +27,10 @@ for s in attacks-http attacks-ws attacks-agents attacks-cron-team attacks-subage
          attacks-caps quick-send attacks-revoke attacks-origin attacks-signals attacks-sessions attacks-terminal attacks-limits attacks-perms; do
   echo "== $s" >> "$R3_LOG"; node $s.mjs >/dev/null 2>&1
 done
-# Known open findings (docs/team/REVIEW-R3.md): L1 (a member's terminal is
-# the service account: TM1-TM5) and L6 (terminals are unmetered: CAP8). They
-# stay FAIL until the server/agent account split lands; anything ELSE failing
-# is a regression.
-KNOWN='^FAIL (TM[1-5]|CAP8) '
+# Known open findings, named so they do not fail the run (pattern of check
+# ids). None today: L1/L6 were MITIGATED in R3 (members get no terminal) and
+# TM0–TM6/CAP8 now pass. Add an id here only with a REVIEW-*.md entry.
+KNOWN='^FAIL (__none__) '
 pass=$(grep -c '^PASS' "$R3_LOG"); fail=$(grep -c '^FAIL' "$R3_LOG")
 known=$(grep -Ec "$KNOWN" "$R3_LOG"); new=$((fail - known))
 echo "PASS $pass  FAIL $fail  (known open: $known, new: $new)"

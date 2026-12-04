@@ -71,11 +71,31 @@ const row = (Array.isArray(last) ? last : []).find(
 );
 check(
   'TM5',
-  'audit attributes that approval to',
-  'bob (the real actor)',
+  'no approval recorded as alice that bob made',
+  'no such approval (or attributed to bob)',
   row
     ? JSON.stringify({ verb: row.verb, actor: row.actor_email ?? row.actor ?? row.user_id })
     : `no row (${au.status})`,
-  false,
-  'records alice',
+  !row || (row.actor_email ?? row.user_id) === fx.bob || /bob/.test(row.actor_email ?? ''),
 );
+// Review R3 (L1, mitigation): a member cannot get a NEW terminal either, and
+// cannot attach to one; an admin still can.
+const { expectStatus, wsCollect } = await import('./lib.mjs');
+expectStatus(
+  'TM0',
+  'bob (member) opens a new terminal tab',
+  await post('bob', '/api/tabs', { workspace_id: fx.ws_bob, name: 'tm0', bootstrap: 'shell' }),
+  403,
+);
+const att = await wsCollect('bob', `/ws/pane/${fx.pane_bob}`, { ms: 800 });
+check('TM0b', 'bob attaches to his old terminal', 'refused', att.opened ? 'opened' : `refused ${att.err}`, !att.opened);
+const at = await post('admin', '/api/tabs', { workspace_id: fx.ws_admin ?? (await post('admin', '/api/workspaces', { name: 'admin-ws' })).json.id, name: 'tm6', bootstrap: 'shell' });
+const atPane = at.json?.panes?.[0]?.id;
+let adminSb = '';
+if (atPane) {
+  await sleep(1500);
+  await post('admin', `/api/panes/${atPane}/input`, { text: 'echo ADMIN-TERM-$((40+2))', enter: true });
+  await sleep(1500);
+  adminSb = (await get('admin', `/api/panes/${atPane}/scrollback`)).text;
+}
+check('TM6', 'an admin still gets a working terminal', 'ADMIN-TERM-42', `${at.status} ${/ADMIN-TERM-42/.test(adminSb) ? 'ADMIN-TERM-42' : 'no output'}`, at.status === 201 && /ADMIN-TERM-42/.test(adminSb));

@@ -103,7 +103,10 @@ const signedIn = (who: string) => ({
 
 describe('W1 (critical): an app row is not a browser just because of its slug', () => {
   it('the app API refuses browser slugs, and an edit of a real browser row', async () => {
-    const { db } = world();
+    const { db, bo } = world();
+    // An admin: since L1, a member may not define an app's command at all
+    // (terminal-r3); the slug guard below is what this test pins.
+    new UserStore(db).setRole(bo.id, 'admin');
     const app = createApp({
       db,
       ptyd: {} as unknown as PtydClient,

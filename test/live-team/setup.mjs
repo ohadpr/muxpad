@@ -1,10 +1,16 @@
 // Create the fixture: alice's private + team chats, bob's chat, admin's. Writes fixture.json.
 import { writeFileSync } from 'node:fs';
-import { get, post, put } from './lib.mjs';
+import { get, patch, post, put } from './lib.mjs';
 import { INST, INST_REAL } from './paths.mjs';
 const W = `${INST}/work`;
 const fx = {};
 for (const w of ['admin', 'alice', 'bob']) fx[w] = (await get(w, '/api/me')).json.user.id;
+// Review R3 (L1): members get no terminal in team mode. The fixture still
+// needs terminals OWNED by alice and bob (one made before an upgrade, or
+// handed to them), so both are admins while it is built; seed.mjs demotes
+// them, and every attack runs against two plain members.
+for (const w of ['alice', 'bob'])
+  console.log('promote', w, (await patch('admin', `/api/users/${fx[w]}`, { role: 'admin' })).status);
 const ws = await post('alice', '/api/workspaces', { name: 'alice-ws' });
 console.log('ws', ws.status, ws.text.slice(0, 200));
 fx.ws_alice = ws.json.id;

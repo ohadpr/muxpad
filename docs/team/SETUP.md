@@ -148,6 +148,20 @@ secret (env file, `/proc/<muxpad pid>/environ`) can — that is the agreed
 "trusted team on one shared account" limit; panes do not inherit it in their
 environment.
 
+**Members get no terminal (review R3, L1 — a mitigation).** Every pane runs
+as the server's own Linux account, so a terminal could read the env file, the
+install key and the pane-key secret and act as anyone. In team mode only
+ADMINS get terminals: a member cannot open a shell tab or pane, turn a chat
+into a terminal, attach to a terminal, type into any pane's pty (an agent
+chat's pane is a shell underneath; its pty stays watchable read-only), give a
+pane its own command, shell or environment, or define an app's command — over
+HTTP, the pty socket or the CLI; the UI does not offer it. Agent chats work
+as before. **Residual: a member can still ask their own agent to read the
+server's secrets** (an agent runs commands as that same account). The real
+fix is the server/agent account split (`docs/team/UID-SPLIT-PLAN.md`),
+deferred until the Linux VM exists; until then, add as members only people
+you would trust with the server's credentials.
+
 **Agents and the CLI.** Inside a pane, the `muxpad` CLI sends
 `x-muxpad-pane` + `x-muxpad-pane-key` (the per-pane key every pane already
 has), so what an agent does is attributed to the chat's owner. Scripts on the VM
@@ -389,12 +403,10 @@ What happens over a cap:
 A turn already running is not stopped. `muxpad usage` and Settings → Team show
 spend per person and per chat.
 
-**What the caps do NOT cover (review R3, L6).** A member's own TERMINAL. A
-person over their cap can still run `claude` in a terminal on the shared
-model account, unmetered — and, more seriously, a terminal runs as the same
-Linux account as the server and can read its secrets (L1). Until the
-server/agent account split (`docs/team/UID-SPLIT-PLAN.md`) lands, treat a
-member with a terminal as trusted like an admin.
+**What the caps do NOT cover (review R3, L6).** An ADMIN's terminal: running
+`claude` there bills the shared account unmetered. Members have no terminal
+(see "Members get no terminal" above), so their spend goes through metered
+agent chats — except what their agent chooses to run as a shell command.
 
 **Schedules (review R3).** A member may have `MUXPAD_MAX_CRONS_PER_USER`
 schedules (default 25), none firing more often than every

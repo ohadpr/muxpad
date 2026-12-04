@@ -637,7 +637,7 @@ in the server process. That makes 22 distinct issues. Each decision (finding
 
 - **Fixed:** 19. **Not a bug:** 1 (L11, members creating chats in a
   teammate's team workspace, by decision).
-- **Not done:** 2. L1 (a member's terminal runs as the server's account) is
+- **Mitigated:** 2 (L1, L6 — see "L1 mitigation" below). Originally: L1 (a member's terminal runs as the server's account) is
   sized at 5–7 days plus a Linux VM (`docs/team/UID-SPLIT-PLAN.md`), so it was
   stopped and reported per the instruction. L6 (terminals not metered) has the
   same fix. SETUP now says a member with a terminal is trusted like an admin.
@@ -672,9 +672,25 @@ clean, and every suite passes:
 | server unit | 285 | 4,415 |
 | server serial | 41 | 454 |
 | web | 255 | 4,237 |
-| live harness | 16 scripts | 261 PASS, 6 known-open FAIL, 0 new |
+| live harness | 16 scripts | 261 PASS, 6 known-open FAIL, 0 new (before the L1 mitigation) |
 
 **Upgrade notes**: on the first team boot the data dir is tightened once (the
 `.perms-0700` marker). Display names stored from headers are cleared. Agents
 publish through `$MUXPAD_ARTIFACTS_DIR` (the CLI does this itself). A
 publish script that passed a working-folder path from a browser now gets 403.
+
+### L1 mitigation: members get no terminal
+
+**Decision**: the half-day option from `UID-SPLIT-PLAN.md`. In team mode only
+admins get terminals. A member cannot create a terminal, attach to one, type
+into any pane's pty, or choose a pane's or an app's command. This holds over
+HTTP, the pty socket and the CLI, and the UI hides the offer. Agent chats are
+unchanged. **Residual:** a member can still ask their own agent to read the
+server's secrets. The account split is the real fix, deferred until the
+Linux VM exists. Recorded in REVIEW-R3.md (L1 and L6 = MITIGATED) and
+SETUP.md.
+
+**Verified**: `terminal-r3` (6 tests, including one showing an admin still gets a working
+terminal) failed on the old code. Web tests `me.terminal` and
+`ChatStart.terminal` were added. Live harness: **268 PASS, 0 FAIL**, including
+TM0–TM6 and CAP8.

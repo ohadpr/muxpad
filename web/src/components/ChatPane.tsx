@@ -121,7 +121,7 @@ import {
 import { canAutoPageHistory, showLoadEarlier } from '../lib/history-budget';
 import { NO_SENDERS, loadInboundSenders, matchInboundSenders } from '../lib/inbound-senders';
 import { checkFrame, linkRoute, sheetLinkFor } from '../lib/link-sheet';
-import { displayName } from '../lib/me';
+import { displayName, mayUseTerminal, useMe } from '../lib/me';
 import { showFolderChip } from '../lib/nav-row-affordances';
 import { type WorkspaceTabs, paneIndex } from '../lib/nav-search';
 import { type SendGuard, freshGuard, isDoubleFire } from '../lib/one-send';
@@ -4580,6 +4580,8 @@ export const ChatPane = memo(function ChatPane({
     window.clearTimeout(confirmTimer.current);
     confirmTimer.current = window.setTimeout(() => setConverted(null), CONVERT_CONFIRM_MS);
   }, [staged, paneId, runConversion]);
+  // Review R3 (L1): no terminal offer for a team member.
+  const terminalOk = mayUseTerminal(useMe());
   const chooseTerminal = useCallback(
     () =>
       runConversion('terminal', 'could not open the terminal', () =>
@@ -4767,7 +4769,7 @@ export const ChatPane = memo(function ChatPane({
                 busy={pickBusy}
                 error={pickError}
                 onBackend={(b) => setStaged({ backend: b, cwd: folder?.cwd ?? '', model: null })}
-                onTerminal={() => void chooseTerminal()}
+                onTerminal={terminalOk ? () => void chooseTerminal() : undefined}
                 onWeb={() => void chooseWeb()}
               />
             ) : (
@@ -5214,6 +5216,7 @@ export const ChatPane = memo(function ChatPane({
       </>
     );
   }, [
+    terminalOk,
     session,
     connected,
     events,
@@ -5529,20 +5532,22 @@ export const ChatPane = memo(function ChatPane({
             </div>
           )}
           <div className="chat-harness-or">
-            <button
-              type="button"
-              className="chat-harness-quiet"
-              disabled={pickBusy !== null}
-              aria-busy={pickBusy === 'terminal'}
-              onClick={() => void chooseTerminal()}
-            >
-              {pickBusy === 'terminal' ? (
-                <span className="chat-harness-spin" aria-hidden="true" />
-              ) : (
-                <SvgTerminalGlyph />
-              )}
-              <span>Terminal</span>
-            </button>
+            {terminalOk ? (
+              <button
+                type="button"
+                className="chat-harness-quiet"
+                disabled={pickBusy !== null}
+                aria-busy={pickBusy === 'terminal'}
+                onClick={() => void chooseTerminal()}
+              >
+                {pickBusy === 'terminal' ? (
+                  <span className="chat-harness-spin" aria-hidden="true" />
+                ) : (
+                  <SvgTerminalGlyph />
+                )}
+                <span>Terminal</span>
+              </button>
+            ) : null}
             <button
               type="button"
               className="chat-harness-quiet"

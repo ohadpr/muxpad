@@ -96,6 +96,7 @@ import { type Principal, principalForNodeHeaders, teamAuthConfig } from './team/
 import { freshPrincipal, mayAct, recheckLiveSockets, trackLiveSocket } from './team/live-access.js';
 import { paneOwnerDisabled } from './team/revoke.js';
 import { sessionClaimRefused } from './team/session-access.js';
+import { ptyAttachRefusal, ptyInputRefusal } from './team/terminal-access.js';
 
 export interface WsServerHandle {
   close(): Promise<void>;
@@ -4215,7 +4216,15 @@ export function attachWsServer(deps: {
       socket.destroy();
       return;
     }
-    const paneReadOnly = !canActOnPane(deps.db, upgradePrincipal, paneId);
+    // Review R3 (L1): a member in team mode never attaches to a terminal,
+    // and watches an agent chat's pty read-only (it is a shell underneath).
+    const noAttach = ptyAttachRefusal(deps.db, upgradePrincipal, paneId);
+    if (noAttach) {
+      refuseUpgrade(socket, noAttach);
+      return;
+    }
+    const paneReadOnly =
+      !canActOnPane(deps.db, upgradePrincipal, paneId) || !!ptyInputRefusal(upgradePrincipal);
     // ── THE PTY STREAM'S RULE IS ASYMMETRIC, AND THE FIRST DRAFT WAS NOT ──
     //
     // Two different callers reach this arm and they deserve different answers:
@@ -4307,7 +4316,10 @@ export function attachWsServer(deps: {
             browser: ws,
             replay,
             // Per frame, against current access (review R1, I3/V3).
-            readOnly: () => paneReadOnly || !mayAct(deps.db, upgradePrincipal, pane.id),
+            readOnly: () =>
+              paneReadOnly ||
+              !mayAct(deps.db, upgradePrincipal, pane.id) ||
+              !!ptyInputRefusal(freshPrincipal(deps.db, upgradePrincipal)),
             // Discount the echo the user's own typing produces from busy
             // detection (see PtydCache.noteInput / markBusy).
             onInput: () => {

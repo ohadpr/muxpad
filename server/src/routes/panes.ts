@@ -41,6 +41,8 @@ import { TabStore } from '../store/TabStore.js';
 import { WorkspaceStore } from '../store/WorkspaceStore.js';
 import type { TabActivity } from '../tab-activity.js';
 import { retireOrphanedChild } from '../tab-retire.js';
+import { principalOf } from '../team/identity.js';
+import { NO_TERMINAL, memberWithoutTerminal, safeAgentCommand } from '../team/terminal-access.js';
 import { classifyUrlHost, probeUrlHealth } from '../url-health.js';
 
 const defaultShell = process.env.SHELL ?? '/bin/zsh';
@@ -215,6 +217,16 @@ export function panesTabScopedRoutes(deps: {
         400,
       );
     const body = parsed.data;
+
+    // Review R3 (L1): a member in team mode gets an agent chat (or a web
+    // pane), never a terminal — and never their own command, shell or
+    // environment, which the pane's shell would run as the server's account.
+    if (memberWithoutTerminal(principalOf(c)) && (body.kind ?? 'shell') === 'shell') {
+      const cmd = body.startup_cmd ?? null;
+      const agent = body.face === 'chat' || (cmd?.startsWith('muxpad agent') ?? false);
+      if (!agent || (cmd !== null && !safeAgentCommand(cmd)) || body.shell || body.env)
+        return c.json({ error: { code: 'forbidden', message: NO_TERMINAL } }, 403);
+    }
 
     /**
      * ── NO SECOND THING IN A TAB, WHOEVER ASKS ───────────────────────────
@@ -1259,6 +1271,8 @@ export function panesScopedRoutes(deps: {
   // respawns so the user lands on a normal PTY.
   app.post('/:id/as-terminal', async (c) => {
     const id = c.req.param('id');
+    if (memberWithoutTerminal(principalOf(c)))
+      return c.json({ error: { code: 'forbidden', message: NO_TERMINAL } }, 403);
     const p = panes.getById(id);
     if (!p) return c.json({ error: { code: 'not_found', message: ROW_NOT_FOUND } }, 404);
     const refusal = conversionRefusal(deps.db, p, deps.agentBridge);

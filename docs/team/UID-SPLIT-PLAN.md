@@ -76,6 +76,8 @@ stays out of scope.
 1. **Members get no terminal in team mode** (agents and chats only; admins
    keep terminals). About half a day. It closes the one-click browser route
    (TM1–TM5), but not a prompt-injected agent with shell access.
+   **Chosen and shipped (R3, L1 = MITIGATED).** The split above stays the
+   real fix, deferred until the Linux VM exists.
 2. **Cron watch commands run in a pane, not in the server.** About half a
    day, and needed in every option.
 3. **Say it plainly in SETUP/DECISIONS** that a member with a terminal is

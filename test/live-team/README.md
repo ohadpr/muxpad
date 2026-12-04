@@ -15,9 +15,9 @@ KEEP=1 test/live-team/run-all.sh   # leave the instance up afterwards (stop.sh s
   `stop.sh` stops only the pids `start.sh` recorded.
 - Each check prints `PASS|FAIL id what | expected | actual`; the full log is
   `$LIVE_ROOT/results.txt`.
-- Exit 0 means no FAIL beyond the KNOWN open findings, which the summary
-  names: L1 (a member's terminal is the service account — TM1–TM5) and L6
-  (terminals are unmetered — CAP8). A `NEW` line is a regression.
+- Exit 0 means no FAIL beyond the KNOWN open findings named in `run-all.sh`
+  (none today; L1/L6 were mitigated in R3, so TM0–TM6 and CAP8 pass). A `NEW`
+  line is a regression.
 - Needs `pnpm install` done (it runs `server/node_modules/.bin/tsx`).
 
 Run it after every upstream merge (`docs/team/UPSTREAM.md`).

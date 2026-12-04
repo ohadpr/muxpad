@@ -36,7 +36,9 @@ import { retireChat } from '../tab-retire.js';
 import { UserStore } from '../team/UserStore.js';
 import { viewerTabFilter, viewerWorkspaceFilter } from '../team/access.js';
 import { currentPrincipal, runAs } from '../team/actor.js';
+import { principalOf } from '../team/identity.js';
 import { principalUser } from '../team/identity.js';
+import { NO_TERMINAL, memberWithoutTerminal } from '../team/terminal-access.js';
 
 /**
  * CRUD for tabs (the things in the tab bar). Each tab belongs to a
@@ -128,6 +130,10 @@ export function tabsRoutes(deps: {
         node_id: z.string().optional(),
       })
       .parse(await c.req.json().catch(() => ({})));
+    // Review R3 (L1): in team mode a member's new tab is a chat, never a
+    // terminal.
+    if (body.bootstrap === 'shell' && memberWithoutTerminal(principalOf(c)))
+      return c.json({ error: { code: 'forbidden', message: NO_TERMINAL } }, 403);
     // A tab holds one thing, so it cannot be BORN split either — the same
     // refusal the PATCH below gives.
     if (body.layout !== undefined && isSplitLayout(body.layout))

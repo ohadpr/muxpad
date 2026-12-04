@@ -51,6 +51,15 @@ export function useMe(): Me | null {
   return me;
 }
 
+/**
+ * Review R3 (L1): on a team server a member gets no terminal (the server
+ * refuses it; this only hides the offer). Unknown identity shows it — the
+ * server is the one that decides.
+ */
+export function mayUseTerminal(me: Me | null): boolean {
+  return !me || me.mode === 'off' || me.kind !== 'user' || me.admin;
+}
+
 /** How to name a person in the UI: their name, else the part before the @. */
 export function displayName(u: Pick<TeamUser, 'email' | 'name'> | null | undefined): string {
   if (!u) return '';
