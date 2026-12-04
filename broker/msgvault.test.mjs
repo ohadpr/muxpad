@@ -326,7 +326,6 @@ test('a reply names the message it answers, and says who it goes to', () => {
     '--json',
     '--body',
     'Yes',
-    '--',
     '150889',
   ]);
   assert.match(describeMsgvault('msgvault.draft-reply', one), /to the sender of message 150889/);
@@ -418,13 +417,12 @@ test('the draft verbs build the argv msgvault documents', () => {
   const decl = { binary: '/bin/true', agentUrl: 'http://127.0.0.1:1', tokenFile: '/t' };
   const argvOf = (action, payload) =>
     msgvaultArgv(action, validateMsgvault(action, payload), decl).args.slice(6);
-  assert.deepEqual(argvOf('msgvault.draft-get', { id: 'd1' }), ['draft-get', '--json', '--', 'd1']);
+  assert.deepEqual(argvOf('msgvault.draft-get', { id: 'd1' }), ['draft-get', '--json', 'd1']);
   assert.deepEqual(argvOf('msgvault.draft-delete', { id: 'd1', revision: 2 }), [
     'draft-delete',
     '--json',
     '--revision',
     '2',
-    '--',
     'd1',
   ]);
   assert.deepEqual(argvOf('msgvault.draft-edit', { id: 'd1', body: 'new text', revision: 2 }), [
@@ -434,9 +432,24 @@ test('the draft verbs build the argv msgvault documents', () => {
     '2',
     '--body',
     'new text',
-    '--',
     'd1',
   ]);
+});
+
+test('no draft verb sends a bare --, which msgvault reads as an unknown flag', () => {
+  // Measured on msgvault v0.26: draft-reply/get/edit/delete with `--` answer
+  // invalid_args, so the call fails and no standing grant is ever minted.
+  const decl = { binary: '/bin/true', agentUrl: 'http://127.0.0.1:1', tokenFile: '/t' };
+  for (const [action, payload] of [
+    ['msgvault.draft-reply', { id: '1', body: 'x' }],
+    ['msgvault.draft-get', { id: 'd1' }],
+    ['msgvault.draft-edit', { id: 'd1', body: 'x', revision: 1 }],
+    ['msgvault.draft-delete', { id: 'd1', revision: 1 }],
+  ])
+    assert.ok(
+      !msgvaultArgv(action, validateMsgvault(action, payload), decl).args.includes('--'),
+      action,
+    );
 });
 
 test('a draft verb still refuses a missing id or body', () => {

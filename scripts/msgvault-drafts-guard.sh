@@ -101,12 +101,12 @@ raw=sys.stdin.read(); raw=raw[raw.index("["):] if "[" in raw else "[]"
 rows=json.loads(raw); print(rows[0]["id"] if rows else "")' 2>/dev/null)
 [ -n "${LAST:-}" ] || { say "canary skipped: no message to reply to"; exit 0; }
 OUT=$("${AS[@]}" "$BIN" --local --log-level=error draft-reply --json \
-        --body "muxpad drafting canary - deleted immediately" -- "$LAST" 2>&1)
+        --body "muxpad drafting canary - deleted immediately" "$LAST" 2>&1)
 DID=$(printf '%s' "$OUT" | grep -o 'draft-[0-9a-f]\{16,\}' | head -1)
 if [ -z "$DID" ]; then
   say "CANARY FAILED: drafting is broken even though the grant is present: $(printf '%s' "$OUT" | tail -1 | cut -c1-200)"
   exit 1
 fi
 REV=$(printf '%s' "$OUT" | grep -o 'revision [0-9]\{1,\}' | head -1 | tr -dc 0-9)
-"${AS[@]}" "$BIN" --local --log-level=error draft-delete --json --revision "${REV:-1}" -- "$DID" >/dev/null 2>&1 \
+"${AS[@]}" "$BIN" --local --log-level=error draft-delete --json --revision "${REV:-1}" "$DID" >/dev/null 2>&1 \
   || say "canary draft $DID could not be deleted — delete it in Gmail"

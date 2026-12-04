@@ -69,19 +69,12 @@ describe('muxpad msgvault <draft verb> hands msgvault argv it can parse', () => 
     );
     const args = body.args as string[];
     expect(positionals(args)).toEqual(['draft-abc']);
-    expect(args).toEqual([
-      'draft-edit',
-      '--json',
-      '--body=two words',
-      '--revision=2',
-      '--',
-      'draft-abc',
-    ]);
+    expect(args).toEqual(['draft-edit', '--json', '--body=two words', '--revision=2', 'draft-abc']);
   });
 
   it('flags before the id work too', () => {
     const { body } = sent('msgvault', 'draft-delete', '--revision=3', 'draft-abc');
-    expect(body.args).toEqual(['draft-delete', '--json', '--revision=3', '--', 'draft-abc']);
+    expect(body.args).toEqual(['draft-delete', '--json', '--revision=3', 'draft-abc']);
   });
 
   /**
@@ -129,9 +122,28 @@ describe('muxpad msgvault <draft verb> hands msgvault argv it can parse', () => 
     expect(body.body).toBe('line one\n\nline three');
   });
 
-  it('an explicit `--` from the caller still ends the flags', () => {
-    const { body } = sent('msgvault', 'draft-delete', '--revision=1', '--', '-odd-id');
-    expect(positionals(body.args as string[])).toEqual(['-odd-id']);
+  /**
+   * NO `--` REACHES msgvault ON A DRAFT VERB. Its daemon parses draft-* by
+   * hand and reads a bare `--` as an unknown flag: every draft call sent that
+   * way answered `invalid_args` (msgvault v0.26), and a failed call mints no
+   * standing grant — so "Until I revoke it" asked again every time.
+   */
+  it('a draft verb never sends a bare `--`', () => {
+    for (const argv of [
+      ['draft-delete', 'draft-abc', '--revision=1'],
+      ['draft-edit', 'draft-abc', '--body=x', '--revision=1'],
+      ['draft-reply', '150889', '--body=x'],
+      ['draft-delete', '--revision=1', '--', 'draft-abc'],
+    ]) {
+      const { body } = sent('msgvault', ...argv);
+      expect((body.args as string[] | undefined) ?? []).not.toContain('--');
+    }
+  });
+
+  it('a draft id that looks like a flag is refused, not sent', () => {
+    expect(() => sent('msgvault', 'draft-delete', '--revision=1', '--', '-odd-id')).toThrow(
+      /looks like a flag/,
+    );
   });
 });
 

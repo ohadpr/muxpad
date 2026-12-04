@@ -1069,8 +1069,24 @@ msgvault_run_argv() {
     esac
     shift
   done
-  local args=("$verb" "--json" ${flags[@]+"${flags[@]}"})
-  [ "${#pos[@]}" -eq 0 ] || args+=("--" "${pos[@]}")
+local args=("$verb" "--json" ${flags[@]+"${flags[@]}"})
+  # NO `--` FOR A DRAFT VERB. msgvault's daemon parses draft-* itself and
+  # reads a bare `--` as an unknown flag, so every draft-delete, draft-edit
+  # and draft-reply sent this way answered `invalid_args` — and a call that
+  # fails mints no standing grant, so "Until I revoke it" asked again every
+  # time (measured 2026-12-04, msgvault v0.26). A draft id never starts with
+  # `-`, so one that does is refused rather than read as a flag. Every other
+  # verb is parsed by cobra, where `--` is what keeps a query like
+  # `-label:spam` a query.
+  case "$verb" in
+    draft-*)
+      local p
+      for p in ${pos[@]+"${pos[@]}"}; do
+        case "$p" in -*) echo "muxpad msgvault: '$p' looks like a flag, not an id" >&2; return 2 ;; esac
+      done
+      args+=(${pos[@]+"${pos[@]}"}) ;;
+    *) [ "${#pos[@]}" -eq 0 ] || args+=("--" "${pos[@]}") ;;
+  esac
   # ── ONE ARGUMENT STAYS ONE ARGUMENT, NEWLINES AND ALL ────────────────────
   #
   # This piped the array through `printf '%s\n' | jq -Rn [inputs]`, which

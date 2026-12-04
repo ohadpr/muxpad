@@ -511,6 +511,10 @@ const SPEC = {
    * So the dialog states the rule msgvault enforces, and the result's
    * `source_id` says where the draft actually landed.
    */
+  // NO `--` BEFORE A DRAFT ID. msgvault's daemon parses draft verbs itself
+  // and reads `--` as an unknown flag: every draft-reply/get/edit/delete
+  // answered `invalid_args` (measured 2026-12-04 on v0.26). The id cannot
+  // start with `-` (see ID), so there is nothing for `--` to protect.
   'msgvault.draft-reply': {
     validate: (p) => {
       if (!ID.test(String(p.id ?? '')))
@@ -524,15 +528,7 @@ const SPEC = {
       // which it is.
       return { id: p.id, body: p.body, all: p.all === true };
     },
-    argv: (p) => [
-      'draft-reply',
-      '--json',
-      '--body',
-      p.body,
-      ...(p.all ? ['--all'] : []),
-      '--',
-      p.id,
-    ],
+    argv: (p) => ['draft-reply', '--json', '--body', p.body, ...(p.all ? ['--all'] : []), p.id],
     describe: (p) =>
       `draft a reply ${p.all ? 'to everyone on' : 'to the sender of'} message ${p.id}, in the mailbox message ${p.id} came in to`,
   },
@@ -817,7 +813,7 @@ const SPEC = {
       ID.test(String(p.id ?? ''))
         ? { id: p.id }
         : fail('Give the draft id to read - draft-reply returns it when it creates one'),
-    argv: (p) => ['draft-get', '--json', '--', p.id],
+    argv: (p) => ['draft-get', '--json', p.id],
     describe: (p) => `read draft ${p.id}`,
   },
   'msgvault.draft-edit': {
@@ -827,16 +823,7 @@ const SPEC = {
       if (!str(p.body, 20000)) fail('Give a body');
       return { id: p.id, body: p.body, revision: draftRevision(p) };
     },
-    argv: (p) => [
-      'draft-edit',
-      '--json',
-      '--revision',
-      String(p.revision),
-      '--body',
-      p.body,
-      '--',
-      p.id,
-    ],
+    argv: (p) => ['draft-edit', '--json', '--revision', String(p.revision), '--body', p.body, p.id],
     describe: (p) => `replace the body of draft ${p.id} (revision ${p.revision})`,
   },
   'msgvault.draft-delete': {
@@ -845,7 +832,7 @@ const SPEC = {
         fail('Give the draft id to delete - draft-reply returns it when it creates one');
       return { id: p.id, revision: draftRevision(p) };
     },
-    argv: (p) => ['draft-delete', '--json', '--revision', String(p.revision), '--', p.id],
+    argv: (p) => ['draft-delete', '--json', '--revision', String(p.revision), p.id],
     describe: (p) => `delete draft ${p.id} (revision ${p.revision})`,
   },
 };
