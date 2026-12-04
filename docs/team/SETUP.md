@@ -245,6 +245,9 @@ issue or review rights, and no other repository. PRs and comments go through
 the server (`muxpad github pr|comment`), which keeps the full token to itself.
 `muxpad github setup-git` sets `credential.useHttpPath` so git names the repo;
 checkouts set up before this change must re-run `muxpad github setup-git`.
+Review R3: the repository is resolved by owner AND name against the App's
+installation and the token is minted by its repository id, so a repository the
+App is not installed on is refused (403) rather than matched by name.
 
 **Branch protection is the merge gate.** muxpad offers no merge verb. On each
 repo, protect `main` (require a PR and one approving review) so that the App's

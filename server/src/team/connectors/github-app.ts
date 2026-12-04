@@ -6,6 +6,7 @@ import { ChatActionStore } from '../../store/ChatActionStore.js';
 import { PaneStore } from '../../store/PaneStore.js';
 import { currentPrincipal } from '../actor.js';
 import { recordAudit } from '../audit.js';
+import { freshPrincipal } from '../live-access.js';
 import { serviceSecret } from '../service-secrets.js';
 import { attributionFor, attributionLine } from './attribution.js';
 
@@ -90,18 +91,31 @@ export class GithubApp {
    * PRs, issues or reviews, no other repository. The server's own full token
    * (PRs and comments, below) never leaves the server.
    */
-  async pushToken(
-    repoName: string,
-    now = Date.now(),
-  ): Promise<{ value: string; expiresAt: number }> {
-    const hit = this.pushTokens.get(repoName);
+  async pushToken(repoId: number, now = Date.now()): Promise<{ value: string; expiresAt: number }> {
+    // Review R3 (F4): by the repository's immutable ID, which the caller
+    // resolved from owner AND name — never by a bare name the installation
+    // may hold under a different owner.
+    const key = String(repoId);
+    const hit = this.pushTokens.get(key);
     if (hit && hit.expiresAt - 5 * 60_000 > now) return hit;
     const t = await this.mint(now, {
-      repositories: [repoName],
+      repository_ids: [repoId],
       permissions: { contents: 'write', metadata: 'read' },
     });
-    this.pushTokens.set(repoName, t);
+    this.pushTokens.set(key, t);
     return t;
+  }
+
+  /** owner/name → the installation's repository, or null if it has none such. */
+  async resolveRepo(fullName: string): Promise<{ id: number; fullName: string } | null> {
+    try {
+      const r = await this.api<{ id?: number; full_name?: string }>('GET', `/repos/${fullName}`);
+      if (typeof r.id !== 'number' || typeof r.full_name !== 'string') return null;
+      return { id: r.id, fullName: r.full_name.toLowerCase() };
+    } catch (e) {
+      if (e instanceof GithubError && (e.status === 404 || e.status === 403)) return null;
+      throw e;
+    }
   }
 
   /** An installation token, cached until five minutes before it expires. */
@@ -113,7 +127,7 @@ export class GithubApp {
 
   private async mint(
     now: number,
-    scope?: { repositories: string[]; permissions: Record<string, string> },
+    scope?: { repository_ids: number[]; permissions: Record<string, string> },
   ): Promise<{ value: string; expiresAt: number }> {
     const res = await this.f(
       `https://api.github.com/app/installations/${this.cfg.installationId}/access_tokens`,
@@ -411,13 +425,41 @@ export function githubRoutes(deps: {
     }
     c.header('cache-control', 'no-store');
     try {
-      const t = await appFor(cfgOf() as GithubConfig, deps.fetch).pushToken(
-        repo.split('/')[1] as string,
-      );
+      const gh = appFor(cfgOf() as GithubConfig, deps.fetch);
+      // Review R3 (F4): owner AND name, resolved against the installation.
+      const found = await gh.resolveRepo(repo);
+      if (!found) {
+        recordAudit(deps.db, { verb: 'github.credential', target: repo, outcome: 'refused' });
+        return c.json(
+          {
+            error: {
+              code: 'forbidden',
+              message: `the GitHub App is not installed on ${repo}`,
+            },
+          },
+          403,
+        );
+      }
+      const t = await gh.pushToken(found.id);
+      // The pane and its owner as of NOW: a mint takes a network round trip,
+      // and an owner disabled meanwhile gets nothing (F4).
+      if (!freshPrincipal(deps.db, p) || !new PaneStore(deps.db).getById(p.paneId)) {
+        recordAudit(deps.db, {
+          verb: 'github.credential',
+          target: found.fullName,
+          outcome: 'refused',
+        });
+        return c.json({ error: { code: 'forbidden', message: 'access was revoked' } }, 403);
+      }
       recordAudit(deps.db, {
         verb: 'github.credential',
-        target: repo,
-        detail: { expires_at: t.expiresAt, permissions: 'contents:write' },
+        target: found.fullName,
+        detail: {
+          expires_at: t.expiresAt,
+          permissions: 'contents:write',
+          repository_id: found.id,
+          ...(found.fullName !== repo.toLowerCase() ? { requested: repo } : {}),
+        },
       });
       return c.json({ username: 'x-access-token', password: t.value, expires_at: t.expiresAt });
     } catch (e) {

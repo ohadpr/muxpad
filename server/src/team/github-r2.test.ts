@@ -69,7 +69,9 @@ function world() {
       );
     }
     if (String(url).endsWith('/repos/trayoai/api'))
-      return new Response(JSON.stringify({ default_branch: 'main' }));
+      return new Response(
+        JSON.stringify({ id: 77, full_name: 'trayoai/api', default_branch: 'main' }),
+      );
     return new Response(JSON.stringify({ number: 1, html_url: 'https://gh/pr/1' }), {
       status: 201,
     });
@@ -88,12 +90,14 @@ describe('B3: the git credential is push-only, on one repository', () => {
       headers: fromPane,
     });
     expect(res.status).toBe(200);
-    expect(mints[0]).toMatchObject({
-      repositories: ['api'],
+    // mints[0] may be the server's own token, used to resolve the repository.
+    const push = mints.filter(Boolean);
+    expect(push[0]).toMatchObject({
+      repository_ids: [77],
       permissions: { contents: 'write', metadata: 'read' },
     });
-    expect(mints[0]?.permissions.pull_requests).toBeUndefined();
-    expect(mints[0]?.permissions.issues).toBeUndefined();
+    expect(push[0]?.permissions.pull_requests).toBeUndefined();
+    expect(push[0]?.permissions.issues).toBeUndefined();
     expect(((await res.json()) as { password: string }).password).toMatch(/^ghs_push/);
   });
 

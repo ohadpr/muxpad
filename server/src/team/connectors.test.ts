@@ -205,6 +205,9 @@ describe('GitHub App', () => {
     const { f } = stubFetch(() => ({
       token: 'ghs_y',
       expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+      // the installation's answer for GET /repos/trayoai/api (review R3, F4)
+      id: 7,
+      full_name: 'trayoai/api',
     }));
     const app = mount(db, '/api/github', githubRoutes({ db, config: cfg, fetch: f }));
     const ok = await send(app, 'GET', '/api/github/credential?repo=trayoai/api', fromPane);
