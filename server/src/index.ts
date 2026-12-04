@@ -82,6 +82,7 @@ import { TabActivity } from './tab-activity.js';
 import { ChatClockSweeper } from './tab-clock.js';
 import { ChatRetirer, clearReadyMarks, reconcileDeadChats } from './tab-retire.js';
 import { tailnetHostname } from './tailnet-hostname.js';
+import { adoptTeamDataDir } from './team/data-adopt.js';
 import { teamAuthStartupError } from './team/identity.js';
 import { captureServiceSecrets } from './team/service-secrets.js';
 import { clearOrphanedTunnelBase, ensureTunnelApp } from './tunnel/TunnelApp.js';
@@ -136,6 +137,15 @@ if (rescue.safe) {
   console.warn(
     `muxpad: could not move your older agent-instructions.md / chat-mode.md aside in ${config.dataDir}, so they were NOT regenerated (check permissions). Retrying next start.`,
   );
+}
+// team-muxpad (review R1, L5): a reused personal data dir's notes and
+// retired help pages do not reach team agents.
+{
+  const adopted = adoptTeamDataDir(config.dataDir);
+  if (adopted.quarantined)
+    console.warn(
+      `muxpad: the existing agent-notes.md predates team-muxpad and was moved to ${adopted.quarantined} — review it before copying anything back; team agents now get the team seed.`,
+    );
 }
 ensureAgentNotes(config.dataDir);
 const paneStore = new PaneStore(db);

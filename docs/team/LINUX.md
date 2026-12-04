@@ -22,7 +22,11 @@ server starts ptyd, but stopping/restarting/crashing the server never touches
 ptyd. Deploys therefore restart `muxpad.service` only.
 
 Data lives in `~muxpad/.muxpad` (sqlite DB, ptyd socket, transcripts archive,
-published artifacts). Keep it on local disk.
+published artifacts). Keep it on local disk, and START IT FRESH: do not copy
+a personal muxpad's `~/.muxpad` onto the VM. If one is reused anyway, the
+first boot moves its `agent-notes.md` aside to `agent-notes.imported-*.md`
+(out of every agent's prompt) and deletes help pages for retired topics;
+review the imported file before copying anything back (review R1, L5).
 
 ## One-time setup (as root / a sudoer)
 

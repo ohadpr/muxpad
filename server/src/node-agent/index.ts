@@ -15,6 +15,7 @@ import {
   muxpadLocate,
   projectsDir,
 } from '../chat/TranscriptReader.js';
+import { adoptTeamDataDir } from '../team/data-adopt.js';
 import { LinkServer, linkUpgradeKind } from './link-server.js';
 import { readOriginIdentity } from './origin-identity.js';
 
@@ -238,6 +239,7 @@ export async function startNodeAgent(opts: NodeAgentOptions): Promise<{ close: (
   seedAgentInstructions(dataDir);
   seedChatMode(dataDir);
   retireLegacyChatModeFile(dataDir);
+  adoptTeamDataDir(dataDir);
   ensureAgentNotes(dataDir);
 
   // ── THIS MACHINE'S OWN ARCHIVE ──────────────────────────────────────────
