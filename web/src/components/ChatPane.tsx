@@ -1295,7 +1295,12 @@ export const ChatPane = memo(function ChatPane({
     if (!spawnParent) return;
     let live = true;
     void loadSpawnRounds(spawnParent, true).then((r) => {
-      if (live) setRoundsHeld({ parent: spawnParent, rounds: r });
+      if (live)
+        setRoundsHeld((prev) =>
+          prev.parent === spawnParent && prev.rounds === r
+            ? prev
+            : { parent: spawnParent, rounds: r },
+        );
     });
     return () => {
       live = false;
@@ -1317,7 +1322,12 @@ export const ChatPane = memo(function ChatPane({
     let live = true;
     const timer = window.setInterval(() => {
       void loadSpawnRounds(spawnParent).then((r) => {
-        if (live) setRoundsHeld({ parent: spawnParent, rounds: r });
+        if (live)
+          setRoundsHeld((prev) =>
+            prev.parent === spawnParent && prev.rounds === r
+              ? prev
+              : { parent: spawnParent, rounds: r },
+          );
       });
     }, SPAWN_ROUNDS_NET_MS);
     return () => {
@@ -2937,6 +2947,17 @@ export const ChatPane = memo(function ChatPane({
     }
     return true;
   };
+  const deliverRef = useRef(deliver);
+  deliverRef.current = deliver;
+  const onCardChangeRequest = useCallback((text: string) => {
+    setInput((cur) => (cur.trim() ? `${text}\n${cur}` : text));
+    // Focus it: a draft that appeared somewhere off the bottom of a
+    // phone screen with no caret in it reads as nothing happening.
+    (composerRef.current?.querySelector('[contenteditable]') as HTMLElement | null)?.focus();
+  }, []);
+  const onCardRemoved = useCallback((text: string) => {
+    if (!deliverRef.current(text)) setInput((cur) => (cur.trim() ? cur : text));
+  }, []);
 
   const sendMessage = () => {
     const text = input.trim();
@@ -3304,7 +3325,7 @@ export const ChatPane = memo(function ChatPane({
   // in it. Which is the same reason this reads the DOM rather than counting the
   // string, and was already true of a wrapped line.
   // biome-ignore lint/correctness/useExhaustiveDependencies: input and browserFontSize are resize triggers
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = inputRef.current?.el();
     if (!el) return;
     el.style.height = 'auto';
@@ -4626,7 +4647,11 @@ export const ChatPane = memo(function ChatPane({
     [],
   );
 
-  const body = useMemo(() => {
+  const showTranscript =
+    Boolean(session?.current_sid) && (events.length > 0 || Boolean(optimisticUser) || sending);
+
+  const emptyBody = useMemo(() => {
+    if (showTranscript) return null;
     if (session === undefined)
       return (
         <div className="chat-empty">
@@ -4703,132 +4728,154 @@ export const ChatPane = memo(function ChatPane({
         />
       );
     }
-    if (events.length === 0 && !optimisticUser && !sending) {
-      // The server SAYS there is history, we just haven't rendered it yet —
-      // history replays asynchronously, so this window opens on every
-      // reconnect. Spin; do NOT greet, and above all do not offer to convert
-      // the pane out from under a real conversation.
-      if (hasMessages)
-        return (
-          <div className="chat-empty">
-            {/* The refusal rides THIS branch too — a 409 is precisely what
-                lands the user here, and dropping it was the whole bug. */}
-            {convertRefusal ? (
-              <output className="chat-convert-refusal">{convertRefusal}</output>
-            ) : null}
-            <div className="chat-empty-spinner" aria-hidden="true" />
-            <p>Loading conversation…</p>
-          </div>
-        );
-      // A live agent runner with no transcript yet is a FRESH session (the
-      // transcript file only appears on the first message) — greet, don't
-      // spin for 8s and then claim the session "may have ended".
-      if (session.writer === 'sdk') {
-        return (
-          <div className="chat-empty">
-            <ChatReadyGreeting
-              assistant={session.assistant}
-              cwd={folder?.cwd ?? null}
-              mode={mode}
-              converted={converted}
-              refusal={convertRefusal}
-            />
-            {/* No "send a message below" line: the composer is right there
-                with the cursor already in it, so saying so was noise that
-                pushed the one thing worth reading — the alternatives — out
-                of the eye's path. */}
-            {staged ? (
-              <HarnessLaunchCard
-                backend={staged.backend}
-                folders={launchOptions?.folders ?? []}
-                models={launchOptions?.models[staged.backend] ?? []}
-                paneCwd={folder?.cwd ?? null}
-                cwd={staged.cwd}
-                setCwd={(v) => setStaged((s) => (s ? { ...s, cwd: v } : s))}
-                model={staged.model}
-                setModel={(v) => setStaged((s) => (s ? { ...s, model: v } : s))}
-                busy={pickBusy !== null}
-                error={pickError}
-                onCancel={() => {
-                  setStaged(null);
-                  setPickError(null);
-                }}
-                onStart={() => void startStaged()}
-              />
-            ) : queue.length === 0 ? (
-              <OpenInsteadStrip
-                busy={pickBusy}
-                error={pickError}
-                onBackend={(b) => setStaged({ backend: b, cwd: folder?.cwd ?? '', model: null })}
-                onTerminal={() => void chooseTerminal()}
-                onWeb={() => void chooseWeb()}
-              />
-            ) : (
-              // Messages are parked waiting for this agent, so the chat is not
-              // empty in any sense the user would recognise and converting
-              // would respawn the runner out from under them.
-              //
-              // The server agrees and REFUSES: `agentPaneHasMessages` returns
-              // true on a non-empty queue, first thing. (An earlier comment
-              // here claimed the opposite and called this gate "the only thing
-              // standing between a stray tap and a lost message" — it is not,
-              // it is the second line.) So this branch is presentation only,
-              // and rendering `null` was wrong: it removed the harness offer,
-              // Terminal, Web view AND any explanation, leaving a silent dead
-              // end with no way out.
-              <p className="chat-empty-hint">
-                {queue.length === 1 ? 'A message is' : `${queue.length} messages are`} waiting for
-                this agent to start. Other harnesses are offered once the queue drains.
-              </p>
-            )}
-          </div>
-        );
-      }
-      // NOT an sdk writer. A conversion passes THROUGH here: the convert route
-      // kills the old runner, teardown sets writer='none', and the pane sits in
-      // this branch until the new runner hellos. So this is exactly the window
-      // the receipt exists to cover, and it used to render nothing at all —
-      // press "Start Claude", watch the card vanish, and get "Waiting for the
-      // first message…" or, past the 8s stale timer, "This session may have
-      // ended." That is the original complaint ("it doesn't seem to do
-      // anything") reappearing in the gap between the two runners.
+    // The server SAYS there is history, we just haven't rendered it yet —
+    // history replays asynchronously, so this window opens on every
+    // reconnect. Spin; do NOT greet, and above all do not offer to convert
+    // the pane out from under a real conversation.
+    if (hasMessages)
       return (
         <div className="chat-empty">
-          {converted ? (
-            <output className="chat-convert-confirm">
-              <AgentBackendLogo backend={converted.backend} size={14} />
-              <span>
-                Starting {backendLabel(converted.backend)}
-                {converted.model ? ` · ${converted.model}` : ''}
-                {converted.cwd ? ` · ${converted.cwd}` : ''}
-              </span>
-            </output>
-          ) : null}
+          {/* The refusal rides THIS branch too — a 409 is precisely what
+              lands the user here, and dropping it was the whole bug. */}
           {convertRefusal ? (
             <output className="chat-convert-refusal">{convertRefusal}</output>
           ) : null}
-          {stale && !converted ? (
-            <>
-              <div className="chat-empty-mark" aria-hidden="true">
-                ✳
-              </div>
-              <p className="chat-empty-title">No messages here</p>
-              <p className="chat-empty-hint">
-                This session may have ended. Switch to Terminal, or start a new one with{' '}
-                <code>muxpad agent</code> (chat) or <code>muxpad claude</code> (terminal).
-              </p>
-            </>
+          <div className="chat-empty-spinner" aria-hidden="true" />
+          <p>Loading conversation…</p>
+        </div>
+      );
+    // A live agent runner with no transcript yet is a FRESH session (the
+    // transcript file only appears on the first message) — greet, don't
+    // spin for 8s and then claim the session "may have ended".
+    if (session.writer === 'sdk') {
+      return (
+        <div className="chat-empty">
+          <ChatReadyGreeting
+            assistant={session.assistant}
+            cwd={folder?.cwd ?? null}
+            mode={mode}
+            converted={converted}
+            refusal={convertRefusal}
+          />
+          {/* No "send a message below" line: the composer is right there
+              with the cursor already in it, so saying so was noise that
+              pushed the one thing worth reading — the alternatives — out
+              of the eye's path. */}
+          {staged ? (
+            <HarnessLaunchCard
+              backend={staged.backend}
+              folders={launchOptions?.folders ?? []}
+              models={launchOptions?.models[staged.backend] ?? []}
+              paneCwd={folder?.cwd ?? null}
+              cwd={staged.cwd}
+              setCwd={(v) => setStaged((s) => (s ? { ...s, cwd: v } : s))}
+              model={staged.model}
+              setModel={(v) => setStaged((s) => (s ? { ...s, model: v } : s))}
+              busy={pickBusy !== null}
+              error={pickError}
+              onCancel={() => {
+                setStaged(null);
+                setPickError(null);
+              }}
+              onStart={() => void startStaged()}
+            />
+          ) : queue.length === 0 ? (
+            <OpenInsteadStrip
+              busy={pickBusy}
+              error={pickError}
+              onBackend={(b) => setStaged({ backend: b, cwd: folder?.cwd ?? '', model: null })}
+              onTerminal={() => void chooseTerminal()}
+              onWeb={() => void chooseWeb()}
+            />
           ) : (
-            <>
-              <div className="chat-empty-spinner" aria-hidden="true" />
-              {/* A respawn in flight is not a wait for the user's first
-                  message — say which one is happening. */}
-              <p>{converted ? 'Starting the session…' : 'Waiting for the first message…'}</p>
-            </>
+            // Messages are parked waiting for this agent, so the chat is not
+            // empty in any sense the user would recognise and converting
+            // would respawn the runner out from under them.
+            //
+            // The server agrees and REFUSES: `agentPaneHasMessages` returns
+            // true on a non-empty queue, first thing. (An earlier comment
+            // here claimed the opposite and called this gate "the only thing
+            // standing between a stray tap and a lost message" — it is not,
+            // it is the second line.) So this branch is presentation only,
+            // and rendering `null` was wrong: it removed the harness offer,
+            // Terminal, Web view AND any explanation, leaving a silent dead
+            // end with no way out.
+            <p className="chat-empty-hint">
+              {queue.length === 1 ? 'A message is' : `${queue.length} messages are`} waiting for
+              this agent to start. Other harnesses are offered once the queue drains.
+            </p>
           )}
         </div>
       );
     }
+    // NOT an sdk writer. A conversion passes THROUGH here: the convert route
+    // kills the old runner, teardown sets writer='none', and the pane sits in
+    // this branch until the new runner hellos. So this is exactly the window
+    // the receipt exists to cover, and it used to render nothing at all —
+    // press "Start Claude", watch the card vanish, and get "Waiting for the
+    // first message…" or, past the 8s stale timer, "This session may have
+    // ended." That is the original complaint ("it doesn't seem to do
+    // anything") reappearing in the gap between the two runners.
+    return (
+      <div className="chat-empty">
+        {converted ? (
+          <output className="chat-convert-confirm">
+            <AgentBackendLogo backend={converted.backend} size={14} />
+            <span>
+              Starting {backendLabel(converted.backend)}
+              {converted.model ? ` · ${converted.model}` : ''}
+              {converted.cwd ? ` · ${converted.cwd}` : ''}
+            </span>
+          </output>
+        ) : null}
+        {convertRefusal ? <output className="chat-convert-refusal">{convertRefusal}</output> : null}
+        {stale && !converted ? (
+          <>
+            <div className="chat-empty-mark" aria-hidden="true">
+              ✳
+            </div>
+            <p className="chat-empty-title">No messages here</p>
+            <p className="chat-empty-hint">
+              This session may have ended. Switch to Terminal, or start a new one with{' '}
+              <code>muxpad agent</code> (chat) or <code>muxpad claude</code> (terminal).
+            </p>
+          </>
+        ) : (
+          <>
+            <div className="chat-empty-spinner" aria-hidden="true" />
+            {/* A respawn in flight is not a wait for the user's first
+                message — say which one is happening. */}
+            <p>{converted ? 'Starting the session…' : 'Waiting for the first message…'}</p>
+          </>
+        )}
+      </div>
+    );
+  }, [
+    showTranscript,
+    session,
+    connected,
+    stale,
+    hasMessages,
+    pickBusy,
+    pickError,
+    startBusy,
+    startError,
+    provisionError,
+    startAgent,
+    staged,
+    launchOptions,
+    converted,
+    convertRefusal,
+    startStaged,
+    folder,
+    queue,
+    chooseTerminal,
+    chooseWeb,
+    mode,
+  ]);
+
+  const body = useMemo(() => {
+    if (!showTranscript) return null;
     const { resultFor, consumed } = toolIndex;
     // `anchorId` is set ONLY for rows the scroll memory may anchor to, which
     // means TOP-LEVEL rows. Rows rendered inside an expanded ActionGroup are
@@ -5207,14 +5254,8 @@ export const ChatPane = memo(function ChatPane({
       </>
     );
   }, [
-    session,
-    connected,
-    events,
+    showTranscript,
     voiced,
-    stale,
-    hasMessages,
-    optimisticUser,
-    sending,
     loadingOlder,
     // Read by the spawn-card interleave below, to decide whether a card older
     // than the loaded window can be placed yet. It was missing, so a card
@@ -5224,26 +5265,6 @@ export const ChatPane = memo(function ChatPane({
     jumpTargetId,
     jumpTerms,
     toolIndex,
-    pickBusy,
-    pickError,
-    startBusy,
-    startError,
-    // LOAD-BEARING. The failure arrives on the socket LONG after this memo last
-    // ran — the ladder takes ~10s — so without it here the chat keeps rendering
-    // "Starting…" over a spawn that has already given up, and the whole
-    // server-side push chain lands on a view that never repaints. Same for the
-    // recovery in the other direction.
-    provisionError,
-    startAgent,
-    staged,
-    launchOptions,
-    converted,
-    convertRefusal,
-    startStaged,
-    folder,
-    queue,
-    chooseTerminal,
-    chooseWeb,
     // The cards live in the transcript now, so the transcript re-renders when a
     // child is spawned or finishes. That is one memo recompute per `tab.updated`
     // for this chat's children — the rows themselves are memoized, which is what
@@ -5253,8 +5274,6 @@ export const ChatPane = memo(function ChatPane({
     // the drawer and anything else to a navigation, and it closes over the
     // sub-chat list, so the transcript rebuilds when that list changes.
     openSubChatOrNavigate,
-    // The expansion is a disclosure the READER drives, so the transcript has to
-    // rebuild when it changes — and when the fetched work lands under it.
     // Same reason as `spawnedCards` above: browser cards live IN the transcript,
     // so the transcript has to rebuild when one arrives or changes. Without
     // this the cards render once and then lie — a summons answered ten minutes
@@ -5266,13 +5285,6 @@ export const ChatPane = memo(function ChatPane({
     // to rebuild when one lands or resolves — otherwise a card says "waiting
     // for you" forever over a message that was approved.
     chatActions,
-    // Both of these were CAPTURED but not listed, which in a memo means the
-    // transcript keeps rendering against the values it first saw. `mode` is the
-    // one with teeth: switching a live pane between Chat and Agent changed the
-    // pane row and the next turn's contract, and left this body memoized
-    // against the old mode. Adding deps to a memo has no side effects — it only
-    // recomputes more often — so there is no reason to have left them out.
-    mode,
     onFoldToggled,
   ]);
 
@@ -5439,15 +5451,18 @@ export const ChatPane = memo(function ChatPane({
       chat: { workspaceSlug: kid.workspaceSlug, tabSlug: kid.tabSlug },
     });
   }
-  // Each agent's busy/quiet dot is evaluated at render time — with a silent
-  // background task nothing else triggers a re-render, so tick a few seconds
-  // apart while any rows show to keep the dots honest.
+  // Each harness subagent's busy/quiet dot is evaluated against Date.now() —
+  // with a silent background task nothing else triggers a re-render, so tick
+  // every 3s ONLY while this pane is visible and a harness subagent is still
+  // marked busy. Child chats (`a.chat`) are event-driven (not time-based), and
+  // hidden kept-alive panes must not re-render on a timer.
+  const hasBusySubagent = rosterAgents.some((a) => !a.chat && a.busy);
   const [, forceStaleCheck] = useState(0);
   useEffect(() => {
-    if (rosterAgents.length === 0) return;
-    const t = window.setTimeout(() => forceStaleCheck((n) => n + 1), 3_000);
-    return () => window.clearTimeout(t);
-  });
+    if (!active || !hasBusySubagent) return;
+    const t = window.setInterval(() => forceStaleCheck((n) => n + 1), 3_000);
+    return () => window.clearInterval(t);
+  }, [active, hasBusySubagent]);
 
   // THE NUMBER IS THE CHILD CHATS, and the subagents are named separately.
   // `rosterAgents` is a union of two populations — the chats spawned above, and
@@ -5956,7 +5971,9 @@ export const ChatPane = memo(function ChatPane({
                 </button>
               </div>
             ) : null}
-            <ChatLiveContext.Provider value={liveLine}>{body}</ChatLiveContext.Provider>
+            <ChatLiveContext.Provider value={liveLine}>
+              {showTranscript ? body : emptyBody}
+            </ChatLiveContext.Provider>
             {/* A DELIVERY IS NOT AN OUTGOING MESSAGE. muxpad hands a worker's
               result to this chat as a user-role message because that is the
               only door into a harness transcript, and echoing it drew a
@@ -5982,7 +5999,7 @@ export const ChatPane = memo(function ChatPane({
                 </div>
               </div>
             ) : null}
-            {agentWorking && !question ? (
+            {agentWorking && !question && (Boolean(streamingText && !voiceOn) || !tailFolded) ? (
               <div className="chat-turn chat-turn-arrive chat-turn-assistant">
                 {/* ── A COLUMN, BECAUSE A TURN IS A ROW ─────────────────────
                     `.chat-turn` is `display: flex`, so Stop — added as a
@@ -6311,14 +6328,7 @@ export const ChatPane = memo(function ChatPane({
               // A change request FILLS the composer and stops: only the person
               // knows what the change is, and a card that rewrote itself from
               // one click would be a card nobody could predict.
-              onChangeRequest={(text) => {
-                setInput((cur) => (cur.trim() ? `${text}\n${cur}` : text));
-                // Focus it: a draft that appeared somewhere off the bottom of a
-                // phone screen with no caret in it reads as nothing happening.
-                (
-                  composerRef.current?.querySelector('[contenteditable]') as HTMLElement | null
-                )?.focus();
-              }}
+              onChangeRequest={onCardChangeRequest}
               // A removal SENDS, and only when something still writes the card.
               // The alternative — leaving it in the composer — is a cron that
               // keeps running whenever somebody dismisses a card and walks
@@ -6326,9 +6336,7 @@ export const ChatPane = memo(function ChatPane({
               // button not working. `deliver` is the same primitive the
               // composer uses; if it cannot (no runner), the words fall back
               // into the draft rather than being lost.
-              onRemoved={(text) => {
-                if (!deliver(text)) setInput((cur) => (cur.trim() ? cur : text));
-              }}
+              onRemoved={onCardRemoved}
             />
             {notice ? (
               <div className={`chat-notice${notice.tone === 'danger' ? ' -danger' : ''}`}>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   type BrowserCardData,
   type BrowserMoment,
@@ -167,6 +167,10 @@ export function useBrowsers({
   const [browsers, setBrowsers] = useState<BrowserCardData[]>(() =>
     useShared ? sharedBrowsers : [],
   );
+  // Read ONLY on the non-shared path (an injected fetchImpl or a custom
+  // interval). The shared poller runs its own equality check before it
+  // notifies, so it already never calls setState on an unchanged poll.
+  const browsersRef = useRef<BrowserCardData[]>(browsers);
   const [openProfile, setOpenProfile] = useState<string | null>(null);
   const [openIntent, setOpenIntent] = useState<BrowserOpenIntent>('watch');
 
@@ -179,11 +183,14 @@ export function useBrowsers({
       const res = await doFetch('/api/browsers');
       if (!res.ok) return;
       const body = (await res.json()) as { browsers?: BrowserCardData[] };
-      // The previous array when nothing changed — `moments` below is memoized
-      // on it, and a fresh identity every poll rebuilt every chat's
-      // transcript every 4 s. See lib/same-json.
-      const next = body.browsers ?? [];
-      setBrowsers((prev) => sameJson(prev, next));
+      // Skip setState entirely when unchanged: calling setState(prev => prev)
+      // still runs one full ChatPane render in React 18 whenever the alternate
+      // fiber holds older state from an unrelated update (typing, new event).
+      const next = sameJson(browsersRef.current, body.browsers ?? []);
+      if (next !== browsersRef.current) {
+        browsersRef.current = next;
+        setBrowsers(next);
+      }
     } catch {
       // A failed poll leaves the last known state on screen. Blanking the cards
       // on one dropped request would make a brief hiccup look like "the browser

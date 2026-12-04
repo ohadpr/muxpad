@@ -2,6 +2,7 @@ import type { Workspace } from '@muxpad/shared';
 import { useEffect, useState } from 'react';
 import { api } from './api';
 import { bootPending, bootWorkspaces } from './boot-prefetch';
+import { sameJson } from './lib/same-json';
 
 /**
  * Hook returning the list of top-level workspaces — INCLUDING hidden system
@@ -58,6 +59,11 @@ export async function refreshWorkspaces(opts?: { broadcast?: boolean }): Promise
   // mount refreshes while the cache still holds older data than the reply
   // that was dropped.
   settledAt = Date.now();
+  // Unchanged 5s polls must keep the previous array and workspace identities:
+  // AppLayout, WorkspaceShell, TabView, NavTree, DestinationRail, and
+  // useAllChats (`stableGroups`) all subscribe here, and a fresh object per
+  // tick defeats downstream memos and re-renders the whole chrome every 5s.
+  if (sameJson(cache, next) === cache) return cache;
   cache = next;
   for (const fn of listeners) fn(cache);
   if (shouldBroadcast) channel?.postMessage({ type: 'refreshed' });

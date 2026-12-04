@@ -36,7 +36,9 @@ export function WorkspaceShell({ wsSlug, isActive }: WorkspaceShellProps) {
     if (urlTabSlug) setLastTabSlug(urlTabSlug);
   }, [urlTabSlug]);
 
-  const [visitedTabSlugs, setVisitedTabSlugs] = useState<Set<string>>(() => new Set());
+  const [visitedTabSlugs, setVisitedTabSlugs] = useState<Set<string>>(() =>
+    urlTabSlug ? new Set([urlTabSlug]) : new Set(),
+  );
   useEffect(() => {
     if (!urlTabSlug) return;
     setVisitedTabSlugs((prev) => {
@@ -182,7 +184,7 @@ export function WorkspaceShell({ wsSlug, isActive }: WorkspaceShellProps) {
   return (
     <div className="workspace-tabs-host">
       {tabs.map((t) => {
-        if (!visitedTabSlugs.has(t.slug)) return null;
+        if (!visitedTabSlugs.has(t.slug) && t.slug !== urlTabSlug) return null;
         const tabActive = isActive && t.slug === shownTabSlug;
         return (
           <div

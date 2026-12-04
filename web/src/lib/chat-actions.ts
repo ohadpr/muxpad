@@ -1,5 +1,5 @@
 import type { ChatAction } from '@muxpad/shared';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { type ActionRun, actionRuns } from './action-runs';
 import { injectByTime } from './log-window';
 import { sameJson } from './same-json';
@@ -43,6 +43,7 @@ export function useChatActions(
   active = true,
 ): ChatAction[] {
   const [actions, setActions] = useState<ChatAction[]>([]);
+  const actionsRef = useRef<ChatAction[]>(actions);
   useEffect(() => {
     if (!active) return;
     let alive = true;
@@ -66,10 +67,15 @@ export function useChatActions(
         });
         if (res.ok) {
           const body = (await res.json()) as { actions?: ChatAction[] };
-          // Unchanged acts keep their identity: this list is a dependency of
-          // ChatPane's transcript memo. See lib/same-json.
+          // Skip setState completely when unchanged: see BrowserCards.tsx.
           const next = body.actions;
-          if (alive && Array.isArray(next)) setActions((prev) => sameJson(prev, next));
+          if (alive && Array.isArray(next)) {
+            const merged = sameJson(actionsRef.current, next);
+            if (merged !== actionsRef.current) {
+              actionsRef.current = merged;
+              setActions(merged);
+            }
+          }
         }
       } catch {
         /* keep what we have; the next poll corrects it */

@@ -1,4 +1,4 @@
-import { type Tab, sortSidebarTabs } from '@muxpad/shared';
+import { CHAT_DECAY_DAYS, type Tab, sortSidebarTabs } from '@muxpad/shared';
 import { useEffect, useState } from 'react';
 import { api } from './api';
 import { bootPending, bootTabs } from './boot-prefetch';
@@ -31,6 +31,37 @@ const settledAt = new Map<string, number>();
 const FRESH_MS = 2000;
 function isFresh(workspaceId: string): boolean {
   return Date.now() - (settledAt.get(workspaceId) ?? 0) < FRESH_MS;
+}
+
+function quantizeFill(value: unknown): unknown {
+  return typeof value === 'number'
+    ? Math.floor(Math.max(0, Math.min(1, value)) * CHAT_DECAY_DAYS)
+    : value;
+}
+
+/** Structural equality for polled tab lists, quantising `clock.fill` to the
+ *  renderer's own rung resolution (matching `lib/all-tabs.ts` `sameRows`).
+ *  Without this, the 5s poll republishes a fresh array every tick and
+ *  re-renders every mounted WorkspaceShell, TabView, and NavTree row. */
+function sameTabList(a: unknown, b: unknown, key = ''): boolean {
+  if (a === b) return true;
+  if (key === 'fill') return quantizeFill(a) === quantizeFill(b);
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return (
+      Array.isArray(a) &&
+      Array.isArray(b) &&
+      a.length === b.length &&
+      a.every((value, i) => sameTabList(value, b[i]))
+    );
+  }
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  const keys = Object.keys(left).filter((k) => left[k] !== undefined);
+  return (
+    keys.length === Object.keys(right).filter((k) => right[k] !== undefined).length &&
+    keys.every((k) => Object.hasOwn(right, k) && sameTabList(left[k], right[k], k))
+  );
 }
 
 export async function refreshTabs(workspaceId: string): Promise<void> {
@@ -69,9 +100,13 @@ export async function refreshTabs(workspaceId: string): Promise<void> {
     return;
   }
   settledAt.set(workspaceId, Date.now());
-  caches.set(workspaceId, next);
-  const subs = listenersByWs.get(workspaceId);
-  if (subs) for (const fn of subs) fn(next);
+  const prev = caches.get(workspaceId);
+  const unchanged = prev !== undefined && sameTabList(prev, next);
+  if (!unchanged) {
+    caches.set(workspaceId, next);
+    const subs = listenersByWs.get(workspaceId);
+    if (subs) for (const fn of subs) fn(next);
+  }
   // ─── …and on into the cross-workspace corpus ───────────────────────────────
   // A LANDED LIST IS THE ONE THING A PUSH CANNOT REPLACE. `lib/all-tabs` is
   // push-only with no poll by design, which leaves it blind to the single field
@@ -88,10 +123,11 @@ export async function refreshTabs(workspaceId: string): Promise<void> {
   //
   // Only here, not in `applyTabRow`: see the note there. And a no-op unless a
   // corpus is actually held, so all-tabs' laziness is untouched.
-  mergeWorkspaceTabs(workspaceId, next);
+  const published = unchanged ? prev : next;
+  mergeWorkspaceTabs(workspaceId, published);
   // …and into the inbox (lib/unread-tabs): this list is the whole workspace in
   // stored order, so its unread rows ARE that store's group. No request.
-  mergeUnreadWorkspace(workspaceId, next);
+  mergeUnreadWorkspace(workspaceId, published);
 }
 
 /**
