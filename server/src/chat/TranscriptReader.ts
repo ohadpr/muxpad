@@ -90,6 +90,22 @@ export function migrateTranscript(oldSid: string, newSid: string): void {
   }
 }
 
+/**
+ * Claude's project-directory name for a working directory.
+ *
+ * Non-alphanumeric characters collapse to `-`; paths whose slug exceeds 200
+ * characters keep the first 200 characters plus a base-36 hash of the original
+ * path — matching what `@anthropic-ai/claude-agent-sdk` computes when locating
+ * a session transcript by `dir`.
+ */
+export function claudeProjectSlug(path: string): string {
+  const slug = path.replace(/[^a-zA-Z0-9]/g, '-');
+  if (slug.length <= 200) return slug;
+  let hash = 0;
+  for (let i = 0; i < path.length; i++) hash = (Math.imul(hash, 31) + path.charCodeAt(i)) | 0;
+  return `${slug.slice(0, 200)}-${Math.abs(hash).toString(36)}`;
+}
+
 /** ~/.claude/projects (or $CLAUDE_CONFIG_DIR/projects). */
 export function projectsDir(): string {
   const base = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude');

@@ -582,6 +582,22 @@ export const api = {
     ),
 
   /**
+   * Fork a chat into a new peer tab resuming a server-side copy of its
+   * transcript. `at` cuts Claude history at the end of the turn holding that
+   * message; omitted forks the whole chat (Claude and Codex).
+   */
+  forkChat: (paneId: string, body: { at?: string; name?: string } = {}) =>
+    req<
+      Tab & {
+        panes?: TabWithPanes['panes'];
+        forked?: { from: string; sid: string; messages: number | null };
+      }
+    >(`/api/agent-sessions/${paneId}/fork`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  /**
    * Rebase a pane. `agentMode` makes it the STRONG mode switch: the fresh
    * session boots under that mode's overlay as a system prompt, which a live
    * PATCH cannot do — and the pane is unchanged, so its crons, tasks, name and

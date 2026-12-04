@@ -1476,6 +1476,12 @@
   background: color-mix(in srgb, var(--chat-fg) 9%, transparent);
   color: var(--chat-fg);
 }
+/* Unavailable command (e.g. Fork on Cursor/Antigravity or an empty chat):
+   visually muted like a disabled button, but still clickable so touch users
+   (who have no hover tooltip) get the honest explanation instead of a dead tap. */
+.chat-tool-btn.-unavailable {
+  opacity: 0.55;
+}
 .chat-tool-btn svg {
   flex: 0 0 auto;
   color: inherit;
@@ -1558,6 +1564,9 @@
 }
 .chat-tools-item:hover svg {
   color: inherit;
+}
+.chat-tools-item.-unavailable {
+  opacity: 0.55;
 }
 
 /* The `+` lives in the tool row now, not beside the input, so it is sized to
@@ -3017,7 +3026,8 @@
    "Never shrink" is right while something else can give way, and the model
    chip is the only thing that can. Once it is down to its own icon the live
    cell goes on refusing and paints over its neighbour: measured overlapping
-   "btw…" from a 430px row with a long label, and from 340px with "1 agent".
+   the left-hand tool button from a 430px row with a long label, and from
+   340px with "1 agent".
 
    Below that it ellipsizes like every other cell. A clipped "2 agents · 1 sub…"
    still says what the cell is for — work is running, and how much — and the

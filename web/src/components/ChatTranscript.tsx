@@ -44,9 +44,11 @@ import { fireTime } from '../lib/chat-voice';
 import type { SpawnWork } from '../lib/spawn-work';
 import { HighlightedText, Markdown } from './ChatMarkdown';
 import { ChatMentionCard, ChatMentionPill } from './ChatMentionPicker';
+import { messageMenuItems, useMessageMenu } from './ChatMessageMenu';
 import { CopyablePre } from './CopyablePre';
 import { FromAgentMessage } from './FromAgentMessage';
 import { SvgAgentGlyph } from './PaneWebSwitch';
+import './ChatFork.css';
 
 /** Open a full-screen image or video. Lives here with the media it opens. */
 /** One openable attachment. */
@@ -392,8 +394,16 @@ export const ChatRow = memo(function ChatRow({
   anchorId,
   onOpenImage,
   hl,
+  onFork,
 }: {
   event: ChatEvent;
+  /**
+   * "Fork from here": a new peer chat carrying the conversation up to the end
+   * of this message's turn. Offered on assistant messages only, and only when
+   * the chat can fork per message (Claude). Must be a STABLE function — the
+   * row is memoised on it.
+   */
+  onFork?: ((eventId: string) => void) | undefined;
   /** See ANCHOR_ATTR — the scroll memory's handle on this row. */
   anchorId?: string | undefined;
   onOpenImage?: OpenMedia | undefined;
@@ -440,24 +450,14 @@ export const ChatRow = memo(function ChatRow({
           </div>
         );
       return (
-        <div
-          className="chat-turn chat-turn-assistant"
-          data-eid={anchorId}
-          data-search-hit={found}
-          // The guard spoke, not the agent. Marked in the DOM rather than
-          // dressed up in prose: "the harness had to say this for it" is worth
-          // being able to see (and to grep for in a screenshot-driven bug
-          // report) without putting an apology in the conversation.
-          data-voice={event.voice === 'fallback' ? 'fallback' : undefined}
-        >
-          {/* No tooltip, and no dotted rule either — both are gone. A mark
-              that needs a tooltip to justify itself was answering a question
-              ("how was this delivered?") that a reader cannot act on. See
-              ChatPane.css for the measurements that retired it. */}
-          <div className="chat-msg">
-            <AssistantText text={event.text} onOpenImage={onOpenImage} hl={hl} />
-          </div>
-        </div>
+        <AssistantTurn
+          event={event}
+          anchorId={anchorId}
+          found={found}
+          onOpenImage={onOpenImage}
+          hl={hl}
+          onFork={onFork}
+        />
       );
     case 'thinking':
       return (
@@ -475,6 +475,80 @@ export const ChatRow = memo(function ChatRow({
       return null;
   }
 });
+
+/** A spoken assistant message: its text, the hover "Fork from here" (pointer
+ *  devices), and the long-press menu that replaces it on touch. */
+function AssistantTurn({
+  event,
+  anchorId,
+  found,
+  onOpenImage,
+  hl,
+  onFork,
+}: {
+  event: Extract<ChatEvent, { kind: 'assistant' }>;
+  anchorId?: string | undefined;
+  found: 'true' | undefined;
+  onOpenImage?: OpenMedia | undefined;
+  hl?: readonly string[] | undefined;
+  onFork?: ((eventId: string) => void) | undefined;
+}) {
+  const { handlers, pressing, menu } = useMessageMenu(() =>
+    messageMenuItems(event.text, onFork ? () => onFork(event.id) : undefined),
+  );
+  return (
+    <div
+      className="chat-turn chat-turn-assistant"
+      data-eid={anchorId}
+      data-search-hit={found}
+      data-pressing={pressing ? 'true' : undefined}
+      // The guard spoke, not the agent. Marked in the DOM rather than
+      // dressed up in prose: "the harness had to say this for it" is worth
+      // being able to see (and to grep for in a screenshot-driven bug
+      // report) without putting an apology in the conversation.
+      data-voice={event.voice === 'fallback' ? 'fallback' : undefined}
+      {...handlers}
+    >
+      {/* No tooltip, and no dotted rule either — both are gone. A mark
+          that needs a tooltip to justify itself was answering a question
+          ("how was this delivered?") that a reader cannot act on. See
+          ChatPane.css for the measurements that retired it. */}
+      <div className="chat-msg">
+        <AssistantText text={event.text} onOpenImage={onOpenImage} hl={hl} />
+      </div>
+      {/* Pointer devices only — on touch this lives in the long-press menu
+          (ChatMessageMenu; hidden by ChatFork.css under hover: none). */}
+      {onFork ? (
+        <button
+          type="button"
+          className="chat-fork-here"
+          title="Fork from here — a new chat with the conversation up to the end of this turn"
+          aria-label="Fork from here"
+          onClick={() => onFork(event.id)}
+        >
+          <svg
+            width="12"
+            height="12"
+            viewBox="0 0 24 24"
+            aria-hidden="true"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <circle cx="12" cy="19" r="2.4" />
+            <circle cx="6" cy="5" r="2.4" />
+            <circle cx="18" cy="5" r="2.4" />
+            <path d="M6 7.4v1.6a4 4 0 0 0 4 4h4a4 4 0 0 0 4-4V7.4M12 13v3.6" />
+          </svg>
+          <span>Fork from here</span>
+        </button>
+      ) : null}
+      {menu}
+    </div>
+  );
+}
 
 // A user message may embed absolute paths to pasted/picked images. Render each
 // as a clickable thumbnail (loaded over HTTP so it works from any device) while
