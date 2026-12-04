@@ -59,7 +59,7 @@ import {
 } from '../lib/attachments';
 import { browserOpenIntent, injectBrowserMoments } from '../lib/browser-card';
 import { useBrowserFontSize } from '../lib/browser-font';
-import { injectActionCards, useChatActions } from '../lib/chat-actions';
+import { ACTIONS_POLL_MS, injectActionCards, useChatActions } from '../lib/chat-actions';
 import { branchPrefill, draftKeyFor } from '../lib/chat-branch';
 import {
   type DirectedWork,
@@ -1239,7 +1239,7 @@ export const ChatPane = memo(function ChatPane({
   // whatever integrations come next. Same shape as the browsers above: the
   // machinery is a poll in the lib, the CARDS are placed in the log at the
   // moment each act happened.
-  const chatActions = useChatActions(paneId);
+  const chatActions = useChatActions(paneId, ACTIONS_POLL_MS, active);
   // ── THE WORK DRAWER ───────────────────────────────────────────────────
   // What this conversation set in motion, on its right-hand side. Closed by
   // default and remembered per pane for as long as the pane is mounted —

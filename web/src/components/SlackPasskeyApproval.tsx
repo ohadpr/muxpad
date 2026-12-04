@@ -179,9 +179,18 @@ export function SlackPasskeyApproval({
     setOutcome('');
     dialog.current?.close();
     alive.current = true;
-    let timer: ReturnType<typeof setTimeout>;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     let active = true;
+    const isVisible = () =>
+      typeof document === 'undefined' || document.visibilityState !== 'hidden';
+    const clearTimer = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
     const poll = async () => {
+      clearTimer();
       try {
         if (!busyRef.current) {
           const pollEpoch = generation.current;
@@ -212,15 +221,25 @@ export function SlackPasskeyApproval({
       } catch {
         /* No unrelated outage notice and no automatic approval retry. */
       } finally {
-        if (active) timer = setTimeout(() => void poll(), 2000);
+        if (active && isVisible()) timer = setTimeout(() => void poll(), 2000);
       }
     };
-    void poll();
+    const onVisibility = () => {
+      if (!active) return;
+      if (isVisible()) {
+        void poll();
+      } else {
+        clearTimer();
+      }
+    };
+    if (isVisible()) void poll();
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       active = false;
       alive.current = false;
       generation.current++;
-      clearTimeout(timer);
+      clearTimer();
+      document.removeEventListener('visibilitychange', onVisibility);
       dialog.current?.close();
     };
   }, [paneId, diagnosticID]);

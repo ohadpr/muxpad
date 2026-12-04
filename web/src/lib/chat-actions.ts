@@ -32,16 +32,34 @@ export const ACTIONS_POLL_MS = 8_000;
  * This chat's acts, oldest first. `[]` until the first answer, and `[]`
  * forever on a server that has no such route — an older server must degrade to
  * "no cards", never to a broken transcript.
+ *
+ * Polls ONLY while this pane is `active` and the document is visible: visited
+ * chats stay permanently mounted in WorkspaceLayout, so an ungated poll ran
+ * every 8s per visited chat (35–44 KB each) even when hidden or backgrounded.
  */
-export function useChatActions(paneId: string, pollMs = ACTIONS_POLL_MS): ChatAction[] {
+export function useChatActions(
+  paneId: string,
+  pollMs = ACTIONS_POLL_MS,
+  active = true,
+): ChatAction[] {
   const [actions, setActions] = useState<ChatAction[]>([]);
   useEffect(() => {
+    if (!active) return;
     let alive = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const isVisible = () =>
+      typeof document === 'undefined' || document.visibilityState !== 'hidden';
+    const clear = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
     // NOT cleared between polls on failure: a card that vanishes because one
     // request timed out is worse than a card that is a few seconds stale, and
     // the next poll will correct it either way.
     const load = async () => {
+      clear();
       try {
         const res = await fetch(`/api/panes/${encodeURIComponent(paneId)}/actions`, {
           headers: { accept: 'application/json' },
@@ -56,15 +74,29 @@ export function useChatActions(paneId: string, pollMs = ACTIONS_POLL_MS): ChatAc
       } catch {
         /* keep what we have; the next poll corrects it */
       } finally {
-        if (alive) timer = setTimeout(() => void load(), pollMs);
+        if (alive && isVisible()) timer = setTimeout(() => void load(), pollMs);
       }
     };
-    void load();
+    const onVisibility = () => {
+      if (!alive) return;
+      if (isVisible()) {
+        void load();
+      } else {
+        clear();
+      }
+    };
+    if (isVisible()) void load();
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibility);
+    }
     return () => {
       alive = false;
-      if (timer) clearTimeout(timer);
+      clear();
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibility);
+      }
     };
-  }, [paneId, pollMs]);
+  }, [paneId, pollMs, active]);
   return actions;
 }
 

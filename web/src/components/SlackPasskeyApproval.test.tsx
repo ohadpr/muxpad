@@ -846,3 +846,29 @@ it('brings the card back when an APPROVAL ceremony is cancelled', async () => {
   expect(host.querySelector('dialog')!.open).toBe(true);
   expect(vi.mocked(passkeyAPI).mock.calls.some(([path]) => path === 'decision')).toBe(false);
 });
+
+it('pauses the 2s pending poll while the document is hidden and resumes on return', async () => {
+  let vis: DocumentVisibilityState = 'visible';
+  const spy = vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => vis);
+  try {
+    pending = [];
+    await render();
+    const pendingCalls = () =>
+      vi.mocked(passkeyAPI).mock.calls.filter(([path]) => path.startsWith('pending?')).length;
+    const before = pendingCalls();
+    expect(before).toBe(1);
+    vis = 'hidden';
+    document.dispatchEvent(new Event('visibilitychange'));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    expect(pendingCalls()).toBe(before);
+    vis = 'visible';
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(pendingCalls()).toBe(before + 1);
+  } finally {
+    spy.mockRestore();
+  }
+});
