@@ -216,6 +216,27 @@
   overscroll-behavior: contain;
   padding-block: 4px 12px;
 }
+/* ── WHAT A SWIPED ROW SLIDES OVER, ON *THIS* SURFACE ───────────────────
+   Reported as "status activity and unread views are fucked in terms of
+   colors": white names and lavender previews on a cream ground, i.e. the
+   rail's INK on the pane's SURFACE, unreadable.
+
+   SwipeRow paints its face `var(--swipe-surface, var(--bg))` and says why in
+   its own comment — "a component that hardcodes its parent's background is
+   wrong the first time it's mounted somewhere else". It was right. The token
+   is declared on `.navtree[data-variant="sheet"]`, and when Unread and
+   Activity got the swipe tray their rows were NOT inside a navtree, so the
+   fallback took over: `--bg` is the pane's ground, and `.mobile-chat-list`
+   rebinds the whole rail palette but not that one. Home was unaffected
+   because Home IS the navtree.
+
+   Scoped to the phone's list rather than to `.mcl-scroll` outright: the
+   desktop Activity page renders the same scroller with no swipe at all, and
+   a rail-coloured token there would be a wrong answer waiting for someone to
+   turn swiping on. */
+.mobile-chat-list .mcl-scroll {
+  --swipe-surface: var(--rail-surface);
+}
 
 /* ─── A row in Unread / Activity: name over its last message ──────────── */
 
@@ -658,25 +679,41 @@
    say what it does before you touch it. */
 .mobile-chat-unread {
   display: inline-flex;
+  /* ── ICON OVER A SMALL CAPTION, LIKE THE BAR AT THE BOTTOM ───────────
+     Four attempts: dim 13px text beside the gear that could not be found;
+     full ink in a hairline pill, which read as a BADGE the title was
+     wearing; "Mark unread" at 15px, 127px against a 78px chat name; then
+     one small word.
+     The idiom was on screen the whole time. Every entry in the bottom bar
+     is a glyph over a caption, and one of them is Unread wearing this exact
+     glyph — so the control borrows a shape the eye has already learned on
+     this screen instead of inventing a fifth one. */
+  flex-direction: column;
   align-items: center;
-  gap: 5px;
+  justify-content: center;
+  gap: 1px;
   flex: 0 0 auto;
   margin-left: auto;
-  /* The hit box is the 44px row's full height; the ink inside it is small. */
   align-self: stretch;
-  padding: 0 10px;
+  padding: 0 9px;
   border: 0;
   background: none;
-  color: var(--rail-ink-dim, var(--fg-dim));
+  color: var(--rail-ink, var(--fg));
   font: inherit;
-  font-size: 0.8125rem;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
-.mobile-chat-unread:active {
-  color: var(--fg);
-}
 .mobile-chat-unread-glyph {
+  display: block;
+}
+.mobile-chat-unread-label {
+  /* 10px, the bottom bar's caption size. Small enough that the glyph leads
+     and the chat's name still owns the row. */
   font-size: 0.625rem;
+  font-weight: 600;
   line-height: 1;
+  letter-spacing: 0.01em;
+}
+.mobile-chat-unread:active {
+  opacity: 0.55;
 }

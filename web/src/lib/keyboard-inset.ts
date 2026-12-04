@@ -200,8 +200,41 @@ export function raisesSoftKeyboard(el: Element | null | undefined): boolean {
  * iOS Safari can fire `visualViewport` `resize` only at the END of its keyboard
  * animation, so a focus change also drives a short rAF loop to track through
  * the slide. Same duration, and the same reason, as `MobileInputBar`.
+ *
+ * READ AS "QUIET FOR THIS LONG", NOT "THIS LONG AFTER THE TAP" — see
+ * {@link KEYBOARD_TRACK_CAP_MS}.
  */
 export const KEYBOARD_TRACK_MS = 600;
+
+/**
+ * ── 600ms AFTER THE TAP WAS THE WRONG CLOCK ─────────────────────────────
+ *
+ * Reported, after the double-lift fix landed: "on mobile still SOMETIMES when
+ * I tap the composer the keyboard hides it and the composer doesn't slide up
+ * appropriately." Sometimes is the tell — the arithmetic is either right or
+ * wrong, and this one is right when it runs late enough.
+ *
+ * The loop ran for a fixed 600ms from the FOCUS CHANGE. A cold iOS keyboard —
+ * first tap after launch, a predictive bar that appears after the slide, a
+ * busy device — settles after that, and when it does the loop has already
+ * stopped. What is left is `visualViewport`'s own events, and iOS does not
+ * promise one for the final step; if none comes, the inset keeps whatever
+ * mid-animation value it had when the window closed, and the composer sits
+ * part-way up under the keyboard. Exactly "sometimes".
+ *
+ * So the deadline now follows the LAST CHANGE instead of the first frame: as
+ * long as the number is still moving, keep watching; stop 600ms after it goes
+ * quiet. A keyboard that settles in 200ms costs the same ~800ms of rAF it
+ * always did, and one that takes a second and a half is now tracked through
+ * to the end.
+ *
+ * Capped, because an rAF loop that renews itself on change is one stuck
+ * oscillation away from running forever on a phone in someone's pocket. Three
+ * seconds is five times the longest keyboard animation iOS has, and when the
+ * cap is hit the catch-alls below (a pointerdown, a visibility change, the
+ * next focus) are still there.
+ */
+export const KEYBOARD_TRACK_CAP_MS = 3_000;
 
 /** Injected so a test can step the loop instead of waiting on real frames. */
 export interface KeyboardClock {
@@ -272,16 +305,22 @@ export function trackKeyboardInset(pane: HTMLElement, deps: TrackKeyboardInsetDe
           })
         : base
     }px`;
-    if (next === last) return;
+    if (next === last) return false;
     last = next;
     applied = Number.parseFloat(next) || 0;
     pane.style.setProperty('--chat-keyboard-inset', next);
+    return true;
   };
 
   let frame: number | null = null;
-  const trackUntil = (deadline: number) => {
-    apply();
-    frame = clock.now() < deadline ? clock.raf(() => trackUntil(deadline)) : null;
+  /** Watch until the inset has been QUIET for KEYBOARD_TRACK_MS, not until a
+   *  fixed time after the tap — see KEYBOARD_TRACK_CAP_MS for why. */
+  const trackUntil = (deadline: number, hardStop: number) => {
+    const changed = apply();
+    const now = clock.now();
+    // Still moving? Give it another full quiet period, up to the cap.
+    const next = changed ? Math.min(now + KEYBOARD_TRACK_MS, hardStop) : deadline;
+    frame = now < Math.min(next, hardStop) ? clock.raf(() => trackUntil(next, hardStop)) : null;
   };
   // Deliberately NOT synchronous: `focusout` fires BEFORE the incoming element
   // takes focus, so reading `activeElement` in the same turn would see `body`
@@ -289,8 +328,10 @@ export function trackKeyboardInset(pane: HTMLElement, deps: TrackKeyboardInsetDe
   // field to another. One frame later it has settled either way.
   const onFocusChange = () => {
     if (frame !== null) clock.cancelRaf(frame);
-    const deadline = clock.now() + KEYBOARD_TRACK_MS;
-    frame = clock.raf(() => trackUntil(deadline));
+    const start = clock.now();
+    const deadline = start + KEYBOARD_TRACK_MS;
+    const hardStop = start + KEYBOARD_TRACK_CAP_MS;
+    frame = clock.raf(() => trackUntil(deadline, hardStop));
   };
 
   // `apply` reads `getBoundingClientRect`, which forces layout. Off the touch

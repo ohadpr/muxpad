@@ -467,3 +467,57 @@ describe('correcting the lift by where the composer actually is', () => {
     expect(correctedInset({ ...base, composerBottom: 900, editableFocused: false })).toBe(100);
   });
 });
+
+/**
+ * ── A COLD KEYBOARD TAKES LONGER THAN THE WINDOW DID ────────────────────
+ *
+ * "On mobile STILL sometimes when I tap the composer the keyboard hides it
+ * and the composer doesn't slide up appropriately." Sometimes is the tell:
+ * the arithmetic is either right or wrong, and this one is right whenever it
+ * gets to run late enough.
+ *
+ * The loop ran for a fixed 600ms from the focus change. A cold iOS keyboard —
+ * first tap after launch, a predictive bar that appears after the slide, a
+ * busy phone — settles after that, by which time the loop has stopped. What
+ * is left is `visualViewport`'s own events, and iOS does not promise one for
+ * the final step. No event, no correction, and the composer keeps whatever
+ * mid-animation lift it had when the window closed.
+ *
+ * The deadline follows the LAST CHANGE now, so these pin both halves: it
+ * keeps watching while the number moves, and it does stop.
+ */
+describe('tracking follows the keyboard, not a stopwatch', () => {
+  it('is still watching a keyboard that takes longer than the old window', () => {
+    const m = mount();
+    m.focus();
+    // 900ms of frames with the viewport creeping — past the old 600ms window.
+    for (let step = 1; step <= 56; step++) {
+      m.vv.set({ height: H - Math.min(KB, step * 6) });
+      m.clock.frame();
+    }
+    expect(m.clock.pending()).toBeGreaterThan(0);
+    expect(inset(m.pane)).toBe(`${KB}px`);
+  });
+
+  it('stops once the number goes quiet — this must not spin forever', () => {
+    const m = mount();
+    m.keyboardUp();
+    m.clock.settle();
+    expect(m.clock.pending()).toBe(0);
+    expect(inset(m.pane)).toBe(`${KB}px`);
+  });
+
+  it('gives up at the cap, however hard the viewport keeps moving', () => {
+    // An rAF loop that renews itself on change is one stuck oscillation away
+    // from running forever on a phone in somebody's pocket.
+    const m = mount();
+    m.focus();
+    let h = H;
+    for (let i = 0; i < 400; i++) {
+      h = h === H ? H - KB : H; // never settles
+      m.vv.set({ height: h });
+      m.clock.frame();
+    }
+    expect(m.clock.pending()).toBe(0);
+  });
+});

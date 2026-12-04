@@ -80,9 +80,10 @@ describe('the chat header’s Unread button', () => {
     const b = button();
     expect(b).toBeTruthy();
     expect(b?.getAttribute('aria-label')).toBe('Mark Kalshi unread and go back');
-    // Labelled, not a bare glyph: it is the one control on this bar whose
-    // effect is not undone by pressing it again.
-    expect(b?.textContent).toContain('Unread');
+    // Words, not a glyph — and ONE word: it shares the title's row, so it
+    // must not out-measure the chat's own name. The aria-label carries the
+    // verb ("Mark … unread and go back"); the face does not have room for it.
+    expect(b?.textContent?.trim()).toBe('Unread');
   });
 
   it('LEAVES FIRST, then marks — the other order races the seen-ack', () => {
