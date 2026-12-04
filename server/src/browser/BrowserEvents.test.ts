@@ -99,6 +99,19 @@ describe('clearing', () => {
     events.clear('shopping');
     expect(events.list('shopping')).toEqual([]);
   });
+
+  it('deletes the globals row instead of leaving empty tombstones', () => {
+    events.record('shopping', { kind: 'opened' });
+    events.clear('shopping');
+    // Clearing a disposable profile that never logged an event must not insert a row either.
+    events.clear('s-never-used');
+    const count = (
+      db.prepare("SELECT COUNT(*) AS n FROM globals WHERE key LIKE 'browser_events_%'").get() as {
+        n: number;
+      }
+    ).n;
+    expect(count).toBe(0);
+  });
 });
 
 describe('a picture that arrives after the moment did', () => {

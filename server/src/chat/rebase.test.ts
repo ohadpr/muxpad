@@ -1,5 +1,24 @@
-import { describe, expect, it } from 'vitest';
-import { rebaseCorpus, rebasePrompt, wrapRebase } from './rebase.js';
+import { closeSync, mkdirSync, mkdtempSync, openSync, rmSync, writeSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import Database from 'better-sqlite3';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AgentSessionStore } from '../store/AgentSessionStore.js';
+import { PaneStore } from '../store/PaneStore.js';
+import { TabStore } from '../store/TabStore.js';
+import { WorkspaceStore } from '../store/WorkspaceStore.js';
+import { runMigrations } from '../store/migrations.js';
+
+const capturedRebasePrompts: string[] = [];
+
+vi.mock('../claude-accounts/completion.js', () => ({
+  accountCompletion: async function* (args: { prompt: string }) {
+    capturedRebasePrompts.push(args.prompt);
+    yield { type: 'result', subtype: 'success', result: 'Goal: keep working on storage.' };
+  },
+}));
+
+import { rebaseBriefing, rebaseCorpus, rebasePrompt, wrapRebase } from './rebase.js';
 
 /**
  * What goes INTO the briefing decides what the next session believes about a
@@ -85,5 +104,59 @@ describe('the wrapper', () => {
     expect(w).toMatch(/NOT in your window/);
     expect(w).toMatch(/CURRENT instructions/);
     expect(w).toContain('goal: ship it');
+  });
+});
+
+describe('rebaseBriefing on oversized transcripts', () => {
+  let root: string;
+  let prevDataDir: string | undefined;
+  let db: Database.Database;
+  let paneId: string;
+
+  beforeEach(() => {
+    capturedRebasePrompts.length = 0;
+    root = mkdtempSync(join(tmpdir(), 'muxpad-rebase-'));
+    prevDataDir = process.env.MUXPAD_DATA_DIR;
+    process.env.MUXPAD_DATA_DIR = root;
+    db = new Database(':memory:');
+    runMigrations(db);
+    const ws = new WorkspaceStore(db).create({ name: 'W' });
+    const tab = new TabStore(db).create({ name: 'T', workspace_id: ws.id, layout: '' });
+    paneId = new PaneStore(db).create({ tab_id: tab.id, startup_cmd: 'muxpad agent' }).id;
+  });
+
+  afterEach(() => {
+    // biome-ignore lint/performance/noDelete: restoring an env var that wasn't set
+    if (prevDataDir === undefined) delete process.env.MUXPAD_DATA_DIR;
+    else process.env.MUXPAD_DATA_DIR = prevDataDir;
+    db.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it('reads head and tail of a >512 MB transcript without readFileSync overflow', async () => {
+    const sid = 'sid-huge-rebase';
+    new AgentSessionStore(db).register({ pane_id: paneId, assistant: 'codex', session_id: sid });
+    const dir = join(root, 'agent-transcripts');
+    mkdirSync(dir, { recursive: true });
+    const path = join(dir, `${sid}.jsonl`);
+
+    // 520 MiB sparse file (~20 KB on disk): readFileSync throws ERR_STRING_TOO_LONG.
+    const fd = openSync(path, 'w');
+    try {
+      const head = `${JSON.stringify({ kind: 'user', id: 'u0', ts: 1, text: 'THE OPENING GOAL' })}\n`;
+      const tail = `\n${JSON.stringify({ kind: 'assistant', id: 'a9', ts: 2, text: 'THE LATEST STATE' })}\n`;
+      writeSync(fd, head, 0, 'utf8');
+      writeSync(fd, tail, 520 * 1024 * 1024, 'utf8');
+    } finally {
+      closeSync(fd);
+    }
+
+    const briefing = await rebaseBriefing(db, paneId);
+    expect(briefing).toContain('Ongoing thread: THE OPENING GOAL');
+    expect(briefing).toContain('Goal: keep working on storage.');
+    expect(capturedRebasePrompts).toHaveLength(1);
+    expect(capturedRebasePrompts[0]).toContain('THE OPENING GOAL');
+    expect(capturedRebasePrompts[0]).toContain('THE LATEST STATE');
+    expect(capturedRebasePrompts[0]).toContain('gap between them');
   });
 });

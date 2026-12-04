@@ -1,9 +1,14 @@
-import { readFileSync } from 'node:fs';
+import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
 import { type ChatEvent, normalizeTranscriptLine } from '@muxpad/shared';
 import type Database from 'better-sqlite3';
 import { AgentSessionStore } from '../store/AgentSessionStore.js';
 import { identityNormalize } from './TranscriptReader.js';
 import { transcriptForPane } from './transcript-access.js';
+
+/** Per-end byte budget when reading a large transcript for a briefing.
+ *  Live transcripts on disk exceed V8's 512 MB string limit, so reading the
+ *  whole file with `readFileSync(path, 'utf8')` throws ERR_STRING_TOO_LONG. */
+const REBASE_END_BYTES = 4 * 1024 * 1024;
 
 /**
  * REBASE A STALE CHAT — a fresh context, seeded from the transcript on disk.
@@ -92,35 +97,37 @@ export function rebaseCorpus(raw: string, assistant: string): RebaseCorpus {
  * transcript rebase reads just the first HEAD_LINES and last TAIL_LINES of a
  * span that can be hundreds of megabytes, and the gap must still be reported.
  */
+function turnsInLines(slice: string[], assistant: string): string[] {
+  const normalize = assistant === 'claude' ? normalizeTranscriptLine : identityNormalize;
+  const out: string[] = [];
+  for (const line of slice) {
+    let obj: unknown;
+    try {
+      obj = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    for (const ev of normalize(obj) as ChatEvent[]) {
+      if ((ev.kind !== 'user' && ev.kind !== 'assistant') || !ev.text) continue;
+      out.push(`${ev.kind}: ${ev.text}`);
+    }
+  }
+  return out;
+}
+
 export function rebaseCorpusOfLines(
   lines: string[],
   assistant: string,
   total = lines.length,
 ): RebaseCorpus {
-  const normalize = assistant === 'claude' ? normalizeTranscriptLine : identityNormalize;
-  const turnsIn = (slice: string[]): string[] => {
-    const out: string[] = [];
-    for (const line of slice) {
-      let obj: unknown;
-      try {
-        obj = JSON.parse(line);
-      } catch {
-        continue;
-      }
-      for (const ev of normalize(obj) as ChatEvent[]) {
-        if ((ev.kind !== 'user' && ev.kind !== 'assistant') || !ev.text) continue;
-        out.push(`${ev.kind}: ${ev.text}`);
-      }
-    }
-    return out;
-  };
-
   const whole = total <= HEAD_LINES + TAIL_LINES;
-  const headTurns = turnsIn(lines.slice(0, HEAD_LINES));
+  const headTurns = turnsInLines(lines.slice(0, HEAD_LINES), assistant);
   // A whole transcript is NOT read twice: with no gap the tail already contains
   // the head, and a model shown the same turns under two headings reports the
   // opening as if it had happened again at the end.
-  const tailTurns = whole ? turnsIn(lines) : turnsIn(lines.slice(-TAIL_LINES));
+  const tailTurns = whole
+    ? turnsInLines(lines, assistant)
+    : turnsInLines(lines.slice(-TAIL_LINES), assistant);
   const first = headTurns.find((t) => t.startsWith('user: '))?.slice(6) ?? '';
   return {
     head: whole ? '' : headTurns.join('\n').slice(0, HEAD_CHARS),
@@ -128,6 +135,66 @@ export function rebaseCorpusOfLines(
     title: first.replace(/\s+/g, ' ').trim().slice(0, 80),
     whole,
   };
+}
+
+/**
+ * Read a transcript's opening and closing turns directly from disk with bounded
+ * I/O, never loading files past `2 * maxEndBytes` into one V8 string.
+ */
+export function readRebaseCorpus(
+  path: string,
+  assistant: string,
+  maxEndBytes = REBASE_END_BYTES,
+): RebaseCorpus | null {
+  let fd: number;
+  try {
+    fd = openSync(path, 'r');
+  } catch {
+    return null;
+  }
+  try {
+    const size = fstatSync(fd).size;
+    if (size <= 0) return { head: '', tail: '', title: '', whole: true };
+    const readRange = (from: number, len: number): Buffer => {
+      const buf = Buffer.allocUnsafe(len);
+      let off = 0;
+      while (off < len) {
+        const n = readSync(fd, buf, off, len - off, from + off);
+        if (n <= 0) break;
+        off += n;
+      }
+      return buf.subarray(0, off);
+    };
+    if (size <= maxEndBytes * 2) {
+      return rebaseCorpus(readRange(0, size).toString('utf8'), assistant);
+    }
+    const headRaw = readRange(0, maxEndBytes).toString('utf8');
+    const headParts = headRaw.split('\n');
+    headParts.pop(); // drop trailing partial line at the byte boundary
+    const headLines = headParts.filter((l) => l.trim()).slice(0, HEAD_LINES);
+
+    const tailRaw = readRange(size - maxEndBytes, maxEndBytes).toString('utf8');
+    const nl = tailRaw.indexOf('\n');
+    const tailText = nl === -1 ? '' : tailRaw.slice(nl + 1);
+    const tailLines = tailText
+      .split('\n')
+      .filter((l) => l.trim())
+      .slice(-TAIL_LINES);
+
+    const headTurns = turnsInLines(headLines, assistant);
+    const tailTurns = turnsInLines(tailLines, assistant);
+    const first = headTurns.find((t) => t.startsWith('user: '))?.slice(6) ?? '';
+    return {
+      head: headTurns.join('\n').slice(0, HEAD_CHARS),
+      tail: tailTurns.join('\n').slice(-TAIL_CHARS),
+      title: first.replace(/\s+/g, ' ').trim().slice(0, 80),
+      whole: false,
+    };
+  } catch {
+    return null;
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /** The instruction the whole feature turns on. Exported so a test can assert
@@ -195,14 +262,8 @@ export async function rebaseBriefing(
   const access = transcriptForPane(db, paneId, sid, sess.assistant);
   if (access.kind !== 'local') return null;
 
-  let raw: string;
-  try {
-    raw = readFileSync(access.path, 'utf8');
-  } catch {
-    return null;
-  }
-  const corpus = rebaseCorpus(raw, sess.assistant);
-  if (!corpus.tail) return null;
+  const corpus = readRebaseCorpus(access.path, sess.assistant);
+  if (!corpus?.tail) return null;
   const text = await writeBriefing(corpus);
   if (!text) return null;
   return corpus.title ? `Ongoing thread: ${corpus.title}\n\n${text}` : text;

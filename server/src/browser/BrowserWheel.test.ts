@@ -225,4 +225,17 @@ describe('the wheel follows presence, not a promise to hand it back', () => {
   it('is a no-op when nobody holds it', () => {
     expect(wheel.releaseIfUnattended('shopping', 10 * 60_000, 90_000)).toBe(false);
   });
+
+  it('deletes globals rows on release, clear, and BrowserAttention.clear instead of writing tombstones', () => {
+    const attention = new BrowserAttention(db, () => now);
+    wheel.take('shopping', { holder: 'human', by: 'pane-7' });
+    expect(wheel.release('shopping', 'pane-7')).toBe(true);
+    wheel.take('s-temp', { holder: 'agent', by: 'pane-8' });
+    wheel.clear('s-temp');
+    attention.raise('shopping', 'captcha');
+    attention.clear('shopping');
+    attention.clear('s-never-raised');
+    const count = (db.prepare('SELECT COUNT(*) AS n FROM globals').get() as { n: number }).n;
+    expect(count).toBe(0);
+  });
 });

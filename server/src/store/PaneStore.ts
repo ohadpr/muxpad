@@ -265,7 +265,12 @@ export class PaneStore {
           -- retired tabs. listAgentPanes excludes them precisely because they
           -- must not be auto-started, which is the same fact read the other way
           -- round — they are the safest thing on the machine to stop.
-          WHERE p.startup_cmd LIKE 'muxpad agent%'`,
+          --
+          -- ALREADY-PARKED PANES ARE EXCLUDED HERE (hits the partial index
+          -- panes_corpus_unparked) rather than hydrating thousands of retired
+          -- panes every sweep just for shouldParkPane to return false on line 1.
+          WHERE p.parked_at IS NULL
+            AND p.startup_cmd LIKE 'muxpad agent%'`,
       )
       .all() as Array<
       PaneRow & {

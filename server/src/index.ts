@@ -31,7 +31,7 @@ import { DEFAULT_BROWSER_PROFILES } from './browser/BrowserProfile.js';
 import { parseBrowserProxyPath } from './browser/BrowserProxy.js';
 import { clearBrowserShots } from './browser/BrowserShots.js';
 import { clearTier } from './browser/BrowserTier.js';
-import { BrowserWheel } from './browser/BrowserWheel.js';
+import { BrowserAttention, BrowserWheel } from './browser/BrowserWheel.js';
 import { shouldStopIdleBrowser } from './browser/IdleStop.js';
 import {
   isDisposableSessionProfile,
@@ -918,6 +918,8 @@ const reapOne = async (apps: AppStore, profile: string): Promise<void> => {
     apps.delete(row.id);
     new BrowserEvents(db).clear(profile);
     new BrowserOwner(db).clear(profile);
+    new BrowserWheel(db).clear(profile);
+    new BrowserAttention(db).clear(profile);
     clearBrowserShots(config.dataDir, profile);
     console.log(`[browser] reaped '${profile}' — its tab is gone`);
   }

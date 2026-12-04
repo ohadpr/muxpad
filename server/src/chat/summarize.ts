@@ -1,9 +1,15 @@
-import { readFileSync } from 'node:fs';
 import { type ChatEvent, normalizeTranscriptLine } from '@muxpad/shared';
 import type Database from 'better-sqlite3';
 import { AgentSessionStore } from '../store/AgentSessionStore.js';
-import { findTranscript, identityNormalize, muxpadLocate } from './TranscriptReader.js';
+import { identityNormalize } from './TranscriptReader.js';
+import { readTailLines } from './has-messages.js';
 import { transcriptForPane } from './transcript-access.js';
+
+/** Cap the transcript tail read — matches `/transcript`. Reading a 600 MB
+ *  transcript with `readFileSync(path, 'utf8')` throws ERR_STRING_TOO_LONG
+ *  past V8's 512 MB string limit and blocks the event loop for hundreds of ms
+ *  on 100+ MB files just to slice the last 600 lines. */
+const SUMMARIZE_TAIL_BYTES = 4 * 1024 * 1024;
 
 export interface PaneSummary {
   /** 1–2 sentences on the DELIVERABLE, or '' when it couldn't be produced. */
@@ -28,32 +34,26 @@ export interface PaneSummary {
  * than throwing. Callers decide what an empty one means — the document falls
  * back to a raw snippet; the scheduler refuses to rotate.
  */
-export async function summarizePane(db: Database.Database, paneId: string): Promise<PaneSummary> {
-  const empty: PaneSummary = { summary: '', title: '', artifacts: [] };
-  const sessions = new AgentSessionStore(db);
-  const sess = sessions.getByPane(paneId);
-  const sid = sess?.current_sid;
-  if (!sid) return empty;
-
-  // Through the chokepoint: the locators key on session id alone, so a pane on
-  // another machine must not cause a search of this disk (transcript-access.ts).
-  // `elsewhere` returns the empty summary — the same answer as a chat with
-  // nothing in it, which is honest here: we have no summary to give.
-  const access = transcriptForPane(db, paneId, sid, sess.assistant);
-  if (access.kind !== 'local') return empty;
-  const path = access.path;
-
-  let raw: string;
+/**
+ * Extract the recent conversation turns, fallback title and artifact filenames
+ * from a transcript's tail without loading the whole file into memory.
+ */
+export function readSummaryTail(
+  path: string,
+  assistant: string,
+  maxBytes = SUMMARIZE_TAIL_BYTES,
+): { convo: string; title: string; artifacts: string[] } | null {
+  let tail: string[];
   try {
-    raw = readFileSync(path, 'utf8');
+    tail = readTailLines(path, maxBytes);
   } catch {
-    return empty;
+    return null;
   }
 
-  const normalize = sess.assistant === 'claude' ? normalizeTranscriptLine : identityNormalize;
+  const normalize = assistant === 'claude' ? normalizeTranscriptLine : identityNormalize;
   // Only the tail matters for a deliverable summary, and it bounds the model
   // input regardless of how huge the transcript grew.
-  const lines = raw.split('\n').slice(-600);
+  const lines = tail.slice(-600);
   const turns: string[] = [];
   const artifacts = new Set<string>();
   let firstUser = '';
@@ -77,7 +77,26 @@ export async function summarizePane(db: Database.Database, paneId: string): Prom
 
   const title = firstUser.replace(/\s+/g, ' ').trim().slice(0, 80);
   const convo = turns.join('\n').slice(-6000);
-  if (!convo) return { summary: '', title, artifacts: [...artifacts] };
+  return { convo, title, artifacts: [...artifacts] };
+}
+
+export async function summarizePane(db: Database.Database, paneId: string): Promise<PaneSummary> {
+  const empty: PaneSummary = { summary: '', title: '', artifacts: [] };
+  const sessions = new AgentSessionStore(db);
+  const sess = sessions.getByPane(paneId);
+  const sid = sess?.current_sid;
+  if (!sid) return empty;
+
+  // Through the chokepoint: the locators key on session id alone, so a pane on
+  // another machine must not cause a search of this disk (transcript-access.ts).
+  // `elsewhere` returns the empty summary — the same answer as a chat with
+  // nothing in it, which is honest here: we have no summary to give.
+  const access = transcriptForPane(db, paneId, sid, sess.assistant);
+  if (access.kind !== 'local') return empty;
+  const parsed = readSummaryTail(access.path, sess.assistant);
+  if (!parsed) return empty;
+  const { convo, title, artifacts } = parsed;
+  if (!convo) return { summary: '', title, artifacts };
 
   // Cheap one-shot completion — same bare-completion shape the runner uses for
   // self-titling (haiku, no tools, no settings). Dynamic-import so the SDK
@@ -107,7 +126,7 @@ export async function summarizePane(db: Database.Database, paneId: string): Prom
     clearTimeout(timeout);
   }
 
-  return { summary: summary.trim(), title, artifacts: [...artifacts] };
+  return { summary: summary.trim(), title, artifacts };
 }
 
 /**

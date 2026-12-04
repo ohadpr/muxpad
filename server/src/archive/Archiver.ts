@@ -183,6 +183,7 @@ export class Archiver {
   async sweep(): Promise<void> {
     if (this.closed) return;
     const candidates = [...(await this.listClaudeFiles()), ...(await this.listMuxpadFiles())];
+    const offsets = this.archive.listFileOffsets();
     for (const item of candidates) {
       let st: { size: number } | null = null;
       try {
@@ -190,7 +191,7 @@ export class Archiver {
       } catch {
         continue; // vanished between readdir and stat
       }
-      const row = this.archive.getFile(item.path);
+      const row = offsets.get(item.path);
       if (row && st.size === row.offset && row.indexed_offset >= row.offset) continue; // fully mirrored
       this.enqueue(item);
     }
@@ -233,11 +234,7 @@ export class Archiver {
     if (!o) return;
     const settleMs = o.settleMs ?? DEFAULT_SETTLE_MS;
     await this.sweepRecloneTemps();
-    const rows = this.archive
-      .listFiles()
-      .filter(
-        (r) => r.offset > 0 && r.cloned_offset !== r.offset && r.reclone_settled_at !== r.offset,
-      );
+    const rows = this.archive.listRecloneCandidates();
     if (rows.length === 0) return;
     const targets: RecloneTarget[] = rows.map((r) => ({
       sourcePath: r.source_path,
@@ -730,16 +727,20 @@ export class Archiver {
           carry.length > 0
             ? Buffer.concat([carry, buf.subarray(0, bytesRead)])
             : buf.subarray(0, bytesRead);
+        let pos = 0;
         for (;;) {
-          const nl = carry.indexOf(NL);
+          const nl = carry.indexOf(NL, pos);
           if (nl === -1) break;
           const lineEnd = carryStart + nl + 1;
-          const line = carry.toString('utf8', 0, nl);
-          carry = Buffer.from(carry.subarray(nl + 1));
-          carryStart = lineEnd;
+          const line = carry.toString('utf8', pos, nl);
+          pos = nl + 1;
           batch.push(...this.linesFor(line, item, meta));
           batchEnd = lineEnd;
           if (batch.length >= INDEX_BATCH_LINES) flush();
+        }
+        if (pos > 0) {
+          carry = pos < carry.length ? Buffer.from(carry.subarray(pos)) : Buffer.alloc(0);
+          carryStart += pos;
         }
       }
       flush();

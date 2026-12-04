@@ -2083,6 +2083,33 @@ const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    version: 63,
+    /**
+     * STORAGE AND INDEXING CLEANUP — measured on the live database:
+     *
+     *   1. `BrowserEvents.clear()` wrote `'[]'` and `BrowserAttention.clear()`
+     *      wrote `''` into `globals` instead of deleting the row. On every
+     *      disposable session-browser reap that inserted a permanent tombstone:
+     *      6,023 of 6,123 rows (98.4% of `globals`, 796 KB -> 44 KB) were empty
+     *      tombstones.
+     *   2. `tabs_workspace_id` on `tabs(workspace_id)` (100 KB) is a strict
+     *      left-prefix duplicate of `tabs_workspace_position` on
+     *      `tabs(workspace_id, position)`; SQLite uses `tabs_workspace_position`
+     *      for `WHERE workspace_id = ?` and `COUNT(*)`.
+     *   3. `attachments(pane_id)` has `ON DELETE CASCADE` with no index, so
+     *      deleting any pane or tab scanned all 2,710 rows of `attachments`.
+     */
+    apply: (db) => {
+      db.exec(`
+        DELETE FROM globals
+         WHERE (key LIKE 'browser_events_%' AND value = '[]')
+            OR (key LIKE 'browser_needs_you_%' AND value = '');
+        DROP INDEX IF EXISTS tabs_workspace_id;
+        CREATE INDEX IF NOT EXISTS attachments_pane_id ON attachments(pane_id);
+      `);
+    },
+  },
 ];
 
 /** Highest version in the migration list. Exported so a test can assert the
