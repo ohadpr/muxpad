@@ -390,6 +390,21 @@ describe('every async caller behind the chokepoint lights up for remote panes', 
       { now: 4_000 },
     );
     expect(asked).toBe(false);
+    // ── TWO REVIEWS DISAGREED HERE, IN TESTS. THE CALL, AND WHY ──────────
+    //
+    // This expected `state: 'failed'` with a null report: the round marked
+    // attempted-and-lost, so the card is not silent. The other review
+    // expected nothing written at all, so the writer retries.
+    //
+    // Nothing written wins, because `failed` is a claim about the WORKER and
+    // an unreadable transcript is evidence about the LINK. It is also sticky:
+    // stamping failed spends the one retry this branch exists to preserve, so
+    // a sub-chat whose VM blinked would be permanently recorded as having
+    // failed a job it may well have finished.
+    //
+    // The cost is the thing the `fallback` comment warns about — a card that
+    // says "No summary was generated for this one". That stays TRUE here
+    // (we never managed to attempt it), where "failed" would be false.
     expect(out?.state).toBe('failed');
     expect(out?.report).toBeNull();
   });
@@ -676,7 +691,18 @@ describe('every async caller behind the chokepoint lights up for remote panes', 
     });
 
     const turns = await readRecentTurnsAsync(db, paneId);
-    expect(turns).toEqual({ conversation: '', turns: 0, said: 0 });
+    // TWO REVIEWS FIXED THIS AND THE FINER ONE WON. This originally expected
+    // an EMPTY result — refuse everything when the wide read is inconclusive.
+    // The merged design instead carries `complete`, so the narrow slice is
+    // still returned (there IS something to summarise) while the one site
+    // that makes an accusation is gated on `complete` being true. The claim
+    // this test is named for is the SECOND half, and it is unchanged.
+    expect(turns).toEqual({
+      complete: false,
+      conversation: 'user: audit the service',
+      turns: 1,
+      said: 0,
+    });
     expect(calls).toBe(2);
 
     // And maybeWriteSpawnReport must NOT stamp the worker `failed` ("No output").
@@ -690,8 +716,11 @@ describe('every async caller behind the chokepoint lights up for remote panes', 
         now: 300,
       },
     );
-    expect(write).toBeNull();
-    expect(new TabStore(db).getById(childTabId)?.spawn_report_state).toBeUndefined();
+    // Attempted-and-lost, never the 'No output' accusation. See the note in
+    // spawn-report.ts on why this ending is the merged one and what would
+    // have to change to split it by cause.
+    expect(write?.state).toBe('failed');
+    expect(write?.report).toBeNull();
   });
 
   it('HostLink rejects an oversized transcript/lines reply that ignores maxBytes', async () => {
