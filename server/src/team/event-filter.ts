@@ -1,4 +1,4 @@
-import type { MuxpadEvent } from '@muxpad/shared';
+import type { MuxpadEvent, Tab } from '@muxpad/shared';
 import type Database from 'better-sqlite3';
 import { type PtydCache, decoratePane, decorateTab, decorateWorkspace } from '../ptyd-cache.js';
 import {
@@ -12,6 +12,7 @@ import {
 import { runAs } from './actor.js';
 import { type Principal, isAdmin } from './identity.js';
 import { freshPrincipal } from './live-access.js';
+import { sessionAccessFilter } from './session-access.js';
 
 /**
  * WHAT ONE SOCKET MAY HEAR (milestone 4).
@@ -73,12 +74,49 @@ function hasPrivateTab(db: Database.Database, workspaceId: string): boolean {
     .get(workspaceId);
 }
 
+/** Review R2 (W5): a private schedule targets one of this tab's panes. */
+function hasPrivateCron(db: Database.Database, tabId: string): boolean {
+  try {
+    return !!db
+      .prepare(
+        `SELECT 1 FROM crons c JOIN panes p ON p.id = c.target_pane
+          WHERE p.tab_id = ? AND c.visibility = 'private' LIMIT 1`,
+      )
+      .get(tabId);
+  } catch {
+    return false;
+  }
+}
+
+/** The tab row without the emitter's view of its schedules. */
+function withoutCrons(tab: Tab): Tab {
+  const {
+    crons: _c,
+    next_cron: _n,
+    ...rest
+  } = tab as Tab & { crons?: unknown; next_cron?: unknown };
+  return rest as Tab;
+}
+
 function perViewer(
   db: Database.Database,
   p: Principal,
   e: MuxpadEvent,
   cache: PtydCache | undefined,
 ): MuxpadEvent {
+  // Review R2 (W5): a tab row is decorated once, as whoever emitted it — with
+  // THEIR schedules on its badge. Where a private schedule is involved,
+  // re-decorate as this subscriber from the database (stripping the
+  // emitter's fields first: decorateTab spreads its input and only ADDS cron
+  // fields), or with no cache to decorate with, drop the badge.
+  if ((e.type === 'tab.updated' || e.type === 'tab.added') && hasPrivateCron(db, e.tab.id)) {
+    if (!cache) return { ...e, tab: withoutCrons(e.tab) };
+    try {
+      return { ...e, tab: runAs(p, () => decorateTab(cache, db, withoutCrons(e.tab))) };
+    } catch {
+      return { ...e, tab: withoutCrons(e.tab) };
+    }
+  }
   if (!cache) return e;
   try {
     if (e.type === 'workspace.updated' && hasPrivateTab(db, e.workspace.id))
@@ -86,7 +124,7 @@ function perViewer(
     // Review R1 (V15): a row's status and agent count include its sub-chats,
     // so where one of them is private, count again as this subscriber.
     if (e.type === 'tab.updated' && hasPrivateChild(db, e.tab.id))
-      return { ...e, tab: runAs(p, () => decorateTab(cache, db, e.tab)) };
+      return { ...e, tab: runAs(p, () => decorateTab(cache, db, withoutCrons(e.tab))) };
     if (e.type === 'pane.updated' && hasPrivateChild(db, e.tab_id))
       return { ...e, pane: runAs(p, () => decoratePane(cache, e.pane, db)) };
   } catch {
@@ -165,6 +203,12 @@ function filterVisibility(
       return tabOk(e.tab_id) ? e : null;
     case 'agent_session.updated':
     case 'agent_turn':
+      // Review R2 (W4): a pane that no longer exists is NOT "visible" by
+      // default — a parked turn end can fire after its private chat was
+      // deleted. Decide from the access it had at deletion (tombstone);
+      // with no record at all, nobody but the install and admins hear it.
+      if (!db.prepare('SELECT 1 FROM panes WHERE id = ?').get(e.pane_id))
+        return sessionAccessFilter(db, p)(e.pane_id) ? e : null;
       return canSeePane(db, p, e.pane_id) ? e : null;
     case 'workspace.added':
       if (!canSeeWorkspace(db, p, e.workspace.id)) return null;
