@@ -340,8 +340,8 @@ export function createApp(deps: AppDeps): Hono {
   //
   // Same deps, with `ptyd` swapped for the node-aware transport. Only the
   // routes that CREATE, KILL or INSPECT panes are given it; `paneIoRoutes`
-  // below deliberately keeps the concrete client because it proxies the pty
-  // byte stream at a unix socket, which is a local-only capability.
+  // below keeps the concrete client for local unix-socket attaches and also
+  // takes `paneOps` so remote panes check liveness on their own machine.
   //
   // With no remote node configured, `paneOps` IS the local client, so this
   // substitution changes nothing at all — which is what makes it safe to
@@ -420,7 +420,14 @@ export function createApp(deps: AppDeps): Hono {
   app.route('/api/cards', allCardsRoutes(resolved));
   app.route('/api/tabs', tasksRoutes({ db: resolved.db }));
   app.route('/api/panes', panesScopedRoutes(lifecycle));
-  app.route('/api/panes', paneIoRoutes(resolved));
+  app.route(
+    '/api/panes',
+    paneIoRoutes({
+      ...resolved,
+      paneOps: resolved.paneOps,
+      ...(resolved.dataDir ? { dataDir: resolved.dataDir } : {}),
+    }),
+  );
   app.route('/api/panes', chatActionsRoutes(resolved));
   // One theme for the whole install, pushed to every open window — see
   // store/PrefStore.ts. Mounted beside the other reads rather than under

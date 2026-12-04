@@ -137,7 +137,7 @@ export class YieldGate {
     });
     if (stop || open) return;
 
-    const events = recentChatEvents(this.db, paneId);
+    const events = await recentChatEvents(this.db, paneId);
     if (!events || events.length === 0) return;
     const pair = yieldPair(events, this.isOwner);
     // Nothing the owner said, nothing the chat said: there is no yield here

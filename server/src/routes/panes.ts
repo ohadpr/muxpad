@@ -19,7 +19,7 @@ import { z } from 'zod';
 import type { AgentBridge } from '../agent-bridge.js';
 import { applyModeToStartupCmd, modeFromStartupCmd } from '../agent-modes.js';
 import { agentStartupCmd } from '../agent-tab.js';
-import { agentPaneHasMessages } from '../chat/has-messages.js';
+import { agentPaneHasMessagesAsync } from '../chat/has-messages.js';
 import { runRebase } from '../chat/rebase-run.js';
 import type { EventBus } from '../events.js';
 import type { PaneOps } from '../node-link/PaneRouter.js';
@@ -112,11 +112,11 @@ function originOf(u: string | null | undefined): string | null {
  *     registry's answer and `agent_sessions.status` is its persisted mirror;
  *     either saying "running" is enough to refuse.
  */
-function conversionRefusal(
+async function conversionRefusal(
   db: Database.Database,
   p: PaneSpec,
   bridge?: AgentBridge | undefined,
-): { code: string; message: string } | null {
+): Promise<{ code: string; message: string } | null> {
   if (p.kind !== 'shell' || !(p.startup_cmd?.startsWith('muxpad agent') ?? false)) {
     return { code: 'not_an_agent', message: 'only an agent chat can be converted' };
   }
@@ -126,7 +126,7 @@ function conversionRefusal(
   // retire), while `mid_turn` is a WAIT — the chat really is empty and the
   // offer should come back when the turn ends. Sniffing the prose to tell
   // those apart would break the first time the wording improved.
-  if (agentPaneHasMessages(db, p.id)) {
+  if (await agentPaneHasMessagesAsync(db, p.id)) {
     return {
       code: 'has_messages',
       message: 'this chat already has messages — open a new tab instead',
@@ -1114,7 +1114,7 @@ export function panesScopedRoutes(deps: {
     // Any EMPTY agent chat can be (re)assigned a harness — see
     // conversionRefusal for the two conditions and why the zero-message one
     // is enforced server-side rather than trusted from the UI.
-    const refusal = conversionRefusal(deps.db, p, deps.agentBridge);
+    const refusal = await conversionRefusal(deps.db, p, deps.agentBridge);
     if (refusal) return c.json({ error: refusal }, 409);
     const body = z
       .object({
@@ -1261,7 +1261,7 @@ export function panesScopedRoutes(deps: {
     const id = c.req.param('id');
     const p = panes.getById(id);
     if (!p) return c.json({ error: { code: 'not_found', message: ROW_NOT_FOUND } }, 404);
-    const refusal = conversionRefusal(deps.db, p, deps.agentBridge);
+    const refusal = await conversionRefusal(deps.db, p, deps.agentBridge);
     if (refusal) return c.json({ error: refusal }, 409);
     const workspaceId = tabs.getWorkspaceId(p.tab_id);
     // Spawn first, persist after — see the note on /agent-backend. A 503 here
@@ -1310,7 +1310,7 @@ export function panesScopedRoutes(deps: {
     const id = c.req.param('id');
     const p = panes.getById(id);
     if (!p) return c.json({ error: { code: 'not_found', message: ROW_NOT_FOUND } }, 404);
-    const refusal = conversionRefusal(deps.db, p, deps.agentBridge);
+    const refusal = await conversionRefusal(deps.db, p, deps.agentBridge);
     if (refusal) return c.json({ error: refusal }, 409);
     try {
       await deps.ptyd.closePtyClients(id);

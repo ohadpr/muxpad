@@ -55,8 +55,8 @@ import { shouldContinue } from './chat/task-continue.js';
 import { remoteHostName } from './chat/transcript-access.js';
 import type { EventBus } from './events.js';
 import type { HostLinks } from './node-link/HostLinks.js';
-import { readNodeTokenFor } from './node-link/NodeLinks.js';
 import type { PaneOps } from './node-link/PaneRouter.js';
+import { remotePtyTarget } from './node-link/pty-target.js';
 import { withPaneKey } from './pane-key.js';
 import { clearProvisionError, provisionError } from './pane-provision.js';
 import { hasProjectContext } from './project-root.js';
@@ -260,33 +260,6 @@ const STALL_SWEEP_MS = 60_000;
  * the link both call, rather than re-entering through a loopback WebSocket.
  * And absence must NOT mean `local` for anything that arrived over a link.
  */
-/**
- * Where a pane's pty bytes live.
- *
- * Returns null for a LOCAL pane (use the unix socket), a target for a remote
- * one, and the string 'unavailable' when the pane names a machine we have no
- * link to or no token for.
- *
- * THE THIRD CASE IS WHY THIS RETURNS A SENTINEL rather than null twice over.
- * Falling back to the local socket for an unreachable node would attach the
- * user to *that pane id on this machine* — a different pty, or none, silently.
- * The caller refuses the upgrade instead and says which machine is missing.
- */
-function remotePtyTarget(
-  db: import('better-sqlite3').Database,
-  pane: { id: string; node_id?: string | null | undefined },
-): { url: string; headers: Record<string, string> } | null | 'unavailable' {
-  const nodeId = pane.node_id ?? LOCAL_NODE_ID;
-  if (nodeId === LOCAL_NODE_ID) return null;
-  const node = new NodeStore(db).get(nodeId);
-  if (!node?.endpoint) return 'unavailable';
-  const token = readNodeTokenFor(nodeId);
-  if (!token) return 'unavailable';
-  return {
-    url: `${node.endpoint.replace(/\/$/, '')}/pty/${pane.id}`,
-    headers: { 'x-muxpad-node-token': token },
-  };
-}
 
 function socketNodeId(headers: import('node:http').IncomingHttpHeaders): string {
   const raw = headers['x-muxpad-node-id'];

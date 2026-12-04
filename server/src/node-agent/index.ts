@@ -1,5 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { arch, cpus, homedir, platform, totalmem, userInfo } from 'node:os';
 import { join } from 'node:path';
@@ -11,10 +11,12 @@ import { ArchiveDb } from '../archive/ArchiveDb.js';
 import { Archiver } from '../archive/Archiver.js';
 import {
   TranscriptTail,
+  findTranscript,
   identityNormalize,
   muxpadLocate,
   projectsDir,
 } from '../chat/TranscriptReader.js';
+import { readTranscriptWindow } from '../chat/transcript-access.js';
 import { LinkServer, linkUpgradeKind } from './link-server.js';
 import { readOriginIdentity } from './origin-identity.js';
 
@@ -320,6 +322,24 @@ export async function startNodeAgent(opts: NodeAgentOptions): Promise<{ close: (
         // Claude-format transcript, exactly as the server's local tail does.
         ...(assistant !== 'claude' ? { locate: muxpadLocate, normalize: identityNormalize } : {}),
       }) as never,
+    readTranscript: (sid, assistant, mode, maxBytes) => {
+      const dataDirLog = join(dataDir, 'agent-transcripts', `${sid}.jsonl`);
+      let localMuxpad: string | null = null;
+      try {
+        if (statSync(dataDirLog).isFile()) localMuxpad = dataDirLog;
+      } catch {
+        // not under opts.dataDir
+      }
+      const path =
+        (assistant === 'claude' ? findTranscript(sid) : null) ?? localMuxpad ?? muxpadLocate(sid);
+      if (!path) return { kind: 'absent' };
+      try {
+        return { kind: 'lines', ...readTranscriptWindow(path, mode, maxBytes) };
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { kind: 'absent' };
+        return { kind: 'error', reason: (e as Error).message || 'unreadable transcript' };
+      }
+    },
     log,
   });
 

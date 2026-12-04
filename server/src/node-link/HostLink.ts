@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { WebSocket } from 'ws';
+import type { RemoteTranscriptRead, TranscriptReadMode } from '../chat/transcript-access.js';
 import { type LinkDown, type LinkUp, decodeLink, encodeLink } from '../node-agent/link-protocol.js';
 import { FileReceiver } from './receive-files.js';
 
@@ -119,11 +120,34 @@ export function wellFormed(m: LinkDown | LinkUp): boolean {
     case 'ptyd':
       return str((m as { payload?: unknown }).payload);
     case 'transcript': {
-      const t = m as { op?: unknown; paneId?: unknown; events?: unknown; title?: unknown };
+      const t = m as {
+        op?: unknown;
+        paneId?: unknown;
+        events?: unknown;
+        title?: unknown;
+        id?: unknown;
+        assistant?: unknown;
+        lines?: unknown;
+        tailLines?: unknown;
+        complete?: unknown;
+        reason?: unknown;
+      };
       if (!paneId(t.paneId)) return false;
       if (t.op === 'events') return Array.isArray(t.events);
       if (t.op === 'title') return str(t.title);
-      if (t.op === 'unavailable') return str((t as { reason?: unknown }).reason);
+      if (t.op === 'unavailable') return str(t.reason);
+      if (t.op === 'lines')
+        return (
+          str(t.id) &&
+          str(t.assistant) &&
+          Array.isArray(t.lines) &&
+          t.lines.every((l) => typeof l === 'string') &&
+          (t.tailLines === undefined ||
+            (Array.isArray(t.tailLines) && t.tailLines.every((l) => typeof l === 'string'))) &&
+          typeof t.complete === 'boolean'
+        );
+      if (t.op === 'absent') return str(t.id);
+      if (t.op === 'read-error') return str(t.id) && str(t.reason);
       return false;
     }
     case 'runner': {
@@ -228,6 +252,11 @@ export class HostLink {
     string,
     (r: { hits: unknown[]; fallback: boolean } | { error: string }) => void
   >();
+  /** In-flight bounded transcript reads, by correlation id. See {@link readTranscript}. */
+  private readonly transcriptReads = new Map<
+    string,
+    { paneId: string; settle: (r: RemoteTranscriptRead) => void }
+  >();
   /** In-flight `files` pulls, by correlation id. See {@link fetchPath}. */
   private readonly fetches = new Map<
     string,
@@ -297,6 +326,9 @@ export class HostLink {
     this.fetches.clear();
     for (const [, settle] of this.searches) settle({ error: 'the link dropped' });
     this.searches.clear();
+    for (const [, r] of this.transcriptReads)
+      r.settle({ kind: 'unavailable', reason: 'the link dropped' });
+    this.transcriptReads.clear();
     // A dropped link is "no proof", which is approve-once — never a hang on
     // a request a human is waiting to be asked about.
     for (const [, settle] of this.signings) settle(null);
@@ -344,6 +376,27 @@ export class HostLink {
         this.deps.onTranscript({ paneId: m.paneId, kind: 'title', title: m.title });
       else if (m.op === 'unavailable')
         this.deps.onTranscript({ paneId: m.paneId, kind: 'unavailable', reason: m.reason });
+      else if (m.op === 'lines' || m.op === 'absent' || m.op === 'read-error') {
+        const pending = this.transcriptReads.get(m.id);
+        if (!pending) return; // already timed out or settled
+        // The pane id in the reply must match what we asked for; a host
+        // answering a read for pane A with pane B's label is dropped.
+        if (pending.paneId !== m.paneId) return;
+        this.transcriptReads.delete(m.id);
+        if (m.op === 'lines') {
+          pending.settle({
+            kind: 'lines',
+            lines: m.lines,
+            ...(m.tailLines ? { tailLines: m.tailLines } : {}),
+            complete: m.complete,
+            assistant: m.assistant,
+          });
+        } else if (m.op === 'absent') {
+          pending.settle({ kind: 'absent' });
+        } else {
+          pending.settle({ kind: 'unavailable', reason: m.reason });
+        }
+      }
       return;
     }
     if (m.ch === 'api') {
@@ -487,6 +540,54 @@ export class HostLink {
         resolve(r);
       });
       this.send({ ch: 'origin', op: 'sign', id, callId, action, payload });
+    });
+  }
+
+  /**
+   * Read a bounded head/tail window of one pane's transcript from this host.
+   *
+   * ALWAYS resolves, and an offline or silent host resolves to `unavailable`
+   * rather than `absent`: callers like `agentPaneHasMessagesAsync` and
+   * `lastMessagesForTabs` rely on that distinction so a disconnected machine
+   * never reads as an empty chat.
+   */
+  readTranscript(
+    opts: {
+      paneId: string;
+      mode: TranscriptReadMode;
+      maxBytes: number;
+      sid?: string | null;
+      assistant?: string | null;
+    },
+    timeoutMs = 5_000,
+  ): Promise<RemoteTranscriptRead> {
+    if (this.ws?.readyState !== WebSocket.OPEN) {
+      return Promise.resolve({ kind: 'unavailable', reason: 'not connected' });
+    }
+    const id = randomUUID();
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        if (!this.transcriptReads.delete(id)) return;
+        resolve({ kind: 'unavailable', reason: 'did not answer in time' });
+      }, timeoutMs);
+      timer.unref?.();
+      this.transcriptReads.set(id, {
+        paneId: opts.paneId,
+        settle: (r) => {
+          clearTimeout(timer);
+          resolve(r);
+        },
+      });
+      this.send({
+        ch: 'transcript',
+        op: 'read',
+        id,
+        paneId: opts.paneId,
+        mode: opts.mode,
+        maxBytes: opts.maxBytes,
+        ...(opts.sid ? { sid: opts.sid } : {}),
+        ...(opts.assistant ? { assistant: opts.assistant } : {}),
+      });
     });
   }
 

@@ -3,7 +3,7 @@ import type Database from 'better-sqlite3';
 import { AgentSessionStore } from '../store/AgentSessionStore.js';
 import { identityNormalize } from './TranscriptReader.js';
 import { readTailLines } from './has-messages.js';
-import { transcriptForPane } from './transcript-access.js';
+import { readTranscriptForPane } from './transcript-access.js';
 
 /** Cap the transcript tail read — matches `/transcript`. Reading a 600 MB
  *  transcript with `readFileSync(path, 'utf8')` throws ERR_STRING_TOO_LONG
@@ -38,18 +38,10 @@ export interface PaneSummary {
  * Extract the recent conversation turns, fallback title and artifact filenames
  * from a transcript's tail without loading the whole file into memory.
  */
-export function readSummaryTail(
-  path: string,
+function parseSummaryLines(
+  tail: readonly string[],
   assistant: string,
-  maxBytes = SUMMARIZE_TAIL_BYTES,
-): { convo: string; title: string; artifacts: string[] } | null {
-  let tail: string[];
-  try {
-    tail = readTailLines(path, maxBytes);
-  } catch {
-    return null;
-  }
-
+): { convo: string; title: string; artifacts: string[] } {
   const normalize = assistant === 'claude' ? normalizeTranscriptLine : identityNormalize;
   // Only the tail matters for a deliverable summary, and it bounds the model
   // input regardless of how huge the transcript grew.
@@ -80,22 +72,35 @@ export function readSummaryTail(
   return { convo, title, artifacts: [...artifacts] };
 }
 
+export function readSummaryTail(
+  path: string,
+  assistant: string,
+  maxBytes = SUMMARIZE_TAIL_BYTES,
+): { convo: string; title: string; artifacts: string[] } | null {
+  let tail: string[];
+  try {
+    tail = readTailLines(path, maxBytes);
+  } catch {
+    return null;
+  }
+  return parseSummaryLines(tail, assistant);
+}
+
 export async function summarizePane(db: Database.Database, paneId: string): Promise<PaneSummary> {
   const empty: PaneSummary = { summary: '', title: '', artifacts: [] };
   const sessions = new AgentSessionStore(db);
   const sess = sessions.getByPane(paneId);
-  const sid = sess?.current_sid;
-  if (!sid) return empty;
 
-  // Through the chokepoint: the locators key on session id alone, so a pane on
-  // another machine must not cause a search of this disk (transcript-access.ts).
-  // `elsewhere` returns the empty summary — the same answer as a chat with
-  // nothing in it, which is honest here: we have no summary to give.
-  const access = transcriptForPane(db, paneId, sid, sess.assistant);
-  if (access.kind !== 'local') return empty;
-  const parsed = readSummaryTail(access.path, sess.assistant);
-  if (!parsed) return empty;
-  const { convo, title, artifacts } = parsed;
+  // Through the chokepoint: local panes read this disk, remote panes read a
+  // bounded tail over their host link (never searching this disk for another
+  // machine's sid). An unreachable host returns the empty summary, which is
+  // honest under this function's best-effort contract.
+  const res = await readTranscriptForPane(db, paneId, sess?.current_sid ?? null, sess?.assistant, {
+    mode: 'tail',
+    maxBytes: SUMMARIZE_TAIL_BYTES,
+  });
+  if (res.kind !== 'lines') return empty;
+  const { convo, title, artifacts } = parseSummaryLines(res.lines, res.assistant);
   if (!convo) return { summary: '', title, artifacts };
 
   // Cheap one-shot completion — same bare-completion shape the runner uses for

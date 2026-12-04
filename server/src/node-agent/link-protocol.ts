@@ -91,6 +91,25 @@ export type LinkDown =
   | { ch: 'transcript'; op: 'subscribe'; paneId: string; tailBytes?: number }
   | { ch: 'transcript'; op: 'unsubscribe'; paneId: string }
   | { ch: 'transcript'; op: 'loadOlder'; paneId: string }
+  /**
+   * One-shot bounded read of a pane's transcript, for server-side readers
+   * (previews, headlines, summaries, spawn reports, cron say-capture, rebase
+   * briefings, conversion checks).
+   *
+   * The host prefers its own snooped runner `hello` sid when present and falls
+   * back to the server-supplied `sid`/`assistant` for cold chats (e.g. after a
+   * node-agent restart or once a sub-chat's runner has exited).
+   */
+  | {
+      ch: 'transcript';
+      op: 'read';
+      id: string;
+      paneId: string;
+      mode: 'tail' | 'head' | 'both';
+      maxBytes: number;
+      sid?: string;
+      assistant?: string;
+    }
   /** A frame bound for the runner in `paneId` (a send, stop, model switch). */
   | { ch: 'runner'; op: 'frame'; paneId: string; frame: unknown }
   /** The server is ready to adopt this pane's runner; the host may attach it. */
@@ -128,6 +147,21 @@ export type LinkUp =
   /** Could not tail: no runner here, no session yet, or not ours. Distinct
    *  from "no events" so the server renders a reason, not an empty chat. */
   | { ch: 'transcript'; op: 'unavailable'; paneId: string; reason: string }
+  /** Bounded lines answering one `transcript/read` request. */
+  | {
+      ch: 'transcript';
+      op: 'lines';
+      id: string;
+      paneId: string;
+      assistant: string;
+      lines: string[];
+      tailLines?: string[];
+      complete: boolean;
+    }
+  /** The pane has no transcript file on this host yet (distinct from an error). */
+  | { ch: 'transcript'; op: 'absent'; id: string; paneId: string }
+  /** Could not answer a `transcript/read` (I/O error, bad sid, no reader). */
+  | { ch: 'transcript'; op: 'read-error'; id: string; paneId: string; reason: string }
   /** A runner frame from this machine — hello, turn-start, stream, turn-done,
    *  question, status, title, subagent, notify. */
   | { ch: 'runner'; op: 'frame'; paneId: string; frame: unknown }
@@ -238,7 +272,15 @@ export function decodeLink(raw: string): (LinkDown | LinkUp) | null {
  */
 export function hostMaySend(m: LinkDown | LinkUp): boolean {
   if (m.ch === 'ptyd') return true; // replies and ptyd's own pushes
-  if (m.ch === 'transcript') return m.op === 'events' || m.op === 'title' || m.op === 'unavailable';
+  if (m.ch === 'transcript')
+    return (
+      m.op === 'events' ||
+      m.op === 'title' ||
+      m.op === 'unavailable' ||
+      m.op === 'lines' ||
+      m.op === 'absent' ||
+      m.op === 'read-error'
+    );
   if (m.ch === 'api') return m.op === 'request';
   // A host may ANSWER a fetch and never start one: `fetch` is the server
   // naming a path, and a host that could send one would be asking this machine

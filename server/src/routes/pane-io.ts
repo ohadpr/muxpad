@@ -3,6 +3,7 @@ import type Database from 'better-sqlite3';
 import { Hono } from 'hono';
 import WebSocket from 'ws';
 import { z } from 'zod';
+import { remotePtyTarget } from '../node-link/pty-target.js';
 import type { PtydCache } from '../ptyd-cache.js';
 import type { PtydClient } from '../ptyd-client/PtydClient.js';
 import { whyNot } from '../ptyd-failure.js';
@@ -86,6 +87,18 @@ export function stripScrollback(s: string): string {
 }
 
 /**
+ * Where to open a pane's pty: this machine's ptyd socket, or the pane's node
+ * over its authenticated link (the same `/pty/:id` the browser attaches to).
+ */
+export type PtyTarget = { socketPath: string } | { url: string; headers: Record<string, string> };
+
+function openPty(target: PtyTarget, paneId: string, query = ''): WebSocket {
+  return 'socketPath' in target
+    ? new WebSocket(`ws+unix://${target.socketPath}:/pty/${paneId}${query}`)
+    : new WebSocket(`${target.url}${query}`, { headers: target.headers });
+}
+
+/**
  * Attach to ptyd's `/pty/:id`, capture the ring-buffer replay burst, detach.
  *
  * End-of-replay detection: the pty protocol has NO explicit marker, but ptyd
@@ -97,15 +110,15 @@ export function stripScrollback(s: string): string {
  * bounds the request when a pane is streaming continuously.
  */
 function captureReplay(opts: {
-  socketPath: string;
+  target: PtyTarget;
   paneId: string;
   quietMs?: number;
   firstFrameMs?: number;
   maxMs?: number;
 }): Promise<string> {
-  const { socketPath, paneId, quietMs = 150, firstFrameMs = 500, maxMs = 2000 } = opts;
+  const { target, paneId, quietMs = 150, firstFrameMs = 500, maxMs = 2000 } = opts;
   return new Promise<string>((resolve, reject) => {
-    const ws = new WebSocket(`ws+unix://${socketPath}:/pty/${paneId}`);
+    const ws = openPty(target, paneId);
     ws.binaryType = 'nodebuffer';
     const chunks: string[] = [];
     let settled = false;
@@ -173,10 +186,10 @@ function captureReplay(opts: {
 }
 
 /** Open `/pty/:id` (replay suppressed), write one input frame, disconnect. */
-function writeInput(opts: { socketPath: string; paneId: string; data: string }): Promise<void> {
-  const { socketPath, paneId, data } = opts;
+function writeInput(opts: { target: PtyTarget; paneId: string; data: string }): Promise<void> {
+  const { target, paneId, data } = opts;
   return new Promise<void>((resolve, reject) => {
-    const ws = new WebSocket(`ws+unix://${socketPath}:/pty/${paneId}?replay=0`);
+    const ws = openPty(target, paneId, '?replay=0');
     ws.binaryType = 'nodebuffer';
     let settled = false;
     const finish = (err?: Error): void => {
@@ -210,46 +223,72 @@ function writeInput(opts: { socketPath: string; paneId: string; data: string }):
 export function paneIoRoutes(deps: {
   db: Database.Database;
   /**
-   * THE CONCRETE CLIENT, not PaneOps — this route reads `socketPath` to proxy
-   * the pty byte stream straight at ptyd's unix socket.
-   *
-   * Which is exactly why a REMOTE pane cannot be attached through here yet: a
-   * node's pty stream arrives over its own authenticated link, not a local
-   * socket path. Left pointed at the local client on purpose, so the
-   * difference is a type error the day somebody tries rather than a silent
-   * attach to the wrong machine.
+   * THE CONCRETE CLIENT, not PaneOps — for a local pane, this route reads
+   * `socketPath` to open ptyd's unix socket directly. Remote panes dial the
+   * node's authenticated `/pty/:id` via {@link remotePtyTarget} instead, and
+   * check liveness through `paneOps` below.
    */
   ptyd: PtydClient;
   cache: PtydCache;
+  /**
+   * Node-aware liveness (PaneRouter.hasPane). Asked only for a REMOTE pane,
+   * whose pty lives on its own machine; the local client keeps answering for
+   * local ones exactly as before.
+   */
+  paneOps?: { hasPane(id: string): Promise<boolean> };
+  /** Where node tokens live (for the remote attach). Defaults like the server's. */
+  dataDir?: string;
 }): Hono {
   const app = new Hono();
   const panes = new PaneStore(deps.db);
 
   // A pane must exist, be a shell pane, and have a live pty for either
-  // endpoint to make sense. Returns the error to send, or null when ok.
-  const guard = async (
-    id: string,
-  ): Promise<{ status: 400 | 404 | 503; code: string; message: string } | null> => {
+  // endpoint to make sense. Returns the error to send, or WHERE the pane's
+  // pty is when all is well.
+  type GuardError = { status: 400 | 404 | 503; code: string; message: string };
+  const guard = async (id: string): Promise<{ error: GuardError } | { target: PtyTarget }> => {
+    const fail = (e: GuardError) => ({ error: e });
     const p = panes.getById(id);
-    if (!p) return { status: 404, code: 'not_found', message: ROW_NOT_FOUND };
+    if (!p) return fail({ status: 404, code: 'not_found', message: ROW_NOT_FOUND });
     if (p.kind !== 'shell')
-      return {
+      return fail({
         status: 400,
         code: 'bad_request',
         message: 'that is a web view, not a terminal — it has no pty to read or type into',
-      };
+      });
+    // A pane on another machine is read and typed into over that machine's
+    // authenticated link — the same `/pty/:id` the browser attaches to, with
+    // the server dialling out — never this machine's socket, which would be a
+    // different pty with the same id, or none.
+    const remote = remotePtyTarget(deps.db, p, deps.dataDir);
+    if (remote === 'unavailable')
+      return fail({
+        status: 503,
+        code: 'node_unavailable',
+        message: `that terminal is on ${p.node_id}, which this server has no link to`,
+      });
     let running = false;
     try {
-      running = await deps.ptyd.hasPane(id);
+      // Remote: ask the pane's own machine. With no router wired (tests that
+      // only mount this route) the attach itself is the check.
+      running = remote
+        ? deps.paneOps
+          ? await deps.paneOps.hasPane(id)
+          : true
+        : await deps.ptyd.hasPane(id);
     } catch (err) {
       // This one really IS about reachability — asking ptyd whether a pane
       // exists only fails if the call did not land. Say what it said anyway,
       // because "unreachable" was the word that misdirected a whole day.
-      return { status: 503, code: 'ptyd_unavailable', message: whyNot('reach ptyd', err) };
+      return fail({ status: 503, code: 'ptyd_unavailable', message: whyNot('reach ptyd', err) });
     }
     if (!running)
-      return { status: 400, code: 'bad_request', message: 'nothing is running in that terminal' };
-    return null;
+      return fail({
+        status: 400,
+        code: 'bad_request',
+        message: 'nothing is running in that terminal',
+      });
+    return { target: remote ?? { socketPath: deps.ptyd.socketPath } };
   };
 
   // A1 — read a terminal pane's scrollback. Plain text; ?raw=1 keeps escape
@@ -257,10 +296,11 @@ export function paneIoRoutes(deps: {
   app.get('/:id/scrollback', async (c) => {
     const id = c.req.param('id');
     const g = await guard(id);
-    if (g) return c.json({ error: { code: g.code, message: g.message } }, g.status);
+    if ('error' in g)
+      return c.json({ error: { code: g.error.code, message: g.error.message } }, g.error.status);
     let captured: string;
     try {
-      captured = await captureReplay({ socketPath: deps.ptyd.socketPath, paneId: id });
+      captured = await captureReplay({ target: g.target, paneId: id });
     } catch (err) {
       return c.json({ error: { code: 'attach_failed', message: String(err) } }, 503);
     }
@@ -327,7 +367,8 @@ export function paneIoRoutes(deps: {
       data = (body.text as string) + (body.enter ? '\r' : '');
     }
     const g = await guard(id);
-    if (g) return c.json({ error: { code: g.code, message: g.message } }, g.status);
+    if ('error' in g)
+      return c.json({ error: { code: g.error.code, message: g.error.message } }, g.error.status);
     // Audit trail: a misbehaving orchestrator must be diagnosable from
     // server.log. Text is previewed (not dumped) so a pasted blob stays sane.
     const what = body.keys
@@ -339,7 +380,7 @@ export function paneIoRoutes(deps: {
     // output streams past the grace window and still trips it).
     deps.cache.noteInput(id);
     try {
-      await writeInput({ socketPath: deps.ptyd.socketPath, paneId: id, data });
+      await writeInput({ target: g.target, paneId: id, data });
     } catch (err) {
       return c.json({ error: { code: 'write_failed', message: String(err) } }, 503);
     }
