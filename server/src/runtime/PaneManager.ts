@@ -345,7 +345,7 @@ export class PaneManager {
     return this.runtimes.get(id);
   }
 
-  async kill(id: string, signal: NodeJS.Signals = 'SIGHUP'): Promise<void> {
+  async kill(id: string, signal: NodeJS.Signals = 'SIGHUP', graceMs = 2000): Promise<void> {
     const r = this.runtimes.get(id);
     if (!r) return;
     if (r.isExited()) {
@@ -370,11 +370,11 @@ export class PaneManager {
           this.runtimes.delete(id);
         }
         finish();
-      }, 2000);
+      }, graceMs);
     });
   }
 
-  async killAll(): Promise<void> {
+  async killAll(graceMs?: number): Promise<void> {
     if (this.cwdPollTimer) {
       clearInterval(this.cwdPollTimer);
       this.cwdPollTimer = null;
@@ -383,6 +383,6 @@ export class PaneManager {
       clearInterval(this.cmdPollTimer);
       this.cmdPollTimer = null;
     }
-    await Promise.all([...this.runtimes.keys()].map((id) => this.kill(id)));
+    await Promise.all([...this.runtimes.keys()].map((id) => this.kill(id, 'SIGHUP', graceMs)));
   }
 }

@@ -5290,11 +5290,14 @@ Environment=LANG=C.UTF-8
 EnvironmentFile=-$envfile
 WorkingDirectory=$ROOT
 # A socket left by a crashed ptyd blocks bind(); this unit is only starting
-# when no ptyd is running, so the file is stale by definition.
-ExecStartPre=/bin/rm -f $PTYD_SOCKET
+# when no ptyd is running, so the file is stale by definition. Both lines read
+# the socket path AT RUN TIME (\$\$ is a literal \$ to systemd), so an override
+# in the EnvironmentFile is the path that is cleaned, bound and waited for
+# (review R1, L6) — never the path this file was rendered with.
+ExecStartPre=/bin/sh -c 'rm -f "\$\$MUXPAD_PTYD_SOCKET"'
 ExecStart=$nodebin $ROOT/server/dist/ptyd/index.js
 # Ready = the socket exists. The server dials it on boot.
-ExecStartPost=/bin/sh -c 'i=0; while [ \$i -lt 100 ]; do [ -S "$PTYD_SOCKET" ] && exit 0; i=\$((i+1)); sleep 0.1; done; echo "ptyd socket never appeared" >&2; exit 1'
+ExecStartPost=/bin/sh -c 'i=0; while [ \$\$i -lt 100 ]; do [ -S "\$\$MUXPAD_PTYD_SOCKET" ] && exit 0; i=\$\$((i+1)); sleep 0.1; done; echo "ptyd socket \$\$MUXPAD_PTYD_SOCKET never appeared" >&2; exit 1'
 Restart=on-failure
 RestartSec=2
 # Panes are children of ptyd; let them get SIGHUP from their pty, not SIGKILL.
@@ -5319,6 +5322,10 @@ Environment=MUXPAD_PTYD_SOCKET=$PTYD_SOCKET
 Environment=MUXPAD_HOST=127.0.0.1
 Environment=MUXPAD_PORT=7777
 Environment=NODE_ENV=production
+# The TEAM service signs people in (review R1, L3): with no proxy secret or
+# domain configured yet it refuses to start, rather than serving every visitor
+# as the install. The EnvironmentFile can still set it explicitly.
+Environment=MUXPAD_AUTH_MODE=proxy
 Environment="PATH=$PATH"
 Environment=LANG=C.UTF-8
 EnvironmentFile=-$envfile
@@ -5349,7 +5356,10 @@ service_env_template() {
 #MUXPAD_HOST=127.0.0.1
 #MUXPAD_PORT=7777
 
-# Google sign-in behind Tailscale (milestone 3; docs/team/SETUP.md)
+# Google sign-in behind Tailscale (milestone 3; docs/team/SETUP.md).
+# The unit already defaults MUXPAD_AUTH_MODE=proxy; the server refuses to
+# start until the proxy secret and the domain below are set.
+#MUXPAD_AUTH_PROXY_SECRET=
 #MUXPAD_AUTH_MODE=proxy
 #MUXPAD_AUTH_ALLOWED_DOMAIN=trayo.ai
 #MUXPAD_ADMINS=alice@trayo.ai,bob@trayo.ai
@@ -5424,9 +5434,20 @@ cmd_service() {
       systemctl --user enable muxpad-ptyd.service muxpad.service
       # Without lingering a user service dies at logout and never comes back
       # after a reboot — which is precisely the machine this is for.
-      loginctl enable-linger "$USER" >/dev/null 2>&1 \
-        || echo "warning: 'loginctl enable-linger $USER' failed — ask an admin to run it with sudo" >&2
+      # Review R1, L9: what matters is the EFFECTIVE state, not whether this
+      # request was allowed — an admin may already have enabled it as root.
+      local me
+      me="$(id -un)"
+      loginctl enable-linger "$me" >/dev/null 2>&1 || true
+      local linger
+      linger="$(loginctl show-user "$me" -p Linger --value 2>/dev/null || true)"
       systemctl --user start muxpad-ptyd.service muxpad.service
+      if [ "$linger" != "yes" ]; then
+        echo "muxpad service install: PARTIAL — the units run now, but lingering is off for $me," >&2
+        echo "  so they stop at logout and do not come back after a reboot. As root:" >&2
+        echo "    loginctl enable-linger $me" >&2
+        exit 3
+      fi
       printf '%s✓%s muxpad-ptyd.service + muxpad.service enabled\n' "$C_GREEN" "$C_RESET"
       printf '  %sjournalctl --user -u muxpad -u muxpad-ptyd -f%s\n' "$C_DIM" "$C_RESET"
       ;;
