@@ -579,3 +579,50 @@ from this Mac):
 - `systemd-analyze verify` and a cold-boot and logout run
 - real Claude SDK usage across resume, clear and cancel
 - confirming the GitHub App has no ruleset bypass
+
+## Review round 2
+
+**What**: four reviews of the round-1 result (fix-bypass, web-ws,
+data-upgrade, abuse) listed 29 findings, 25 of them distinct. The abuse
+review's four reproducing tests are ported and failed on the old code. Each
+decision (finding → decision → test → commit) is in `docs/team/REVIEW-R2.md`.
+
+- **Fixed:** 25. Three keep a bounded leftover, accepted and stated there.
+- **Accepted:** 0. **Not a bug:** 0.
+
+The highlights:
+
+- **Publish** takes sources only from the caller's own chats' folders, their
+  `$MUXPAD_ARTIFACTS_DIR` or admin-set roots; never config, keys or the data
+  dir; every file checked after symlinks; secret-bearing files refused.
+- **Browser viewer** forwards no credentials and hides host-internal
+  endpoints. Rotate the proxy secret when upgrading from an exposed build.
+- **Paths**: percent-encoded API prefixes are refused (they reached the API
+  anonymously).
+- **Legacy rows** are an admin's until assigned an owner; their schedules do
+  not run.
+- **People** can be disabled (sign-in, pane keys, sockets, schedules, apps,
+  approvals), never deleted.
+- **Slack**: agents read, people only post; private channels need
+  membership; no DMs; rate limit; broadcasts escaped; reads marked untrusted.
+- **GitHub**: a pane's git token is contents-only on one repo.
+- **Costs**: the agent cap covers the spawn tree; a per-person limit on
+  turns running at once.
+- **Upgrades**: the install key rotates on the first team boot; only team
+  boots adopt a data dir; usage queries are indexed and the ledger pruned.
+
+**Verified**: typecheck is clean, `node scripts/team-policy-check.mjs` is
+clean, and every suite passes:
+
+| suite | files | tests |
+|---|---|---|
+| shared | 22 | 332 |
+| server unit | 275 | 4,356 |
+| server serial | 41 | 454 |
+| web | 255 | 4,237 |
+
+**Left / manual at VM bring-up**, added to the list above:
+
+- the Slack app needs `users:read.email` (private-channel membership checks)
+- existing checkouts re-run `muxpad github setup-git` (repo-scoped tokens)
+- check an App-approved PR still shows "review required" on `main`

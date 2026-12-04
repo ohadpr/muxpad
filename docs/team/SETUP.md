@@ -300,14 +300,34 @@ MUXPAD_PUBLIC_BASE_URL=https://pub.trayo.ai
 MUXPAD_NO_FUNNEL=1          # never fall back to a Tailscale Funnel on the ts.net name
 ```
 
-Restart muxpad. To check it, publish a file from a pane (`muxpad publish /tmp/x.html`); the link
-should start with `https://pub.trayo.ai/`.
+Restart muxpad. To check it, publish a file from a pane
+(`echo hi > "$MUXPAD_ARTIFACTS_DIR/x.html"; muxpad publish "$MUXPAD_ARTIFACTS_DIR/x.html"`);
+the link should start with `https://pub.trayo.ai/`.
+
+**What may be published (review R2).** In team mode a publish source must be
+the caller's own: inside the working folder of one of their chats, or their
+artifacts folder (`$MUXPAD_ARTIFACTS_DIR` in every pane,
+`<tmp>/muxpad-artifacts/<user-id>`). Never the data dir, `~/.config`,
+`~/.claude`, `~/.codex`, `~/.ssh`, `~/.gnupg`, `~/.aws`, the service env file
+or the GitHub key, and never a file containing a connector secret or a
+private key. Every file of a directory is checked after resolving symlinks.
+An admin can add shared roots with `MUXPAD_PUBLISH_ROOTS=/srv/a:/srv/b`.
+Artifacts with no recorded publisher (published before this change, or
+restored from an older database) can be managed by admins only.
 
 **Who published what.** Every publish records its publisher (the person, or
 the chat owner when an agent publishes). Settings → Team shows it in the audit
 log, and `GET /api/publish` lists a `publisher` per artifact. Only the
 publisher or an admin can delete an artifact or change its lifespan. Only
 admins can change the publish base or tunnel.
+
+**Upgrading from a build before review R2.** Older builds' browser viewer
+forwarded signed-in requests' headers, including `X-Muxpad-Proxy-Secret`, to
+the app being viewed. If anyone could have run an app and opened it in the
+viewer, rotate the secret: generate a new value as in §3, put it in both
+oauth2-proxy's config and `MUXPAD_AUTH_PROXY_SECRET`, and restart both. The
+install key (`~/.muxpad/api-secret`) rotates by itself on the first team-mode
+boot of this build; machine clients re-read it from disk.
 
 ## 7. Admins and the audit log (no setup)
 
