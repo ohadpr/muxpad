@@ -117,6 +117,6 @@ export class BrowserEvents {
   }
 
   clear(profile: string): void {
-    this.globals.set(KEY_PREFIX + normalizeProfileName(profile), '[]');
+    this.globals.delete(KEY_PREFIX + normalizeProfileName(profile));
   }
 }

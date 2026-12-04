@@ -89,6 +89,7 @@ const SCHEMA = `
     version        INTEGER NOT NULL DEFAULT 0
   );
   CREATE INDEX IF NOT EXISTS archive_files_sid ON archive_files(sid);
+  CREATE INDEX IF NOT EXISTS archive_files_archived_path ON archive_files(archived_path);
   CREATE TABLE IF NOT EXISTS archive_sessions (
     sid         TEXT PRIMARY KEY,
     assistant   TEXT,
@@ -98,6 +99,7 @@ const SCHEMA = `
     first_ts    INTEGER,
     last_ts     INTEGER
   );
+  CREATE INDEX IF NOT EXISTS archive_sessions_last_ts ON archive_sessions(last_ts DESC);
   CREATE VIRTUAL TABLE IF NOT EXISTS messages
     USING fts5(text, sid UNINDEXED, ts UNINDEXED, role UNINDEXED);
 `;
@@ -141,6 +143,31 @@ export class ArchiveDb {
 
   listFiles(): ArchiveFileRow[] {
     return this.db.prepare('SELECT * FROM archive_files').all() as ArchiveFileRow[];
+  }
+
+  /** Offset snapshot for sweep() — one scan instead of one SELECT per file. */
+  listFileOffsets(): Map<string, { offset: number; indexed_offset: number }> {
+    const rows = this.db
+      .prepare('SELECT source_path, "offset", indexed_offset FROM archive_files')
+      .all() as Array<{ source_path: string; offset: number; indexed_offset: number }>;
+    const map = new Map<string, { offset: number; indexed_offset: number }>();
+    for (const r of rows) {
+      map.set(r.source_path, { offset: r.offset, indexed_offset: r.indexed_offset });
+    }
+    return map;
+  }
+
+  /** Rows eligible for the APFS re-clone pass, filtered in SQL so settled rows
+   *  never cross the SQLite/JS boundary. */
+  listRecloneCandidates(): ArchiveFileRow[] {
+    return this.db
+      .prepare(
+        `SELECT * FROM archive_files
+          WHERE "offset" > 0
+            AND cloned_offset != "offset"
+            AND reclone_settled_at != "offset"`,
+      )
+      .all() as ArchiveFileRow[];
   }
 
   insertFile(row: { source_path: string; sid: string; archived_path: string }): ArchiveFileRow {
@@ -215,6 +242,21 @@ export class ArchiveDb {
         | ArchiveSessionRow
         | undefined) ?? null
     );
+  }
+
+  /** Batch session metadata lookup for search results — one query per chunk
+   *  instead of one SELECT per hit. */
+  getSessionsByIds(sids: readonly string[]): Map<string, ArchiveSessionRow> {
+    const out = new Map<string, ArchiveSessionRow>();
+    const unique = [...new Set(sids)];
+    for (let i = 0; i < unique.length; i += 500) {
+      const chunk = unique.slice(i, i + 500);
+      const rows = this.db
+        .prepare(`SELECT * FROM archive_sessions WHERE sid IN (${chunk.map(() => '?').join(',')})`)
+        .all(...chunk) as ArchiveSessionRow[];
+      for (const r of rows) out.set(r.sid, r);
+    }
+    return out;
   }
 
   /** Upsert per-sid metadata; ts range widens, text fields fill in when known. */

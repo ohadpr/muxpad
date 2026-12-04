@@ -1,3 +1,4 @@
+import { type AgentMode, BASELINE_AGENT_MODE, coerceAgentMode } from '@muxpad/shared';
 import type Database from 'better-sqlite3';
 import { monotonicFactory } from 'ulid';
 
@@ -306,6 +307,23 @@ export class AgentSessionStore {
       .prepare('SELECT * FROM agent_sessions ORDER BY updated_at DESC')
       .all() as AgentSessionRow[];
     return rows.map((r) => this.hydrate(r));
+  }
+
+  /** Every tracked session joined with its pane's agent mode in ONE query
+   *  (eliminates the N+1 `PaneStore.getById` loop in GET /api/agent-sessions). */
+  listWithMode(): Array<AgentSession & { mode: AgentMode }> {
+    const rows = this.db
+      .prepare(
+        `SELECT s.*, p.mode AS pane_mode
+           FROM agent_sessions s
+      LEFT JOIN panes p ON p.id = s.pane_id
+          ORDER BY s.updated_at DESC`,
+      )
+      .all() as Array<AgentSessionRow & { pane_mode: string | null }>;
+    return rows.map((r) => ({
+      ...this.hydrate(r),
+      mode: coerceAgentMode(r.pane_mode) ?? BASELINE_AGENT_MODE,
+    }));
   }
 
   private row(raw: unknown): AgentSession | null {

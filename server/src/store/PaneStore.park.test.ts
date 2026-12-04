@@ -109,4 +109,23 @@ describe('PaneStore parking', () => {
     expect(c).toBeTruthy();
     expect(c?.retired).toBe(true);
   });
+
+  it('excludes already-parked panes and uses the unparked partial index', () => {
+    tab('live');
+    tab('already');
+    pane('p-live', 'live');
+    pane('p-parked', 'already');
+    panes.park('p-parked', NOW);
+
+    expect(panes.listParkCandidates().map((c) => c.pane.id)).toEqual(['p-live']);
+
+    const plan = db
+      .prepare(
+        `EXPLAIN QUERY PLAN
+         SELECT p.id FROM panes p
+          WHERE p.parked_at IS NULL AND p.startup_cmd LIKE 'muxpad agent%'`,
+      )
+      .all() as Array<{ detail: string }>;
+    expect(plan.map((r) => r.detail).join(' ')).toContain('panes_corpus_unparked');
+  });
 });

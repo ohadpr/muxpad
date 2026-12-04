@@ -8,7 +8,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EventBus } from '../events.js';
 import { openDb } from '../store/db.js';
 import { ArchiveDb } from './ArchiveDb.js';
@@ -369,5 +369,78 @@ describe('Archiver', () => {
     const res = archive.search('"unbalanced query');
     expect(res.fallback).toBe(true);
     expect(res.hits).toHaveLength(1);
+  });
+
+  it('indexes archive_sessions(last_ts) and archive_files(archived_path) for query plans', () => {
+    const sessPlan = archive.db
+      .prepare(
+        'EXPLAIN QUERY PLAN SELECT * FROM archive_sessions ORDER BY last_ts DESC NULLS LAST LIMIT 100',
+      )
+      .all() as Array<{ detail: string }>;
+    const sessText = sessPlan.map((r) => r.detail).join(' ');
+    expect(sessText).toContain('archive_sessions_last_ts');
+    expect(sessText).not.toContain('TEMP B-TREE');
+
+    const pathPlan = archive.db
+      .prepare('EXPLAIN QUERY PLAN SELECT 1 FROM archive_files WHERE archived_path = ? LIMIT 1')
+      .all('x.jsonl') as Array<{ detail: string }>;
+    const pathText = pathPlan.map((r) => r.detail).join(' ');
+    expect(pathText).toContain('archive_files_archived_path');
+  });
+
+  it('sweep reads existing offsets in one batch instead of calling getFile per file', async () => {
+    for (let i = 0; i < 6; i++) {
+      writeFileSync(
+        join(muxpadDir, `sid-batch-${i}.jsonl`),
+        muxpadLine({ id: `m-${i}`, kind: 'user', text: `batch message ${i}` }),
+      );
+    }
+    await archiver.sweep();
+
+    const getFileSpy = vi.spyOn(archive, 'getFile');
+    try {
+      await archiver.sweep();
+      expect(getFileSpy).not.toHaveBeenCalled();
+    } finally {
+      getFileSpy.mockRestore();
+    }
+  });
+
+  it('reclonePassNow filters eligible rows in SQL instead of loading all files via listFiles', async () => {
+    const p = join(muxpadDir, 'sid-settled.jsonl');
+    writeFileSync(p, muxpadLine({ id: 'm1', kind: 'user', text: 'already settled' }));
+    archiver.stop();
+    archiver = newArchiver({ reclone: { settleMs: 0, intervalMs: 60_000 } });
+    await archiver.sweep();
+    const row = archive.getFile(p);
+    expect(row).not.toBeNull();
+    archive.setClonedOffset(p, row!.offset);
+
+    const listFilesSpy = vi.spyOn(archive, 'listFiles');
+    try {
+      await archiver.reclonePassNow();
+      expect(listFilesSpy).not.toHaveBeenCalled();
+    } finally {
+      listFilesSpy.mockRestore();
+    }
+  });
+
+  it('indexRow scans lines in a chunk linearly without copying the carry buffer per line', async () => {
+    const lineCount = 500;
+    const lines = Array.from({ length: lineCount }, (_, i) =>
+      muxpadLine({ id: `m-${i}`, kind: 'user', text: `linear chunk line ${i}` }),
+    ).join('');
+    writeFileSync(join(muxpadDir, 'sid-linear.jsonl'), lines);
+
+    const fromSpy = vi.spyOn(Buffer, 'from');
+    try {
+      await archiver.sweep();
+      // O(N^2) carry slicing called Buffer.from once per line (>= 500 calls).
+      // Linear cursor scan calls it at most once per read chunk.
+      expect(fromSpy.mock.calls.length).toBeLessThan(20);
+    } finally {
+      fromSpy.mockRestore();
+    }
+    expect(archive.search('"linear chunk line 499"').hits).toHaveLength(1);
   });
 });

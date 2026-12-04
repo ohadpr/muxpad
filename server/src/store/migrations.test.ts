@@ -573,7 +573,7 @@ describe('migrations v21 — agent modes + the living sidebar', () => {
     expect(v.version).toBe(LATEST_SCHEMA_VERSION);
     // Bumped with the migration that adds it, deliberately: a number that
     // tracks the list automatically would make this assertion say nothing.
-    expect(LATEST_SCHEMA_VERSION).toBe(62);
+    expect(LATEST_SCHEMA_VERSION).toBe(63);
   });
 
   /**
@@ -1775,5 +1775,73 @@ describe('v59 — the backlog that was left oldest-first', () => {
     const first = order(db, 'wsA');
     runMigrations(db);
     expect(order(db, 'wsA')).toEqual(first);
+  });
+});
+
+describe('migration 63 — storage and indexing cleanup', () => {
+  it('deletes browser tombstones, drops redundant tabs_workspace_id, and indexes attachments(pane_id)', () => {
+    const db = new Database(':memory:');
+    try {
+      runMigrations(db, { upTo: 62 });
+      db.prepare('INSERT INTO globals (key, value) VALUES (?, ?)').run(
+        'browser_events_s-dead',
+        '[]',
+      );
+      db.prepare('INSERT INTO globals (key, value) VALUES (?, ?)').run(
+        'browser_events_live',
+        '[{"kind":"opened","at":1}]',
+      );
+      db.prepare('INSERT INTO globals (key, value) VALUES (?, ?)').run(
+        'browser_needs_you_s-dead',
+        '',
+      );
+      db.prepare('INSERT INTO globals (key, value) VALUES (?, ?)').run(
+        'browser_needs_you_live',
+        '{"reason":"login","at":1}',
+      );
+
+      const indexesBefore = (
+        db.prepare("SELECT name FROM sqlite_master WHERE type = 'index'").all() as Array<{
+          name: string;
+        }>
+      ).map((r) => r.name);
+      expect(indexesBefore).toContain('tabs_workspace_id');
+      expect(indexesBefore).not.toContain('attachments_pane_id');
+
+      runMigrations(db);
+
+      const keys = (
+        db.prepare('SELECT key FROM globals ORDER BY key').all() as Array<{ key: string }>
+      ).map((r) => r.key);
+      expect(keys).toEqual(['browser_events_live', 'browser_needs_you_live']);
+
+      const indexesAfter = (
+        db.prepare("SELECT name FROM sqlite_master WHERE type = 'index'").all() as Array<{
+          name: string;
+        }>
+      ).map((r) => r.name);
+      expect(indexesAfter).not.toContain('tabs_workspace_id');
+      expect(indexesAfter).toContain('attachments_pane_id');
+
+      const attPlan = (
+        db
+          .prepare('EXPLAIN QUERY PLAN SELECT id FROM attachments WHERE pane_id = ?')
+          .all('p1') as Array<{ detail: string }>
+      )
+        .map((r) => r.detail)
+        .join(' ');
+      expect(attPlan).toContain('attachments_pane_id');
+
+      const tabPlan = (
+        db
+          .prepare('EXPLAIN QUERY PLAN SELECT id FROM tabs WHERE workspace_id = ?')
+          .all('w1') as Array<{ detail: string }>
+      )
+        .map((r) => r.detail)
+        .join(' ');
+      expect(tabPlan).toContain('tabs_workspace_position');
+    } finally {
+      db.close();
+    }
   });
 });

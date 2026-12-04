@@ -1,13 +1,14 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createAgentBridge } from '../agent-bridge.js';
 import { openDb } from '../store/db.js';
 import { type TestApp, createTestApp } from '../test-helpers/createTestApp.js';
 
 describe('agent-sessions transcript route', () => {
   let test: TestApp;
+  let db: ReturnType<typeof openDb>;
   let tmp: string;
   let tabId: string;
   let prevDataDir: string | undefined;
@@ -18,7 +19,8 @@ describe('agent-sessions transcript route', () => {
     // pointing it at the test tmp dir scopes the normalized logs here.
     prevDataDir = process.env.MUXPAD_DATA_DIR;
     process.env.MUXPAD_DATA_DIR = tmp;
-    test = await createTestApp({ db: openDb(':memory:'), dataDir: tmp });
+    db = openDb(':memory:');
+    test = await createTestApp({ db, dataDir: tmp });
     const ws = (await (
       await test.app.request('/api/workspaces', {
         method: 'POST',
@@ -133,6 +135,30 @@ describe('agent-sessions transcript route', () => {
       turn_active: boolean;
     }>;
     expect(list.find((s) => s.pane_id === paneId)?.turn_active).toBe(false);
+  });
+
+  it('GET /api/agent-sessions joins pane modes in a single SQL query instead of N+1 lookups', async () => {
+    const p1 = await register('sid-batch-1');
+    const p2 = await register('sid-batch-2');
+    const p3 = await register('sid-batch-3');
+    const p4 = await register('sid-batch-4');
+    db.prepare("UPDATE panes SET mode = 'chat' WHERE id = ?").run(p2);
+    db.prepare("UPDATE panes SET mode = 'agent' WHERE id = ?").run(p3);
+
+    const prepSpy = vi.spyOn(db, 'prepare');
+    try {
+      const res = await test.app.request('/api/agent-sessions');
+      expect(res.status).toBe(200);
+      const list = (await res.json()) as Array<{ pane_id: string; mode: string }>;
+      expect(list.find((s) => s.pane_id === p1)?.mode).toBe('agent');
+      expect(list.find((s) => s.pane_id === p2)?.mode).toBe('chat');
+      expect(list.find((s) => s.pane_id === p3)?.mode).toBe('agent');
+      expect(list.find((s) => s.pane_id === p4)?.mode).toBe('agent');
+      // One joined query for all 4 sessions — not 1 + 4 separate pane lookups.
+      expect(prepSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      prepSpy.mockRestore();
+    }
   });
 });
 

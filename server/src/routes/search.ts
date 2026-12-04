@@ -39,26 +39,30 @@ interface HistoryRow {
   last_seen: number | null;
 }
 
-function historyFor(db: Database.Database, sid: string): HistoryRow | null {
+function historyForIds(db: Database.Database, sids: readonly string[]): Map<string, HistoryRow> {
+  const out = new Map<string, HistoryRow>();
+  const unique = [...new Set(sids)];
+  if (unique.length === 0) return out;
   try {
-    return (
-      (db.prepare('SELECT * FROM session_history WHERE sid = ?').get(sid) as
-        | HistoryRow
-        | undefined) ?? null
-    );
+    for (let i = 0; i < unique.length; i += 500) {
+      const chunk = unique.slice(i, i + 500);
+      const rows = db
+        .prepare(`SELECT * FROM session_history WHERE sid IN (${chunk.map(() => '?').join(',')})`)
+        .all(...chunk) as HistoryRow[];
+      for (const r of rows) out.set(r.sid, r);
+    }
   } catch {
-    return null;
+    // session_history absent in minimal test fixtures
   }
+  return out;
 }
 
 /** archive_sessions row merged with session_history provenance. */
-function sessionMeta(
-  db: Database.Database,
-  archive: ArchiveDb,
+function mergeSessionMeta(
   sid: string,
+  arch: ArchiveSessionRow | undefined,
+  hist: HistoryRow | undefined,
 ): Record<string, unknown> {
-  const arch = archive.getSession(sid);
-  const hist = historyFor(db, sid);
   return {
     sid,
     assistant: arch?.assistant ?? hist?.assistant ?? null,
@@ -106,10 +110,13 @@ export function searchRoutes(deps: {
     const sid = c.req.query('sid');
     const role = c.req.query('role');
     const { hits, fallback } = deps.archive.search(q, { sid, role, limit });
-    // One metadata lookup per distinct sid, joined onto each hit.
+    // Batched metadata lookup across distinct sids instead of 2 queries per hit.
+    const distinctSids = [...new Set(hits.map((h) => h.sid))];
+    const archMap = deps.archive.getSessionsByIds(distinctSids);
+    const histMap = historyForIds(deps.db, distinctSids);
     const metas = new Map<string, Record<string, unknown>>();
-    for (const h of hits) {
-      if (!metas.has(h.sid)) metas.set(h.sid, sessionMeta(deps.db, deps.archive, h.sid));
+    for (const s of distinctSids) {
+      metas.set(s, mergeSessionMeta(s, archMap.get(s), histMap.get(s)));
     }
     const local = hits.map((h) => ({ ...h, session: metas.get(h.sid) }));
     // `sid` filters to ONE conversation, which belongs to one machine — so a
@@ -227,8 +234,13 @@ export function archiveRoutes(deps: { db: Database.Database; archive: ArchiveDb 
     const limitQ = Number(c.req.query('limit') ?? 100);
     const limit = Number.isInteger(limitQ) && limitQ > 0 ? Math.min(limitQ, 1000) : 100;
     const cwd = c.req.query('cwd');
-    const sessions = deps.archive.listSessions({ cwd, limit }).map((s: ArchiveSessionRow) => {
-      const hist = historyFor(deps.db, s.sid);
+    const rawSessions = deps.archive.listSessions({ cwd, limit });
+    const histMap = historyForIds(
+      deps.db,
+      rawSessions.map((s) => s.sid),
+    );
+    const sessions = rawSessions.map((s: ArchiveSessionRow) => {
+      const hist = histMap.get(s.sid);
       return {
         ...s,
         assistant: s.assistant ?? hist?.assistant ?? null,

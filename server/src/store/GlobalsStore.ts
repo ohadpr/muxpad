@@ -24,4 +24,8 @@ export class GlobalsStore {
       )
       .run(key, value);
   }
+
+  delete(key: string): void {
+    this.db.prepare('DELETE FROM globals WHERE key = ?').run(key);
+  }
 }

@@ -125,6 +125,22 @@ describe('decorateWorkspace', () => {
     expect(decorateWorkspace(new PtydCache(), db, ws('w1')).unread).toBe(true);
   });
 
+  it('uses slim projections without parsing tab layout JSON or reading spawn_report', () => {
+    // Insert a tab whose `layout` is not valid JSON — TabStore.listByWorkspace
+    // would throw on `JSON.parse(x.layout)` and read all 31 columns (including
+    // spawn_report). decorateWorkspace only needs `(id, unread)` and pane
+    // `(id, tab_id, unread)`.
+    db.prepare(
+      `INSERT INTO tabs (id, slug, name, workspace_id, layout, position, created_at, updated_at, unread, spawn_report)
+       VALUES ('t-slim', 's-slim', 'Slim', 'w1', 'NOT_JSON', 0, 0, 0, 0, ?)`,
+    ).run('x'.repeat(10_000));
+    mkPane('p-slim', 't-slim');
+    const cache = new PtydCache();
+    cache.setAgentBusy('p-slim', true);
+    const out = decorateWorkspace(cache, db, ws('w1'));
+    expect(out.status).toBe('working');
+  });
+
   it('reads only scalar rollup columns, never SELECT * on tabs or panes', () => {
     mkTab('t1', 'w1', 1);
     mkPane('p1', 't1');

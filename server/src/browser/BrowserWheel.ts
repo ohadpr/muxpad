@@ -174,8 +174,13 @@ export class BrowserWheel {
     const name = normalizeProfileName(profile);
     const current = this.holder(name);
     if (!current || current.by !== by) return false;
-    this.globals.set(KEY_PREFIX + name, JSON.stringify({ ...current, expiresAt: 0 }));
+    this.globals.delete(KEY_PREFIX + name);
     return true;
+  }
+
+  /** Drop any stored lease row when a disposable session profile is reaped. */
+  clear(profile: string): void {
+    this.globals.delete(KEY_PREFIX + normalizeProfileName(profile));
   }
 
   /**
@@ -268,6 +273,6 @@ export class BrowserAttention {
   }
 
   clear(profile: string): void {
-    this.globals.set(NEEDS_PREFIX + normalizeProfileName(profile), '');
+    this.globals.delete(NEEDS_PREFIX + normalizeProfileName(profile));
   }
 }

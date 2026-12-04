@@ -1,4 +1,4 @@
-import { BASELINE_AGENT_MODE, type ChatEvent, normalizeTranscriptLine } from '@muxpad/shared';
+import { type ChatEvent, normalizeTranscriptLine } from '@muxpad/shared';
 import type Database from 'better-sqlite3';
 import { Hono } from 'hono';
 import { z } from 'zod';
@@ -188,16 +188,14 @@ export function agentSessionsRoutes(deps: {
   // Every tracked session. `mode` is joined in from the PANE row (the source
   // of truth for Chat / Agent mode) rather than duplicated onto agent_sessions:
   // the mode belongs to the pane and must survive a session being re-minted.
-  app.get('/', (c) => {
-    const panes = new PaneStore(deps.db);
-    return c.json(
-      store.list().map((s) => ({
+  app.get('/', (c) =>
+    c.json(
+      store.listWithMode().map((s) => ({
         ...s,
-        mode: panes.getById(s.pane_id)?.mode ?? BASELINE_AGENT_MODE,
         turn_active: turnActive(s.pane_id),
       })),
-    );
-  });
+    ),
+  );
 
   // Last N normalized transcript events for a pane's session, as JSONL —
   // role/text/tool-use ChatEvents, whatever the backend. CLI consumers must
