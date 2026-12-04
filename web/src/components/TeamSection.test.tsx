@@ -100,4 +100,17 @@ describe('TeamSection', () => {
     });
     expect(calls).toContain('PATCH /api/users/u1');
   });
+
+  it('disables a person after a confirmation (review R2, D3)', async () => {
+    vi.stubGlobal(
+      'confirm',
+      vi.fn(() => true),
+    );
+    await act(async () => root.render(<TeamSection />));
+    await act(async () => {});
+    const btn = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Disable');
+    expect(btn).toBeDefined();
+    await act(async () => btn?.click());
+    expect(calls).toContain('PATCH /api/users/u1');
+  });
 });

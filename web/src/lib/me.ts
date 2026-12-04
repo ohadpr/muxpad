@@ -7,6 +7,8 @@ export interface TeamUser {
   email: string;
   name: string | null;
   role: 'member' | 'admin';
+  /** Review R2 (D3): set when an admin disabled this person. */
+  disabled_at?: number | null;
 }
 
 export interface Me {

@@ -14,7 +14,13 @@ export interface UserRow {
   last_seen_at: number;
   /** M7: this person's own 24h spend cap; null = the team default. */
   daily_cap_usd?: number | null;
+  /** Review R2 (D3): when an admin took this person's access away; null = active. */
+  disabled_at?: number | null;
 }
+
+/** Is this person's access switched off? */
+export const isDisabled = (u: { disabled_at?: number | null } | null | undefined): boolean =>
+  !!u?.disabled_at;
 
 /** Don't write `last_seen_at` on every request — once a minute is plenty. */
 const SEEN_GRANULARITY_MS = 60_000;
@@ -80,6 +86,11 @@ export class UserStore {
   /** M7: a person's own 24h spend cap; null returns them to the team default. */
   setDailyCap(id: string, usd: number | null): UserRow | null {
     this.db.prepare('UPDATE users SET daily_cap_usd = ? WHERE id = ?').run(usd, id);
+    return this.get(id);
+  }
+
+  setDisabled(id: string, at: number | null): UserRow | null {
+    this.db.prepare('UPDATE users SET disabled_at = ? WHERE id = ?').run(at, id);
     return this.get(id);
   }
 

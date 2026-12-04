@@ -3,7 +3,7 @@ import type Database from 'better-sqlite3';
 import type { MiddlewareHandler } from 'hono';
 import { apiCredential, isExempt } from '../api-auth.js';
 import { verifyPaneKey } from '../pane-key.js';
-import { type UserRow, UserStore } from './UserStore.js';
+import { type UserRow, UserStore, isDisabled } from './UserStore.js';
 import { runAs } from './actor.js';
 import { serviceSecret } from './service-secrets.js';
 
@@ -196,6 +196,8 @@ export function resolvePrincipal(get: HeaderGet, deps: ResolveDeps): Principal |
           name: name && name.toLowerCase() !== email.toLowerCase() ? name : null,
           admin: cfg.admins.includes(email.toLowerCase()),
         });
+        // Review R2 (D3): a disabled person is nobody, however they sign in.
+        if (isDisabled(user)) return null;
         return { kind: 'user', user };
       }
     }
@@ -208,7 +210,10 @@ export function resolvePrincipal(get: HeaderGet, deps: ResolveDeps): Principal |
     // chat's key (still a valid HMAC forever) is nobody (review R1).
     if (cfg.mode === 'proxy' && !deps.db.prepare('SELECT 1 FROM panes WHERE id = ?').get(paneId))
       return null;
-    return { kind: 'pane', paneId, user: paneOwner(paneId) };
+    const owner = paneOwner(paneId);
+    // Review R2 (D3): nor does a disabled person's agent speak for them.
+    if (cfg.mode === 'proxy' && isDisabled(owner)) return null;
+    return { kind: 'pane', paneId, user: owner };
   }
   // A caller that NAMES a pane and cannot prove it is refused in team mode —
   // never quietly promoted to the install because it also sent the key.

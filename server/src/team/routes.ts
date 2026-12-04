@@ -22,6 +22,7 @@ import {
 } from './identity.js';
 import { recheckLiveSockets } from './live-access.js';
 import { isVisibility } from './ownership.js';
+import { setPersonDisabled } from './revoke.js';
 
 /**
  * `GET /api/me`, `GET /api/users`, `PATCH /api/users/:id` — the people part
@@ -106,16 +107,33 @@ export function teamUserRoutes(deps: {
     const body = (await c.req.json().catch(() => null)) as {
       role?: unknown;
       daily_cap_usd?: unknown;
+      disabled?: unknown;
     } | null;
     const id = c.req.param('id');
     if (!users.get(id))
       return c.json({ error: { code: 'not_found', message: 'no such user' } }, 404);
     const role = body?.role;
     const cap = body?.daily_cap_usd;
-    if (role === undefined && cap === undefined)
+    const disabled = body?.disabled;
+    if (role === undefined && cap === undefined && disabled === undefined)
       return c.json(
-        { error: { code: 'invalid_request', message: 'send role and/or daily_cap_usd' } },
+        {
+          error: {
+            code: 'invalid_request',
+            message: 'send role, daily_cap_usd and/or disabled',
+          },
+        },
         400,
+      );
+    if (disabled !== undefined && typeof disabled !== 'boolean')
+      return c.json(
+        { error: { code: 'invalid_request', message: 'disabled must be true or false' } },
+        400,
+      );
+    if (disabled === true && id === actorUserId())
+      return c.json(
+        { error: { code: 'conflict', message: 'an admin cannot disable themselves' } },
+        409,
       );
     if (role !== undefined && role !== 'member' && role !== 'admin') {
       return c.json(
@@ -152,6 +170,7 @@ export function teamUserRoutes(deps: {
       recheckLiveSockets();
     }
     if (cap !== undefined) users.setDailyCap(id, cap as number | null);
+    if (disabled !== undefined) setPersonDisabled(deps.db, id, disabled, actorUserId());
     return c.json(users.get(id));
   });
 

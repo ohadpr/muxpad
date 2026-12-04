@@ -75,6 +75,24 @@ export function TeamSection() {
       .then(load)
       .catch((e: Error) => setError(e.message));
 
+  // Review R2 (D3): taking someone's access away (and giving it back).
+  const setDisabled = (u: TeamUser, disabled: boolean) => {
+    if (
+      disabled &&
+      !window.confirm(
+        `Disable ${u.email}? Their sign-in and their agents stop working, their schedules stop firing, their apps stop and their pending approvals are denied. Their chats are kept.`,
+      )
+    )
+      return;
+    void req(`/api/users/${encodeURIComponent(u.id)}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ disabled }),
+    })
+      .then(load)
+      .catch((e: Error) => setError(e.message));
+  };
+
   const setCap = (id: string, raw: string) => {
     const v = raw.trim() === '' ? null : Number(raw);
     if (v !== null && !(v > 0)) return;
@@ -106,6 +124,11 @@ export function TeamSection() {
                   <option value="member">member</option>
                   <option value="admin">admin</option>
                 </select>
+              </td>
+              <td>
+                <button type="button" onClick={() => setDisabled(u, !u.disabled_at)}>
+                  {u.disabled_at ? 'Enable' : 'Disable'}
+                </button>
               </td>
             </tr>
           ))}

@@ -699,7 +699,7 @@ export class CronScheduler {
   ): Promise<CronFireResult> {
     const workspaceId = workspaceOverride ?? cron.workspace_id;
     if (!workspaceId) return { outcome: 'error', detail: 'no target workspace' };
-    if (cronSuspended(cron))
+    if (cronSuspended(cron, this.deps.db))
       return { outcome: 'error', detail: 'unowned schedule — an admin must assign it an owner' };
     if (
       cronTargetRefusal(this.deps.db, cronOwner(this.deps.db, cron.owner_id), {

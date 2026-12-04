@@ -205,6 +205,19 @@ export const TEAM_MIGRATIONS: TeamMigration[] = [
         BEGIN SELECT RAISE(ABORT, 'audit_log is append-only'); END`);
     },
   },
+  {
+    version: 8,
+    // Review R2 (D3). Taking someone's access away is a STATE, not a delete:
+    // the row keeps their ownership and audit history, and nothing they own
+    // falls to "unowned" (which ON DELETE SET NULL would do to every row of
+    // theirs). A person row cannot be deleted at all.
+    apply: (db) => {
+      if (!hasColumn(db, 'users', 'disabled_at'))
+        db.exec('ALTER TABLE users ADD COLUMN disabled_at INTEGER');
+      db.exec(`CREATE TRIGGER IF NOT EXISTS users_no_delete BEFORE DELETE ON users
+        BEGIN SELECT RAISE(ABORT, 'people are disabled, never deleted (PATCH /api/users/:id {disabled:true})'); END`);
+    },
+  },
 ];
 
 export function runTeamMigrations(db: Database.Database): void {

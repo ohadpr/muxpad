@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import { UserStore } from './UserStore.js';
+import { UserStore, isDisabled } from './UserStore.js';
 import { canActOnPane, canActOnTab, canSeeWorkspace } from './access.js';
 import { type Principal, teamAuthConfig } from './identity.js';
 
@@ -47,9 +47,22 @@ export function cronTargetRefusal(
   return null;
 }
 
-/** Team mode, no owner: the schedule does not run until an admin adopts it. */
-export function cronSuspended(cron: { owner_id?: string | null | undefined }): boolean {
-  return !off() && !cron.owner_id;
+/** Review R2 (D3): the owner's access was taken away. */
+function ownerDisabled(db: Database.Database, ownerId: string): boolean {
+  return isDisabled(new UserStore(db).get(ownerId));
+}
+
+/**
+ * Team mode, no owner: the schedule does not run until an admin adopts it.
+ * A disabled owner's schedules do not run either (R2, D3).
+ */
+export function cronSuspended(
+  cron: { owner_id?: string | null | undefined },
+  db?: Database.Database,
+): boolean {
+  if (off()) return false;
+  if (!cron.owner_id) return true;
+  return !!db && ownerDisabled(db, cron.owner_id);
 }
 
 /** At fire time: may this cron's owner still drive its chat? */
@@ -65,6 +78,7 @@ export function cronMayDrivePane(
   // with the install's authority — into chats that have since been claimed
   // and made private.
   if (!ownerId) return false;
+  if (ownerDisabled(db, ownerId)) return false;
   if (!canActOnPane(db, cronOwner(db, ownerId), paneId)) return false;
   // A PRIVATE schedule's prompt does not go into a team-visible chat (F6).
   if (visibility === 'private') {
@@ -89,6 +103,7 @@ export function cronMayDeliver(
 ): boolean {
   if (off()) return true;
   if (!cron.owner_id) return false; // suspended until adopted (R2, D2)
+  if (ownerDisabled(db, cron.owner_id)) return false; // R2, D3
   if (!canActOnTab(db, cronOwner(db, cron.owner_id), tabId)) return false;
   return cron.visibility !== 'private' || tabIsPrivate(db, tabId);
 }

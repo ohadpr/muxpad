@@ -4,6 +4,7 @@ import { monotonicFactory } from 'ulid';
 import { canSeeTab } from './access.js';
 import { recordAudit } from './audit.js';
 import { type Principal, isAdmin, principalOf, principalUser, teamAuthConfig } from './identity.js';
+import { freshPrincipal } from './live-access.js';
 
 const ulid = monotonicFactory();
 
@@ -161,13 +162,16 @@ export function approvalsRoutes(deps: { db: Database.Database }): Hono {
   });
 
   app.post('/:id/decide', async (c) => {
-    const p = principalOf(c);
     // Review R1 (C5): the body is read and validated BEFORE anything is
     // decided, so no await sits between the check and the write.
     const b = (await c.req.json().catch(() => null)) as {
       approve?: unknown;
       note?: unknown;
     } | null;
+    // Review R2 (D5): and WHO decides is read after that await too — the role
+    // as it is now, not as it was when the request began. Everything from
+    // here to the conditional write is synchronous.
+    const p = freshPrincipal(db, principalOf(c));
     if (typeof b?.approve !== 'boolean')
       return c.json(
         { error: { code: 'invalid_request', message: 'approve must be true or false' } },

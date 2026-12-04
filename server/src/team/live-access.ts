@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import { UserStore } from './UserStore.js';
+import { UserStore, isDisabled } from './UserStore.js';
 import { canActOnPane, canSeePane } from './access.js';
 import { type Principal, currentPaneUser } from './identity.js';
 
@@ -33,9 +33,12 @@ export function freshPrincipal(db: Database.Database, p: Principal | null): Prin
   if (!p || p.kind === 'system') return p;
   if (p.kind === 'user') {
     const user = new UserStore(db).get(p.user.id);
-    return user ? { kind: 'user', user } : null;
+    // Review R2 (D3): a disabled person keeps nothing they had open.
+    return user && !isDisabled(user) ? { kind: 'user', user } : null;
   }
-  return { kind: 'pane', paneId: p.paneId, user: currentPaneUser(db, p.paneId) };
+  const owner = currentPaneUser(db, p.paneId);
+  if (isDisabled(owner)) return null;
+  return { kind: 'pane', paneId: p.paneId, user: owner };
 }
 
 export function maySee(db: Database.Database, p: Principal | null, paneId: string): boolean {

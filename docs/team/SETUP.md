@@ -322,6 +322,17 @@ can promote others in Settings → Team. That same page holds the audit log:
 The SQLite triggers refuse UPDATE and DELETE on `audit_log`. To keep a copy
 off the VM, back up `~/.muxpad/db.sqlite` (`sqlite3 ~/.muxpad/db.sqlite ".backup /path"`).
 
+**When someone leaves (review R2).** Removing them from the Google group stops
+new sign-ins and nothing else. Also press **Disable** next to their name in
+Settings → Team (or `PATCH /api/users/<id> {"disabled":true}` as a signed-in
+admin). That refuses their sign-in and every one of their agents' pane keys,
+closes their open sockets, stops their schedules from firing, switches their
+apps off and denies their pending approvals. Their chats keep their owner and
+visibility; an admin can hand rows to someone else with
+`PUT /api/{tabs,workspaces,apps,crons}/<id>/owner {"email":"…"}`. People are
+never deleted (the database refuses it): a delete would leave their rows
+unowned. **Enable** gives the access back; apps stay off until started.
+
 ## 8. Cost caps (one shared model account)
 
 Every agent bills the one Trayo model account. Caps are in USD over a

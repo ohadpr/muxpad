@@ -93,6 +93,7 @@ import { capBreachForPane, onSpend, recordUsage, turnLimitBreach } from './team/
 import { filterEventFor, subscriberView } from './team/event-filter.js';
 import { type Principal, principalForNodeHeaders, teamAuthConfig } from './team/identity.js';
 import { freshPrincipal, mayAct, recheckLiveSockets, trackLiveSocket } from './team/live-access.js';
+import { paneOwnerDisabled } from './team/revoke.js';
 
 export interface WsServerHandle {
   close(): Promise<void>;
@@ -1844,7 +1845,7 @@ export function attachWsServer(deps: {
     // team-muxpad (review R1, A5): the cap is checked at DISPATCH, not only at
     // admission — a turn that crossed it must not let queued work start. The
     // work stays queued (its owner can cancel it) until the window rolls.
-    if (capBreachForPane(deps.db, paneId)) return;
+    if (capBreachForPane(deps.db, paneId) || paneOwnerDisabled(deps.db, paneId)) return;
     // Review R2 (B4): and only so many of one person's turns run at once —
     // this stays queued until one of theirs finishes (drainOthers).
     if (turnLimitBreach(deps.db, paneId, runningTurns())) return;
@@ -1996,6 +1997,9 @@ export function attachWsServer(deps: {
     // team-muxpad M7: over a cost cap, nothing new starts here.
     const overCap = capBreachForPane(deps.db, paneId);
     if (overCap) return { status: 'rejected', reason: `cost cap reached — ${overCap.message}` };
+    // Review R2 (D3): a disabled person's chats start nothing new.
+    if (paneOwnerDisabled(deps.db, paneId))
+      return { status: 'rejected', reason: "this chat's owner has been disabled by an admin" };
     // An attempted send is attention even when rejected, but only accepted
     // work may revive the chat or open a worker round. Record recency here;
     // noteUserMessage below runs after relay/enqueue, before turn-start.
