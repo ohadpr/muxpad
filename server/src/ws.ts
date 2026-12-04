@@ -2333,7 +2333,13 @@ export function attachWsServer(deps: {
           if (!viewerMay(false)) return closeBoth();
           ws.on('message', (d) => viewerMay(true) && upstream.readyState === 1 && upstream.send(d));
         });
+        // Review R3 (F9): OUTBOUND frames are decided too. A profile rebound
+        // to a private chat is a database write with no access event, so the
+        // revocation pass may never run; each frame checks the current
+        // binding (a few indexed reads) and the socket closes on the first
+        // frame it may no longer see.
         upstream.on('message', (d, isBinary) => {
+          if (!viewerMay(false)) return closeBoth();
           if (ws.readyState === 1) ws.send(d, { binary: isBinary });
         });
         upstream.on('close', closeBoth);

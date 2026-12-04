@@ -31,6 +31,7 @@ import { findChrome } from '../browser/findChrome.js';
 import { canActOnTab } from '../team/access.js';
 import { browserAccess } from '../team/browser-access.js';
 import { type Principal, isAdmin, principalOf, teamAuthConfig } from '../team/identity.js';
+import { recheckLiveSockets } from '../team/live-access.js';
 
 function canActOnTabIfTeam(db: Database.Database, p: Principal | null, tabId: string): boolean {
   if (teamAuthConfig().mode === 'off' || p?.kind === 'system' || isAdmin(p)) return true;
@@ -270,6 +271,10 @@ export function browserProxyRoutes(deps: {
       if (deps.wake && (c.req.method === 'GET' || c.req.method === 'HEAD')) {
         try {
           if (await deps.wake(parsed.profile)) {
+            // Review R3 (F9): a wake takes seconds; decide access again
+            // before anything comes back.
+            if (browserAccess(deps.db, principalOf(c), parsed.profile, false) !== 'ok')
+              return c.text('no such browser', 404);
             const upstream = await pass();
             return new Response(upstream.body, {
               status: upstream.status,
@@ -544,7 +549,12 @@ export function browsersRoutes(deps: {
     // is actually visited; see POST /:profile/opened, which the host calls.
     //
     // The tab is remembered here because this is the only place that knows it.
-    if (parsed.data.tabId) owner.set(profile, parsed.data.tabId);
+    if (parsed.data.tabId) {
+      owner.set(profile, parsed.data.tabId);
+      // Review R3 (F9): a rebinding can take the browser away from people
+      // watching it (shared chat → private chat): re-decide open viewers now.
+      recheckLiveSockets();
+    }
     return c.json(view(state), 201);
   });
 
