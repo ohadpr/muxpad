@@ -2,7 +2,7 @@
   display: flex;
   flex-direction: column;
   height: 100%;
-  background: var(--pane-bg, #111);
+  background: var(--bg, #111);
 }
 
 .url-pane-bar {
@@ -23,7 +23,7 @@
   padding: 0 10px;
   border: 1px solid var(--accent, #7aa2f7);
   border-radius: 8px;
-  background: var(--bg-active, rgba(0, 0, 0, 0.35));
+  background: var(--bg-elev, rgba(0, 0, 0, 0.35));
   color: var(--fg, #c0caf5);
   font-family: var(--chrome-font, ui-sans-serif, system-ui, sans-serif);
   font-size: 0.8125rem;
@@ -60,7 +60,7 @@
   border: none;
   border-radius: 6px;
   background: transparent;
-  color: var(--fg-faint, #565f89);
+  color: var(--fg-dim, #a9b1d6);
   font-size: 1rem;
   line-height: 1;
   cursor: pointer;
@@ -86,7 +86,7 @@
   justify-content: center;
   gap: 4px;
   padding: 24px;
-  background: var(--pane-bg, #0a0a0a);
+  background: var(--bg, #0a0a0a);
 }
 .url-pane-empty-title {
   margin: 0;
@@ -96,7 +96,7 @@
 }
 .url-pane-empty-hint {
   margin: 0;
-  color: var(--fg-faint, #565f89);
+  color: var(--fg-dim, #a9b1d6);
   font-size: 0.8125rem;
 }
 

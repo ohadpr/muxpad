@@ -70,7 +70,7 @@
    (NavTree WorkspaceNode): the same chip, filled, so it reads as "these want
    reading" rather than "this many chats". */
 .navtree .navtree-ws-count.rail-ws-unread {
-  color: #fff;
+  color: var(--accent-fg);
   background: var(--danger, #e01e5a);
   font-weight: 700;
 }

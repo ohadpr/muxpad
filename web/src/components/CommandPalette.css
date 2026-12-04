@@ -78,7 +78,7 @@
 }
 
 .cmdk-input::placeholder {
-  color: var(--fg-faint);
+  color: var(--fg-dim);
 }
 
 .cmdk-hint {
@@ -86,7 +86,7 @@
   font-size: 0.6875rem;
   line-height: 1;
   padding: 4px 6px;
-  color: var(--fg-faint);
+  color: var(--fg-dim);
   border: 1px solid var(--border);
   border-radius: 5px;
   font-family: inherit;
@@ -103,7 +103,7 @@
   margin: 0;
   padding: 18px 10px;
   text-align: center;
-  color: var(--fg-faint);
+  color: var(--fg-dim);
   font-size: 0.8125rem;
 }
 
@@ -112,7 +112,7 @@
   align-items: center;
   gap: 8px;
   padding: 10px 10px 4px;
-  color: var(--fg-faint);
+  color: var(--fg-dim);
   font-size: 0.6875rem;
   text-transform: uppercase;
   letter-spacing: 0.06em;

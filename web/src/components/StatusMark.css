@@ -133,8 +133,7 @@
   --wm-ink: var(--state-hue);
   --wm-inset: 0px;
 }
-[data-theme] .navtree-tab-row[data-active="true"] .navtree-state-spin,
-[data-theme] .navtree-pane-row-wrap[data-active="true"] .navtree-state-spin {
+[data-theme] .navtree-tab-row[data-active="true"] .navtree-state-spin {
   --wm-ink: var(--accent-fg);
 }
 [data-theme] .navtree-status[data-status="working"] {

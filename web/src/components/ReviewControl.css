@@ -44,12 +44,12 @@
    capture and a microphone, so "am I still sharing?" must never be a question
    you have to answer by looking elsewhere. */
 .review-btn.is-live {
-  color: #fff;
+  color: var(--chat-accent-fg, #fff);
   background: var(--chat-danger);
 }
 
 .review-btn.is-live:hover {
-  background: color-mix(in srgb, var(--chat-danger) 85%, #000);
+  background: color-mix(in srgb, var(--chat-danger) 86%, var(--chat-fg));
 }
 
 /* ── The panel ────────────────────────────────────────────────────────────── */
@@ -98,7 +98,7 @@
 .review-clock {
   font-variant-numeric: tabular-nums;
   font-feature-settings: "tnum" 1;
-  color: var(--chat-faint);
+  color: var(--chat-dim);
 }
 
 .review-small {
@@ -175,21 +175,21 @@
 }
 
 .review-stop {
-  color: #fff;
+  color: var(--chat-accent-fg, #fff);
   background: var(--chat-danger);
 }
 
 .review-stop:hover {
-  background: color-mix(in srgb, var(--chat-danger) 85%, #000);
+  background: color-mix(in srgb, var(--chat-danger) 86%, var(--chat-fg));
 }
 
 .review-send {
-  color: #fff;
+  color: var(--chat-accent-fg, #fff);
   background: var(--chat-accent);
 }
 
 .review-send:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--chat-accent) 85%, #000);
+  background: color-mix(in srgb, var(--chat-accent) 86%, var(--chat-fg));
 }
 
 .review-send:disabled {
@@ -277,7 +277,7 @@
   border: none;
   border-radius: 50%;
   background: transparent;
-  color: var(--chat-faint);
+  color: var(--chat-dim);
   font-size: 15px;
   line-height: 1;
   cursor: pointer;
@@ -291,7 +291,7 @@
 .review-hint,
 .review-log {
   margin: 6px 2px 2px;
-  color: var(--chat-faint);
+  color: var(--chat-dim);
 }
 
 .review-log {

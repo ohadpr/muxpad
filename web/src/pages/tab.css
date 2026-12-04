@@ -55,12 +55,12 @@
 .workspace-empty-close {
   background: transparent;
   border: none;
-  color: var(--fg-faint);
+  color: var(--fg-dim);
   font-size: 0.8125rem;
   padding: 4px 8px;
   cursor: pointer;
   text-decoration: underline;
-  text-decoration-color: var(--fg-faint);
+  text-decoration-color: var(--fg-dim);
   text-underline-offset: 3px;
 }
 .workspace-empty-close:hover {

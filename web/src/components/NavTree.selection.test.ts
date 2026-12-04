@@ -409,26 +409,6 @@ describe('selection is the CONTENT SURFACE, not a colour on the list', () => {
     expect(offenders).toEqual([]);
   });
 
-  it('the PANE row deliberately keeps its slab, because it still has a state tint', () => {
-    // The exception, pinned so it reads as a decision rather than a row that was
-    // missed. The chat row could take the tint channel only because it STOPPED
-    // emitting `data-state` when the row tint and the 3px bar were deleted. A
-    // pane row never did (NavTree.tsx still writes it), so it still carries a
-    // faint tint of its status hue — and "where I am" and "what the machine is
-    // doing" genuinely cannot share the tint channel on that surface. Its
-    // inverted × hover is therefore still correct, and is split out of the chat
-    // row's rule rather than sharing it.
-    expect(
-      decl(ruleBody(NAV_CSS, '.navtree-pane-row-wrap[data-active="true"]'), 'background-color'),
-    ).toBe('var(--accent)');
-    expect(
-      decl(
-        ruleBody(NAV_CSS, '.navtree-pane-row-wrap[data-active="true"] .navtree-close:hover'),
-        'background-color',
-      ),
-    ).toBe('var(--accent-fg)');
-  });
-
   it('Hosted moved with the rows — one selection grammar for the whole navigator', () => {
     // A solid accent Hosted row under a rail of quiet ones would leave the
     // loudest thing on the rail on the one destination you are least often in.

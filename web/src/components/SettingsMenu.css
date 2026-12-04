@@ -11,7 +11,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: var(--fg-faint);
+  color: var(--fg-dim);
   cursor: pointer;
 }
 .icon-btn:hover,
@@ -998,23 +998,30 @@
 }
 .machine-dot {
   flex: 0 0 auto;
+  box-sizing: border-box;
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  /* `unknown` — "I have not checked" — is deliberately the quietest of the
-     four. It is the honest state right after a restart, and a loud dot for it
-     would read as a fault that is not there. */
-  background: var(--fg-faint);
+  /* `unknown` — "I have not checked" — is a hollow ring (distinct form from
+     `up`, `down` and `unauthorized` so no two states differ by hue alone). */
+  background: transparent;
+  border: 1.5px solid var(--fg-dim);
 }
 .machine[data-state="up"] .machine-dot {
+  border: 0;
   background: var(--status-ready);
 }
 .machine[data-state="down"] .machine-dot {
+  height: 2px;
+  border: 0;
+  border-radius: 1px;
   background: var(--status-dead);
 }
 /* NOT the same as `down`: this one is a thing you have to go and fix, so it
-   gets the colour the rail uses for "wants you". */
+   gets the colour and square form the rail/⌘K use for "wants you". */
 .machine[data-state="unauthorized"] .machine-dot {
+  border: 0;
+  border-radius: 1px;
   background: var(--status-blocked);
 }
 .machine-name {

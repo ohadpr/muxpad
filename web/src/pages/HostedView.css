@@ -95,18 +95,17 @@
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--fg-faint);
+  color: var(--fg-dim);
 }
 /* The exposure note is a standing fact about the whole section, so it lives
    in the header rather than repeating on every row. */
 .hosted-section-note {
   font-size: 0.6875rem;
   letter-spacing: 0.04em;
-  color: var(--fg-faint);
+  color: var(--fg-dim);
 }
 .hosted-section-note-public {
   color: var(--accent);
-  opacity: 0.85;
 }
 
 /* ─── Rows ───────────────────────────────────────────────────────────── */
@@ -138,7 +137,7 @@
   padding-left: 10px;
 }
 .hosted-row[data-state="unreachable"] {
-  border-left: 3px solid var(--fg-faint);
+  border-left: 3px solid var(--status-dead);
   padding-left: 10px;
 }
 
@@ -179,7 +178,7 @@
 .hosted-row-mono {
   font-family: var(--chrome-font);
   font-size: 0.71875rem;
-  color: var(--fg-faint);
+  color: var(--fg-dim);
   overflow-wrap: anywhere;
 }
 
@@ -198,18 +197,18 @@
   white-space: nowrap;
 }
 .hosted-chip[data-state="running"] {
-  color: var(--accent);
+  color: color-mix(in srgb, var(--accent) 65%, var(--fg));
   background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 .hosted-chip[data-state="gave_up"] {
-  color: var(--danger);
+  color: color-mix(in srgb, var(--danger) 65%, var(--fg));
   background: color-mix(in srgb, var(--danger) 14%, transparent);
 }
 .hosted-chip[data-state="unreachable"] {
   color: var(--fg-dim);
 }
 .hosted-chip[data-state="public"] {
-  color: var(--accent);
+  color: color-mix(in srgb, var(--accent) 65%, var(--fg));
   background: color-mix(in srgb, var(--accent) 12%, transparent);
 }
 
@@ -291,7 +290,7 @@
   padding-left: 14px;
   border-color: transparent;
   background: transparent;
-  color: var(--fg-faint);
+  color: var(--fg-dim);
   font-weight: 400;
 }
 .hosted-btn-danger:hover {
@@ -353,7 +352,7 @@
 .hosted-version-note {
   font-size: 0.71875rem;
   line-height: 1.45;
-  color: var(--fg-faint);
+  color: var(--fg-dim);
 }
 
 /* ─── Empty states ───────────────────────────────────────────────────── */
@@ -371,7 +370,7 @@
   font-family: var(--chrome-font);
   font-size: 0.71875rem;
   line-height: 1.6;
-  color: var(--fg-faint);
+  color: var(--fg-dim);
   background: var(--bg-elev);
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -491,7 +490,7 @@
   margin-left: auto;
   font-family: var(--chrome-font);
   font-size: 0.65625rem;
-  color: var(--fg-faint);
+  color: var(--fg-dim);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

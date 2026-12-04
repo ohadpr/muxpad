@@ -81,10 +81,10 @@ describe('the composer tool row and the pane head', () => {
   it.each(ALL.map((t) => [t.name, t] as const))(
     '%s keeps the tool labels readable on the pill',
     (_n, theme) => {
-      // --chat-dim is what these wear; AA for 12px text.
+      // --chat-dim is what these wear; WCAG AA 4.5:1 for 12px text.
       expect(
         ratio(rgb(theme.tokens['fg-dim'] as string), pill(theme.tokens)),
-      ).toBeGreaterThanOrEqual(4.2);
+      ).toBeGreaterThanOrEqual(4.5);
     },
   );
 

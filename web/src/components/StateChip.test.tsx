@@ -209,7 +209,7 @@ describe('the CSS mapping — hue, bar, tint', () => {
         `\\.navtree-state\\[data-state="${state}"\\][^{]*\\{[^}]*--state-hue: var\\(${token}\\);`,
       );
       expect(STATE_CSS).toMatch(rule);
-      for (const row of ['navtree-tab-row', 'navtree-ws-row', 'navtree-pane-row-wrap']) {
+      for (const row of ['navtree-tab-row', 'navtree-ws-row']) {
         expect(STATE_CSS).toContain(`.${row}[data-state="${state}"]`);
       }
     }
@@ -284,7 +284,7 @@ describe('the CSS mapping — hue, bar, tint', () => {
       'color-mix(in srgb, var(--state-hue) var(--status-wash), transparent)',
     );
     // …and it is the row box that carries it, not some inner element.
-    for (const row of ['navtree-tab-row', 'navtree-ws-row', 'navtree-pane-row-wrap']) {
+    for (const row of ['navtree-tab-row', 'navtree-ws-row']) {
       expect(tint[0]?.selectors).toContain(`.${row}[data-state]`);
     }
   });
@@ -329,12 +329,6 @@ describe('the CSS mapping — selection is not a state', () => {
     expect(NAV_CSS).not.toMatch(
       /\.navtree-tab-row\[data-active="true"\] \{ background-color: var\(--accent\);/,
     );
-    // The PANE row is the deliberate exception and still a slab: it never
-    // stopped emitting `data-state`, so it still carries a state tint and still
-    // cannot put selection in the same channel.
-    expect(NAV_CSS).toMatch(
-      /\.navtree-pane-row-wrap\[data-active="true"\] \{ background-color: var\(--accent\);/,
-    );
   });
 
   it('a selected row drops BOTH the tint and the bar', () => {
@@ -343,7 +337,7 @@ describe('the CSS mapping — selection is not a state', () => {
     // is two attribute selectors against `[data-active="true"]`'s one — and the
     // bar and the wash land on top of the solid block. Regression, seen on
     // screen before it was seen in review.
-    for (const row of ['navtree-tab-row', 'navtree-pane-row-wrap']) {
+    for (const row of ['navtree-tab-row']) {
       for (const suffix of ['::before', '']) {
         const paint = new RegExp(
           `\\.${row}\\[data-state\\]:not\\(\\[data-state="idle"\\]\\):not\\(\\[data-active="true"\\]\\)${suffix} ?[,{]`,
@@ -362,7 +356,7 @@ describe('the CSS mapping — selection is not a state', () => {
 
   it('…but KEEPS its chip, re-inked against the block', () => {
     expect(STATE_CSS).toMatch(
-      /\[data-active="true"\] \.navtree-state-word,[^{]*\{[^}]*color: var\(--accent-fg\); \}/,
+      /\[data-active="true"\] \.navtree-state-word\s*\{[^}]*color: var\(--accent-fg\); \}/,
     );
   });
 
@@ -370,7 +364,7 @@ describe('the CSS mapping — selection is not a state', () => {
     // The one chat whose progress matters most must not be the one row that
     // loses its signal. Shape and motion are untouched; only the colour moves.
     expect(STATE_CSS).toMatch(
-      /\[data-active="true"\] \.navtree-state-spin,[^{]*\{ border-color: color-mix\(in srgb, var\(--accent-fg\) 30%, transparent\); border-top-color: var\(--accent-fg\); \}/,
+      /\[data-active="true"\] \.navtree-state-spin\s*\{ border-color: color-mix\(in srgb, var\(--accent-fg\) 30%, transparent\); border-top-color: var\(--accent-fg\); \}/,
     );
     // …and NOTHING anywhere in the sheet stops or hides a spinner on a selected
     // row. Checked over every rule, not a window of characters after the one

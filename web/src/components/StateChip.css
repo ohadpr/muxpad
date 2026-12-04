@@ -68,26 +68,22 @@
    still correct if it is ever rendered outside a stateful row. */
 .navtree-state[data-state="working"],
 .navtree-tab-row[data-state="working"],
-.navtree-ws-row[data-state="working"],
-.navtree-pane-row-wrap[data-state="working"] {
+.navtree-ws-row[data-state="working"] {
   --state-hue: var(--status-working);
 }
 .navtree-state[data-state="ready"],
 .navtree-tab-row[data-state="ready"],
-.navtree-ws-row[data-state="ready"],
-.navtree-pane-row-wrap[data-state="ready"] {
+.navtree-ws-row[data-state="ready"] {
   --state-hue: var(--status-ready);
 }
 .navtree-state[data-state="blocked"],
 .navtree-tab-row[data-state="blocked"],
-.navtree-ws-row[data-state="blocked"],
-.navtree-pane-row-wrap[data-state="blocked"] {
+.navtree-ws-row[data-state="blocked"] {
   --state-hue: var(--status-blocked);
 }
 .navtree-state[data-state="dead"],
 .navtree-tab-row[data-state="dead"],
-.navtree-ws-row[data-state="dead"],
-.navtree-pane-row-wrap[data-state="dead"] {
+.navtree-ws-row[data-state="dead"] {
   /* NOT --status-quiet: that token doubles as the working ring's track and is
      tuned to recede. A dead runner still has to be findable. */
   --state-hue: var(--status-dead);
@@ -98,8 +94,7 @@
 /* The track is RESERVED on every row, idle included (transparent), so a row
    going idle → working paints a bar instead of moving anything. */
 .navtree-tab-row::before,
-.navtree-ws-row::before,
-.navtree-pane-row-wrap::before {
+.navtree-ws-row::before {
   content: "";
   position: absolute;
   /* FROZEN at the scale's hairline step (--nt-pad, 4px). This x is the one the
@@ -127,8 +122,7 @@
    workspace header; at most it accents the NAME of a collapsed one. There is
    no block for a tint to collide with, so their state still paints.) */
 .navtree-tab-row[data-state]:not([data-state="idle"]):not([data-active="true"])::before,
-.navtree-ws-row[data-state]:not([data-state="idle"])::before,
-.navtree-pane-row-wrap[data-state]:not([data-state="idle"]):not([data-active="true"])::before {
+.navtree-ws-row[data-state]:not([data-state="idle"])::before {
   background: var(--state-hue);
 }
 
@@ -137,8 +131,7 @@
 /* `background-image`, so the hover `background-color` underneath it still
    shows and the two never fight over one property. */
 .navtree-tab-row[data-state]:not([data-state="idle"]):not([data-active="true"]),
-.navtree-ws-row[data-state]:not([data-state="idle"]),
-.navtree-pane-row-wrap[data-state]:not([data-state="idle"]):not([data-active="true"]) {
+.navtree-ws-row[data-state]:not([data-state="idle"]) {
   background-image: linear-gradient(
     color-mix(in srgb, var(--state-hue) var(--status-wash), transparent),
     color-mix(in srgb, var(--state-hue) var(--status-wash), transparent)
@@ -264,14 +257,12 @@
    and the word still says which state it is. The SPINNER survives unchanged
    in shape and motion — losing it on the one chat whose progress you are
    actually waiting on would be the worst place in the rail to go quiet. */
-.navtree-tab-row[data-active="true"] .navtree-state-word,
-.navtree-pane-row-wrap[data-active="true"] .navtree-state-word {
+.navtree-tab-row[data-active="true"] .navtree-state-word {
   background: transparent;
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-fg) 40%, transparent);
   color: var(--accent-fg);
 }
-.navtree-tab-row[data-active="true"] .navtree-state-spin,
-.navtree-pane-row-wrap[data-active="true"] .navtree-state-spin {
+.navtree-tab-row[data-active="true"] .navtree-state-spin {
   border-color: color-mix(in srgb, var(--accent-fg) 30%, transparent);
   border-top-color: var(--accent-fg);
 }

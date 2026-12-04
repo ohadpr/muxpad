@@ -35,8 +35,9 @@
   /* Out of the flow, so it neither adds a text node nor moves the caret. */
   position: absolute;
   pointer-events: none;
-  /* The same muting as .chat-input::placeholder, which this replaces. */
-  color: color-mix(in srgb, var(--chat-faint) 70%, var(--chat-elev));
+  /* Secondary text ink (--chat-dim), not --chat-faint: placeholder text owes
+     4.5:1, and the old 70% faint mix measured 1.89–2.76:1 across the themes. */
+  color: var(--chat-dim);
 }
 
 /* ─── A chip in the draft ───────────────────────────────────────────────────

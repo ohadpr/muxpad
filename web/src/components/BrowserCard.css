@@ -23,9 +23,9 @@
  * a dark theme can override three variables instead of thirty rules.
  */
 .browser-card {
-  --b-idle: #8f8fb0;
-  --b-live: #6f7bf7;
-  --b-wait: #f0943f;
+  --b-idle: var(--chat-dim, #8f8fb0);
+  --b-live: var(--chat-accent, #6f7bf7);
+  --b-wait: var(--status-working, #f0943f);
   --b-wash: 13%;
   /* One line box, shared by the glyph, the text and the button, so all three
      centre on the SAME thing instead of each centring on itself. */
@@ -129,7 +129,7 @@
   height: var(--b-line);
   display: grid;
   place-items: center;
-  color: var(--chat-faint, #8b8b9c);
+  color: var(--chat-dim, #8b8b9c);
   font-size: 0.6875rem;
   font-variant-numeric: tabular-nums;
   padding-right: 2px;
@@ -332,13 +332,13 @@
    rather than alarming, because nothing has gone wrong. */
 .browser-card--waiting .browser-card__action {
   background: var(--b-wait);
-  border-color: color-mix(in srgb, var(--b-wait) 80%, #000);
-  color: #fff;
+  border-color: color-mix(in srgb, var(--b-wait) 80%, var(--chat-fg, #000));
+  color: var(--chat-accent-fg, #fff);
   font-weight: 560;
-  box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 40%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--chat-accent-fg, #fff) 25%, transparent);
 }
 .browser-card--waiting .browser-card__action:hover {
-  background: color-mix(in srgb, var(--b-wait) 88%, #000);
+  background: color-mix(in srgb, var(--b-wait) 88%, var(--chat-fg, #000));
 }
 
 /*

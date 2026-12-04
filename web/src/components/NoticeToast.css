@@ -78,7 +78,7 @@
   flex: 0 0 auto;
   background: transparent;
   border: none;
-  color: var(--fg-faint);
+  color: var(--fg-dim);
   font-size: 1.125rem;
   line-height: 1;
   width: 22px;
@@ -94,6 +94,6 @@
   color: var(--fg);
 }
 .notice-toast-dismiss:focus-visible {
-  outline: 2px solid var(--fg-faint);
+  outline: 2px solid var(--accent);
   outline-offset: 1px;
 }

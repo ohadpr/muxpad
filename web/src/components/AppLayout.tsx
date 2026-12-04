@@ -465,7 +465,7 @@ function measureSidenavContentWidth(aside: HTMLElement): number {
     // working spinner, 60px for `FAILED`, 74px for `WORKING` under reduced
     // motion, 0 for an idle row (see StateChip.css). A constant could only ever
     // be right for one of them.
-    const row = el.closest<HTMLElement>('.navtree-tab-row, .navtree-ws-row, .navtree-pane-row');
+    const row = el.closest<HTMLElement>('.navtree-tab-row, .navtree-ws-row');
     const scope = row ?? el.parentElement;
     // Take the RIGHTMOST trailing element, not the first match. `querySelector`
     // returns document order, and a collapsed workspace row renders its

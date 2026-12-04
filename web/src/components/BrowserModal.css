@@ -60,7 +60,7 @@
 /* You are driving — worth saying, because it governs whether the agent can. */
 .browser-modal__wheel[data-yours="true"] {
   background: color-mix(in srgb, var(--chat-accent, #5b5bd6) 16%, transparent);
-  color: var(--chat-accent, #5b5bd6);
+  color: color-mix(in srgb, var(--chat-accent, #5b5bd6) 65%, var(--chat-fg, #1c1c22));
 }
 
 .browser-modal__countdown {

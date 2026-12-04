@@ -13,7 +13,7 @@
   padding: 0 6px 0 8px;
   background: transparent;
   border: none;
-  color: var(--fg-faint);
+  color: var(--fg-dim);
   font-family: var(--chrome-font);
   font-size: var(--chrome-size-sm);
   cursor: pointer;
@@ -31,12 +31,12 @@
    pill so it reads as "this pane is serving a web app — click to view it",
    marrying the detection indicator and the switch into one prominent affordance. */
 .pane-web-switch-main.is-available {
-  color: var(--accent);
+  color: color-mix(in srgb, var(--accent) 65%, var(--fg));
   background: color-mix(in srgb, var(--accent) 14%, transparent);
   font-weight: 600;
 }
 .pane-web-switch-main.is-available:hover {
-  color: var(--accent);
+  color: color-mix(in srgb, var(--accent) 65%, var(--fg));
   background: color-mix(in srgb, var(--accent) 26%, transparent);
 }
 
@@ -105,7 +105,7 @@
 /* Quiet section label so the popup reads as a deliberate menu, not a tooltip. */
 .pane-web-switch-head {
   padding: 4px 10px 5px;
-  color: var(--fg-faint);
+  color: var(--fg-dim);
   font-family: var(--chrome-font);
   font-size: 0.625rem;
   font-weight: 600;
@@ -150,7 +150,7 @@
   padding: 1px 5px;
   border-radius: 3px;
   background: color-mix(in srgb, var(--accent) 22%, transparent);
-  color: var(--accent);
+  color: color-mix(in srgb, var(--accent) 65%, var(--fg));
   font-size: 0.625rem;
   letter-spacing: 0.02em;
   text-transform: uppercase;
@@ -161,7 +161,7 @@
 }
 /* Dim host:port shown after a declared label ("Web · localhost:5173"). */
 .pane-web-switch-item-sub {
-  color: var(--fg-faint);
+  color: var(--fg-dim);
   font-size: 0.6875rem;
 }
 /* URL that answered nothing on the open-time probe: still clickable (the
@@ -180,10 +180,10 @@
   border-top: 1px solid var(--border);
   margin-top: 2px;
   padding-top: 8px;
-  color: var(--fg-faint);
+  color: var(--fg-dim);
 }
 .pane-web-switch-convert:hover {
-  background: color-mix(in srgb, var(--danger) 16%, transparent);
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
   color: var(--danger);
 }
 /* "closes terminal" — the inline clarifier that differentiates this from the
@@ -193,7 +193,7 @@
   padding-left: 8px;
   font-size: 0.625rem;
   letter-spacing: 0.02em;
-  color: var(--fg-faint);
+  color: var(--fg-dim);
   white-space: nowrap;
 }
 .pane-web-switch-convert:hover .pane-web-switch-note {

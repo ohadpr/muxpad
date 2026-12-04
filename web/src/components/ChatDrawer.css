@@ -326,7 +326,7 @@
   /* Translucent over the transcript: at rest it should be findable and not
      read as a thing demanding to be pressed. */
   background: color-mix(in srgb, var(--d-surface) 82%, transparent);
-  color: var(--d-faint);
+  color: var(--d-dim);
   cursor: pointer;
   backdrop-filter: blur(3px);
 }
@@ -629,22 +629,24 @@
   margin-inline-start: auto;
   font-size: 0.6875rem;
   font-variant-numeric: tabular-nums;
-  color: var(--d-faint);
+  color: var(--d-dim);
   white-space: nowrap;
 }
 .chat-drawer__row-sub + .chat-drawer__term {
   margin-inline-start: 0;
 }
 /* Inside two days — the one state worth a colour, and it is the WARNING hue,
-   not danger: nothing has gone wrong, there is just a deadline. */
+   not danger: nothing has gone wrong, there is just a deadline. Mixed with
+   --d-ink so it clears 4.5:1 on both light and dark surfaces (the old
+   --status-warn/--warning fallback did not exist and dropped to #b8860b). */
 .chat-drawer__term[data-state="soon"] {
-  color: var(--status-warn, var(--warning, #b8860b));
+  color: color-mix(in srgb, var(--status-working) var(--status-ink-mix, 55%), var(--d-ink));
   font-weight: 600;
 }
 /* The link 410s. Grey, deliberately: the FILES are still there and `Revive`
    is one click, so this is a state, not a loss. */
 .chat-drawer__term[data-state="expired"] {
-  color: var(--d-faint);
+  color: var(--d-dim);
   font-style: italic;
 }
 

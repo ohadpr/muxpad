@@ -1004,18 +1004,25 @@ describe('every theme’s semantic inks clear AA where they are painted', () => 
     ['--fg-dim', '--bg-chrome', 4.5],
     ['--fg-dim', '--bg-tabbar', 4.5],
     ['--accent', '--bg', 4.5],
+    ['--accent', '--bg-pane-face', 4.5],
     ['--accent', '--bg-elev', 4.5],
     ['--accent-fg', '--accent', 4.5],
+    ['--accent-fg', '--danger', 4.5],
+    ['--accent-fg', '--status-working', 4.5],
     ['--danger', '--bg', 4.5],
+    ['--danger', '--bg-pane-face', 4.5],
     ['--danger', '--bg-elev', 4.5],
     // The red menu item's hover is NOT --bg-hover: it washes its own ink at
-    // 16% over the menu's card (NavTree.css, .navtree-menu-item.-danger:hover)
+    // 8% over the menu's card (NavTree.css, .navtree-menu-item.-danger:hover)
     // — a ground that moves with the very colour being measured.
     ['--danger', '--bg-elev', 4.5, DANGER_HOVER_WASH],
     ['--hit-ink', '--hit-bg', 4.5],
     ['--rail-ink-dim', '--rail-surface', 4.5],
     ['--rail-ink-dim', '--rail-hover', 4.5],
     ['--rail-accent', '--rail-surface', 4.5],
+    // Hovering a folded active workspace header or "+ New workspace" paints
+    // --nt-hover (6% --rail-ink over --rail-surface), which is --rail-elev.
+    ['--rail-accent', '--rail-elev', 4.5],
     ['--status-ready', '--bg', 3],
     ['--status-working', '--bg', 3],
     ['--status-blocked', '--bg', 3],
@@ -1038,6 +1045,21 @@ describe('every theme’s semantic inks clear AA where they are painted', () => 
       )
       .join('')}`;
 
+  const resolveToken = (tok: string, ctx: Record<string, string>, depth = 0): string => {
+    const v = value(tok, ctx, depth);
+    const cm = /^color-mix\(in srgb,\s*var\((--[\w-]+)\)\s*([\d.]+)%,\s*var\((--[\w-]+)\)\)$/.exec(
+      v,
+    );
+    if (cm) {
+      return mix(
+        resolveToken(cm[1] as string, ctx, depth + 1),
+        resolveToken(cm[3] as string, ctx, depth + 1),
+        Number(cm[2]) / 100,
+      );
+    }
+    return v;
+  };
+
   const cases = THEMES.flatMap((t) =>
     PAIRS.map(
       ([ink, ground, bar, wash]) =>
@@ -1058,8 +1080,8 @@ describe('every theme’s semantic inks clear AA where they are painted', () => 
 
   it.each(cases)('%s', (_n, theme, ink, ground, bar, wash) => {
     const ctx = { ...ROOT, ...vars(block(theme)) };
-    const i = value(ink, ctx);
-    let g = value(ground, ctx);
+    const i = resolveToken(ink, ctx);
+    let g = resolveToken(ground, ctx);
     expect(i, `${ink} is not a literal hex`).toMatch(/^#[0-9a-f]{6}$/i);
     expect(g, `${ground} is not a literal hex`).toMatch(/^#[0-9a-f]{6}$/i);
     if (wash) g = mix(i, g, wash);
@@ -1140,8 +1162,13 @@ describe('state marks differ by more than hue', () => {
   const form = (decls: Record<string, string>) =>
     JSON.stringify(
       Object.entries(decls)
-        .filter(([k]) => !/^(color|background(-color)?|border-color|fill|stroke)$/.test(k))
-        .map(([k, v]) => [k, v.replace(/var\(--status-[\w-]+\)|currentColor/g, 'HUE')])
+        .filter(
+          ([k]) => !/^(color|background(-color)?|border-color|fill|stroke|animation)$/.test(k),
+        )
+        .map(([k, v]) => [
+          k,
+          v.replace(/var\(--(?:status|chat|fg)[\w-]*(?:,\s*[^)]+)?\)|currentColor/g, 'HUE'),
+        ])
         .sort(),
     );
 
@@ -1156,4 +1183,697 @@ describe('state marks differ by more than hue', () => {
       expect(at(a), `${a} and ${b} share a shape`).not.toBe(at(b));
     },
   );
+
+  const MACHINE_STATES = ['unknown', 'up', 'down', 'unauthorized'] as const;
+  it.each(
+    MACHINE_STATES.flatMap((a, i) => MACHINE_STATES.slice(i + 1).map((b) => [a, b] as const)),
+  )('Settings machine dot: %s vs %s', (a, b) => {
+    const at = (s: string) =>
+      form({
+        ...merged(SETTINGS_CSS, '.machine-dot'),
+        ...(s === 'unknown'
+          ? {}
+          : merged(SETTINGS_CSS, `.machine[data-state="${s}"] .machine-dot`)),
+      });
+    expect(at(a), `${a} and ${b} share a shape`).not.toBe(at(b));
+  });
+
+  const VOICE_CSS = readFileSync(join(HERE, 'components', 'VoiceControl.css'), 'utf8').replace(
+    /\/\*[\s\S]*?\*\//g,
+    '',
+  );
+  const VOICE_STATES = ['connecting', 'listening', 'thinking', 'speaking'] as const;
+  it.each(VOICE_STATES.flatMap((a, i) => VOICE_STATES.slice(i + 1).map((b) => [a, b] as const)))(
+    'Voice bar dot (still / reduced motion): %s vs %s',
+    (a, b) => {
+      const at = (s: string) =>
+        form({
+          ...merged(VOICE_CSS, '.voice-dot'),
+          ...merged(VOICE_CSS, `.voice-bar.-${s} .voice-dot`),
+        });
+      expect(at(a), `${a} and ${b} share a shape`).not.toBe(at(b));
+    },
+  );
+});
+
+/**
+ * THE --fg-faint AUDIT: DECORATION ONLY, NEVER TEXT OR FOCUS RINGS.
+ *
+ * --fg-faint measures 2.51–4.69:1 across the eleven themes — under WCAG AA
+ * (4.5:1) for text in ten of eleven, and under WCAG 1.4.11 (3:1) for UI
+ * controls and focus rings on dark themes (tokyo-night 2.51, acme-dark 2.62).
+ * Raising --fg-faint itself would brighten decorative scrollbars, tracks and
+ * borders; instead, every text, placeholder, interactive icon and focus-ring
+ * role moved off --fg-faint, and only the audited decorative sites remain.
+ */
+describe('no text, placeholder, or focus ring leans on --fg-faint', () => {
+  const walkCss = (dir: string, out: string[] = []): string[] => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const p = join(dir, e.name);
+      if (e.isDirectory()) walkCss(p, out);
+      else if (e.name.endsWith('.css')) out.push(p);
+    }
+    return out;
+  };
+
+  // Every remaining non-rebind use of --fg-faint / --chat-faint / --d-faint /
+  // --rail-ink-faint outside styles.css, explicitly justified as decoration or
+  // legacy chrome. Any new CSS rule using a faint token fails here until audited.
+  const DECORATIVE_ALLOWLIST = new Set([
+    // Decorative empty progress-bar track (filled portion is --accent).
+    'components/ChatPane.css :: .chat-session-bar :: background',
+    // Decorative search loupe beside a labelled input.
+    'components/CommandPalette.css :: .cmdk-field-icon :: color',
+    // Achromatic worker-card dot/ring hue (its text ink is --state-ink using --chat-dim + --chat-fg).
+    'components/ChatMentionPicker.css :: .chat-mention-card-state[data-state="started"] :: --state-hue',
+    'components/ChatMentionPicker.css :: .chat-mention-card-state[data-state="done"] :: --state-hue',
+    // Subtle border accent on hover (button already shifts background or text).
+    'components/ExternalOpenToasts.css :: .external-open-toast-action:hover :: border-color',
+    'components/MoveUndoToast.css :: .move-undo-toast-action:hover :: border-color',
+    'components/NavSearch.css :: .navsearch-row-copy:hover :: border-color',
+    // Rail island scrollbars matching the rail palette (replaces pane's inherited scrollbar-color).
+    'components/NavTree.css :: .navtree[data-variant="sidebar"] :: scrollbar-color',
+    'components/NavTree.css :: .sidenav :: scrollbar-color',
+    'components/MobileNav.css :: .mobile-chat-list :: scrollbar-color',
+    'components/MobileNav.css :: .ws-tabbar:has(.mobile-chat-head) :: scrollbar-color',
+    // Idle indicator dot paired with explicit "Watching" text label.
+    'components/ReviewControl.css :: .review-dot :: background',
+    // Legacy mosaic/desktop-tab rules in pages/tab.css (left for owner cleanup).
+    'pages/tab.css :: .workspace-body .mosaic-window:not([data-focused="true"]) .mosaic-window-toolbar :: color',
+    'pages/tab.css :: .desktop-tab-kind :: color',
+    'pages/tab.css :: .desktop-tab-close :: color',
+    'pages/tab.css :: .pane-surface-trigger :: color',
+    'pages/tab.css :: .pane-chrome-btn :: color',
+    'pages/tab.css :: .desktop-tab .pane-web-switch-main :: color',
+  ]);
+
+  it('only explicitly audited decorative sites use any faint token', () => {
+    const faintRe = /--(fg|chat|d|rail-ink|pane-ink)-faint\b/;
+    const unexpected: string[] = [];
+    for (const file of walkCss(HERE).sort()) {
+      const rel = file.slice(HERE.length + 1).replace(/\\/g, '/');
+      if (rel === 'styles.css') continue;
+      const css = readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+      for (const m of css.matchAll(/([^{}@]+)\{([^{}]*)\}/g)) {
+        const sel = (m[1] ?? '').trim().replace(/\s+/g, ' ');
+        const body = (m[2] ?? '').trim();
+        if (!faintRe.test(body)) continue;
+        for (const d of body.matchAll(/([\w-]+)\s*:\s*([^;]+);/g)) {
+          const prop = (d[1] ?? '').trim();
+          const val = (d[2] ?? '').trim();
+          if (!faintRe.test(val)) continue;
+          if (/^--(fg|chat|d|rail-ink|pane-ink)-faint$/.test(prop)) continue;
+          const key = `${rel} :: ${sel} :: ${prop}`;
+          if (!DECORATIVE_ALLOWLIST.has(key)) unexpected.push(`${key}: ${val}`);
+        }
+      }
+    }
+    expect(unexpected, 'unaudited faint-token call sites').toEqual([]);
+  });
+
+  it('rail islands declare scrollbar-color so they do not inherit the pane’s --fg-faint', () => {
+    const nav = readFileSync(join(HERE, 'components', 'NavTree.css'), 'utf8');
+    const mob = readFileSync(join(HERE, 'components', 'MobileNav.css'), 'utf8');
+    expect(nav).toMatch(/\.sidenav\s*\{[^}]*scrollbar-color:\s*var\(--rail-ink-faint\)/);
+    expect(nav).toMatch(
+      /\.navtree\[data-variant="sidebar"\]\s*\{[^}]*scrollbar-color:\s*var\(--rail-ink-faint\)/,
+    );
+    expect(mob).toMatch(/\.mobile-chat-list\s*\{[^}]*scrollbar-color:\s*var\(--rail-ink-faint\)/);
+  });
+});
+
+/**
+ * COMPONENT SURFACES, DIFFS, WASHES, FOCUS RINGS AND BADGES CLEAR AA ON EVERY THEME.
+ *
+ * Catches the classes of theme defect a token-pair sweep cannot see:
+ *   - undefined custom properties (`--chat-fg-dim`, `--status-warn`, `--pane-bg`,
+ *     `--bg-active`) falling back to dark/light-breaking literals;
+ *   - hardcoded dark-only diff colours (`#7ee787`, `#ffa198`, `#3fb950`) and
+ *     hardcoded `#fff` text on bright dark-theme `--accent`/`--danger` buttons;
+ *   - same-hue background washes (`12–26%`) lowering contrast under their own ink;
+ *   - focus rings painted in `--fg-faint` (< 3:1 on dark themes);
+ *   - placeholders and audited text roles reading under 4.5:1 on their real surface.
+ */
+describe('component surfaces, diffs, washes, focus rings and badges clear AA on every theme', () => {
+  type RGBA = [number, number, number, number];
+  type Ctx = Record<string, string>;
+  const SHEET = STYLES.replace(/\/\*[\s\S]*?\*\//g, '');
+  const readCss = (rel: string) =>
+    readFileSync(join(HERE, rel), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const declsOf = (css: string, sel: string): Ctx => {
+    const out: Ctx = {};
+    for (const m of css.matchAll(/([^{}@]+)\{([^{}]*)\}/g)) {
+      if ((m[1] ?? '').split(',').some((s) => s.trim().replace(/\s+/g, ' ') === sel)) {
+        for (const d of (m[2] ?? '').matchAll(/([\w-]+)\s*:\s*([^;]+);/g))
+          out[d[1] as string] = (d[2] as string).trim();
+      }
+    }
+    return out;
+  };
+  const tokens = (body: string): Ctx => {
+    const out: Ctx = {};
+    for (const d of body.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g))
+      out[d[1] as string] = (d[2] as string).trim();
+    return out;
+  };
+  const ROOT = tokens(SHEET.match(/:root\s*\{([\s\S]*?)\n\}/)?.[1] ?? '');
+  const CHAT_VARS = tokens(
+    readCss('components/ChatPane.css').match(/\.chat-pane\s*\{([\s\S]*?)\n\}/)?.[1] ?? '',
+  );
+  const DRAWER_VARS = tokens(
+    readCss('components/ChatDrawer.css').match(
+      /\.chat-drawer,\s*\n?\.chat-drawer-open\s*\{([\s\S]*?)\n\}/,
+    )?.[1] ?? '',
+  );
+  const hex = (h: string): RGBA => {
+    const x = h.slice(1);
+    const f = x.length <= 4 ? [...x].map((c) => c + c).join('') : x;
+    const n = (i: number) => Number.parseInt(f.slice(i, i + 2), 16);
+    return [n(0), n(2), n(4), f.length === 8 ? n(6) / 255 : 1];
+  };
+  const splitArgs = (s: string) => {
+    const out: string[] = [];
+    let depth = 0;
+    let cur = '';
+    for (const c of s) {
+      if (c === '(') depth++;
+      if (c === ')') depth--;
+      if (c === ',' && depth === 0) {
+        out.push(cur.trim());
+        cur = '';
+      } else cur += c;
+    }
+    out.push(cur.trim());
+    return out;
+  };
+  const resolve = (expr: string, ctx: Ctx, depth = 0): RGBA => {
+    const e = expr.trim();
+    if (depth > 30) throw new Error(`cycle at ${e}`);
+    if (e === 'transparent') return [0, 0, 0, 0];
+    if (e.startsWith('#')) return hex(e);
+    const rgbaM =
+      /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+))?\s*\)$/.exec(e);
+    if (rgbaM)
+      return [
+        Number(rgbaM[1]),
+        Number(rgbaM[2]),
+        Number(rgbaM[3]),
+        rgbaM[4] !== undefined ? Number(rgbaM[4]) : 1,
+      ];
+    const v = /^var\((--[\w-]+)\s*(?:,\s*(.+))?\)$/.exec(e);
+    if (v) {
+      const val = ctx[v[1] as string];
+      if (val !== undefined) return resolve(val, ctx, depth + 1);
+      if (v[2]) return resolve(v[2], ctx, depth + 1);
+      throw new Error(`unset ${v[1]}`);
+    }
+    const m = /^color-mix\(in srgb,\s*(.+)\)$/.exec(e);
+    if (m) {
+      const [a, b] = splitArgs(m[1] as string).map((p) => {
+        const pm = /^(.*?)\s+([\d.]+)%$/.exec(p);
+        if (pm) return { c: pm[1] as string, p: Number(pm[2]) / 100 };
+        const vm = /^(.*?)\s+(var\([^)]+\))$/.exec(p);
+        if (vm) {
+          const pctStr =
+            ctx[/^var\((--[\w-]+)/.exec(vm[2] as string)?.[1] ?? ''] ??
+            /,\s*([\d.]+%)\)$/.exec(vm[2] as string)?.[1];
+          return { c: vm[1] as string, p: Number.parseFloat(pctStr ?? '50') / 100 };
+        }
+        return { c: p, p: Number.NaN };
+      }) as [{ c: string; p: number }, { c: string; p: number }];
+      const pa = Number.isNaN(a.p) ? 1 - b.p : a.p;
+      const ca = resolve(a.c, ctx, depth + 1);
+      const cb = resolve(b.c, ctx, depth + 1);
+      const al = ca[3] * pa + cb[3] * (1 - pa);
+      if (al === 0) return [0, 0, 0, 0];
+      const ch = (i: number) => (ca[i]! * ca[3] * pa + cb[i]! * cb[3] * (1 - pa)) / al;
+      return [ch(0), ch(1), ch(2), al];
+    }
+    throw new Error(`cannot resolve ${e}`);
+  };
+  const over = (t: RGBA, u: RGBA): RGBA => [
+    t[0] * t[3] + u[0] * (1 - t[3]),
+    t[1] * t[3] + u[1] * (1 - t[3]),
+    t[2] * t[3] + u[2] * (1 - t[3]),
+    1,
+  ];
+  const lum = (c: RGBA) =>
+    c
+      .slice(0, 3)
+      .map((x) => x / 255)
+      .map((s) => (s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4))
+      .reduce((a, x, i) => a + x * [0.2126, 0.7152, 0.0722][i]!, 0);
+  const ratio = (a: RGBA, b: RGBA) => {
+    const [x, y] = [lum(a), lum(b)];
+    return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+  };
+  const ctxOf = (theme: string): Ctx => ({
+    ...ROOT,
+    ...tokens(block(theme)),
+    ...CHAT_VARS,
+    ...DRAWER_VARS,
+  });
+
+  it('uses no undefined surface or ink custom properties in ActionCard, ChatDrawer, ShellPaneBody or UrlPane', () => {
+    expect(readCss('components/ActionCard.css')).not.toContain('--chat-fg-dim');
+    expect(readCss('components/ChatDrawer.css')).not.toMatch(/--status-warn|--warning/);
+    expect(readCss('components/ShellPaneBody.css')).not.toContain('--pane-bg');
+    expect(readCss('components/UrlPane.css')).not.toMatch(/--pane-bg|--bg-active/);
+  });
+
+  type Check = {
+    name: string;
+    file: string;
+    sel: string;
+    /** Base selector whose vars/background apply underneath `sel`. */
+    parentSel?: string;
+    /** Ground token when `sel` paints no opaque background of its own. */
+    ground: string;
+    /** Property to read the ink from (`color` by default; `outline` extracts last token). */
+    prop?: 'color' | 'outline';
+    /** Whether to composite `background` of `sel` over `ground`. */
+    useBg?: boolean;
+    /** Bar: 4.5 for text, 3 for focus rings / non-text indicators. */
+    bar: number;
+  };
+
+  const CHECKS: Check[] = [
+    // Audited placeholders & text roles moved off --fg-faint
+    {
+      name: 'composer placeholder',
+      file: 'components/ChatDraft.css',
+      sel: '.chat-draft.is-empty::before',
+      ground: 'var(--bg-elev)',
+      bar: 4.5,
+    },
+    {
+      name: '⌘K placeholder',
+      file: 'components/CommandPalette.css',
+      sel: '.cmdk-input::placeholder',
+      ground: 'var(--bg-elev)',
+      bar: 4.5,
+    },
+    {
+      name: 'mobile input placeholder',
+      file: 'components/MobileInputBar.css',
+      sel: '.mobile-input-editable.is-empty::before',
+      ground: 'var(--bg-elev)',
+      bar: 4.5,
+    },
+    {
+      name: 'doc placeholder',
+      file: 'pages/DocView.css',
+      sel: '.doc-text-block::placeholder',
+      ground: 'var(--bg)',
+      bar: 4.5,
+    },
+    {
+      name: 'hosted URL',
+      file: 'pages/HostedView.css',
+      sel: '.hosted-row-mono',
+      ground: 'var(--bg-elev)',
+      bar: 4.5,
+    },
+    {
+      name: 'hosted public note',
+      file: 'pages/HostedView.css',
+      sel: '.hosted-section-note-public',
+      ground: 'var(--bg)',
+      bar: 4.5,
+    },
+    {
+      name: 'navsearch subtitle',
+      file: 'components/NavSearch.css',
+      sel: '.navsearch-row-sub',
+      ground: 'var(--bg-elev)',
+      bar: 4.5,
+    },
+    {
+      name: 'chat empty state',
+      file: 'components/ChatPane.css',
+      sel: '.chat-empty',
+      ground: 'var(--bg)',
+      bar: 4.5,
+    },
+    {
+      name: 'chat thinking',
+      file: 'components/ChatPane.css',
+      sel: '.chat-thinking',
+      ground: 'var(--bg)',
+      bar: 4.5,
+    },
+    {
+      name: 'chat diff ctx',
+      file: 'components/ChatPane.css',
+      sel: '.chat-diff-line.ctx',
+      ground: 'var(--bg)',
+      bar: 4.5,
+    },
+    {
+      name: 'drawer term',
+      file: 'components/ChatDrawer.css',
+      sel: '.chat-drawer__term',
+      ground: 'var(--bg-elev)',
+      bar: 4.5,
+    },
+    {
+      name: 'drawer term (soon)',
+      file: 'components/ChatDrawer.css',
+      sel: '.chat-drawer__term[data-state="soon"]',
+      ground: 'var(--bg-elev)',
+      bar: 4.5,
+    },
+    {
+      name: 'cards archive note',
+      file: 'pages/CardsView.css',
+      sel: '.cards-archive-note',
+      ground: 'var(--bg)',
+      bar: 4.5,
+    },
+    {
+      name: 'empty tab close button',
+      file: 'pages/tab.css',
+      sel: '.workspace-empty-close',
+      ground: 'var(--bg)',
+      bar: 4.5,
+    },
+    {
+      name: 'shell web blocked',
+      file: 'components/ShellPaneBody.css',
+      sel: '.shell-pane-web-blocked',
+      ground: 'var(--bg)',
+      bar: 4.5,
+    },
+    {
+      name: 'url pane empty hint',
+      file: 'components/UrlPane.css',
+      sel: '.url-pane-empty-hint',
+      ground: 'var(--bg)',
+      bar: 4.5,
+    },
+    // Focus rings moved off --fg-faint (owe 3:1)
+    {
+      name: 'external-open toast action focus',
+      file: 'components/ExternalOpenToasts.css',
+      sel: '.external-open-toast-action:focus-visible',
+      ground: 'var(--bg-elev)',
+      prop: 'outline',
+      bar: 3,
+    },
+    {
+      name: 'external-open toast dismiss focus',
+      file: 'components/ExternalOpenToasts.css',
+      sel: '.external-open-toast-dismiss:focus-visible',
+      ground: 'var(--bg-elev)',
+      prop: 'outline',
+      bar: 3,
+    },
+    {
+      name: 'move-undo toast action focus',
+      file: 'components/MoveUndoToast.css',
+      sel: '.move-undo-toast-action:focus-visible',
+      ground: 'var(--bg-elev)',
+      prop: 'outline',
+      bar: 3,
+    },
+    {
+      name: 'notice toast dismiss focus',
+      file: 'components/NoticeToast.css',
+      sel: '.notice-toast-dismiss:focus-visible',
+      ground: 'var(--bg-elev)',
+      prop: 'outline',
+      bar: 3,
+    },
+    // Diffs & tool stats (formerly hardcoded #7ee787 / #ffa198 / #3fb950)
+    {
+      name: 'chat diff add',
+      file: 'components/ChatPane.css',
+      sel: '.chat-diff-line.add',
+      ground: 'var(--bg)',
+      useBg: true,
+      bar: 4.5,
+    },
+    {
+      name: 'chat diff del',
+      file: 'components/ChatPane.css',
+      sel: '.chat-diff-line.del',
+      ground: 'var(--bg)',
+      useBg: true,
+      bar: 4.5,
+    },
+    {
+      name: 'chat toolrow +N',
+      file: 'components/ChatPane.css',
+      sel: '.chat-toolrow-stat .add',
+      ground: 'var(--bg)',
+      bar: 4.5,
+    },
+    // Same-hue washes under their own ink
+    {
+      name: 'hosted chip running',
+      file: 'pages/HostedView.css',
+      sel: '.hosted-chip[data-state="running"]',
+      ground: 'var(--bg-elev)',
+      useBg: true,
+      bar: 4.5,
+    },
+    {
+      name: 'hosted chip gave_up',
+      file: 'pages/HostedView.css',
+      sel: '.hosted-chip[data-state="gave_up"]',
+      ground: 'var(--bg-elev)',
+      useBg: true,
+      bar: 4.5,
+    },
+    {
+      name: 'hosted chip public',
+      file: 'pages/HostedView.css',
+      sel: '.hosted-chip[data-state="public"]',
+      ground: 'var(--bg-elev)',
+      useBg: true,
+      bar: 4.5,
+    },
+    {
+      name: 'pane-web available',
+      file: 'components/PaneWebSwitch.css',
+      sel: '.pane-web-switch-main.is-available',
+      ground: 'var(--bg-chrome)',
+      useBg: true,
+      bar: 4.5,
+    },
+    {
+      name: 'pane-web available hover',
+      file: 'components/PaneWebSwitch.css',
+      sel: '.pane-web-switch-main.is-available:hover',
+      ground: 'var(--bg-chrome)',
+      useBg: true,
+      bar: 4.5,
+    },
+    {
+      name: 'pane-web badge',
+      file: 'components/PaneWebSwitch.css',
+      sel: '.pane-web-switch-badge',
+      ground: 'var(--bg-elev)',
+      useBg: true,
+      bar: 4.5,
+    },
+    {
+      name: 'browser modal wheel yours',
+      file: 'components/BrowserModal.css',
+      sel: '.browser-modal__wheel[data-yours="true"]',
+      ground: 'var(--bg-elev)',
+      useBg: true,
+      bar: 4.5,
+    },
+    {
+      name: 'chat host seg hover',
+      file: 'components/ChatPane.css',
+      sel: '.chat-status-seg.-host:hover',
+      ground: 'var(--bg-elev)',
+      useBg: true,
+      bar: 4.5,
+    },
+    {
+      name: 'chat session action hover',
+      file: 'components/ChatPane.css',
+      sel: '.chat-session-item.-action:hover:not(:disabled)',
+      ground: 'var(--bg-elev)',
+      useBg: true,
+      bar: 4.5,
+    },
+    {
+      name: 'chat folder nocontext',
+      file: 'components/ChatPane.css',
+      sel: '.chat-folder-nocontext',
+      ground: 'var(--bg-elev)',
+      useBg: true,
+      bar: 4.5,
+    },
+    {
+      name: 'chat convert refusal',
+      file: 'components/ChatPane.css',
+      sel: '.chat-convert-refusal',
+      ground: 'var(--bg)',
+      useBg: true,
+      bar: 4.5,
+    },
+    {
+      name: 'chat launch model pressed',
+      file: 'components/ChatPane.css',
+      sel: '.chat-launch-model[aria-pressed="true"]',
+      ground: 'var(--bg-elev)',
+      useBg: true,
+      bar: 4.5,
+    },
+    {
+      name: 'mobile input danger key',
+      file: 'components/MobileInputBar.css',
+      sel: '.mobile-input-key-danger',
+      ground: 'var(--bg-elev)',
+      bar: 4.5,
+    },
+    // Filled danger / accent / waiting buttons & badges (formerly hardcoded #fff)
+    {
+      name: 'review live button',
+      file: 'components/ReviewControl.css',
+      sel: '.review-btn.is-live',
+      ground: 'var(--bg-elev)',
+      useBg: true,
+      bar: 4.5,
+    },
+    {
+      name: 'review stop button',
+      file: 'components/ReviewControl.css',
+      sel: '.review-stop',
+      ground: 'var(--bg-elev)',
+      useBg: true,
+      bar: 4.5,
+    },
+    {
+      name: 'review send button',
+      file: 'components/ReviewControl.css',
+      sel: '.review-send',
+      ground: 'var(--bg-elev)',
+      useBg: true,
+      bar: 4.5,
+    },
+    {
+      name: 'voice bar stop button',
+      file: 'components/VoiceControl.css',
+      sel: '.voice-bar-stop',
+      ground: 'var(--bg-elev)',
+      useBg: true,
+      bar: 4.5,
+    },
+    {
+      name: 'mobile tab unread badge',
+      file: 'components/MobileNav.css',
+      sel: '.mcl-tab-badge',
+      ground: 'var(--bg-elev)',
+      useBg: true,
+      bar: 4.5,
+    },
+    {
+      name: 'rail unread count badge',
+      file: 'components/RailViews.css',
+      sel: '.navtree .navtree-ws-count.rail-ws-unread',
+      ground: 'var(--rail-surface)',
+      useBg: true,
+      bar: 4.5,
+    },
+    {
+      name: 'browser card waiting action',
+      file: 'components/BrowserCard.css',
+      sel: '.browser-card--waiting .browser-card__action',
+      parentSel: '.browser-card',
+      ground: 'var(--bg-chrome)',
+      useBg: true,
+      bar: 4.5,
+    },
+    // ActionCard states (formerly hardcoded pastels)
+    {
+      name: 'action card detail',
+      file: 'components/ActionCard.css',
+      sel: '.action-card__detail',
+      parentSel: '.action-card',
+      ground: 'var(--bg-chrome)',
+      bar: 4.5,
+    },
+  ];
+
+  const sheetCache = new Map<string, string>();
+  const getSheet = (file: string) => {
+    let s = sheetCache.get(file);
+    if (s === undefined) {
+      s = readCss(file);
+      sheetCache.set(file, s);
+    }
+    return s;
+  };
+
+  it.each(
+    THEMES.flatMap((t) => CHECKS.map((c) => [`${t.value} · ${c.name}`, t.value, c] as const)),
+  )('%s', (_label, theme, c) => {
+    const css = getSheet(c.file);
+    const rule = declsOf(css, c.sel);
+    const parent = c.parentSel ? declsOf(css, c.parentSel) : {};
+    const ctx: Ctx = { ...ctxOf(theme) };
+    for (const [k, v] of Object.entries(parent)) if (k.startsWith('--')) ctx[k] = v;
+    for (const [k, v] of Object.entries(rule)) if (k.startsWith('--')) ctx[k] = v;
+    let ground = resolve(c.ground, ctx);
+    if (c.useBg) {
+      const bgExpr = rule.background ?? rule['background-color'];
+      expect(bgExpr, `${c.sel} declares no background`).toBeTruthy();
+      ground = over(resolve(bgExpr as string, ctx), ground);
+    }
+    let inkExpr: string | undefined;
+    if (c.prop === 'outline') {
+      const out = rule.outline ?? '';
+      inkExpr = out.replace(/^\S+\s+\S+\s+/, '').trim();
+    } else {
+      inkExpr = rule.color;
+    }
+    expect(inkExpr, `${c.sel} declares no ${c.prop ?? 'color'}`).toBeTruthy();
+    const fg = resolve(inkExpr as string, ctx);
+    const opacity = Number(rule.opacity ?? 1);
+    const seen = over([fg[0], fg[1], fg[2], fg[3] * opacity], ground);
+    expect(ratio(seen, ground), `${inkExpr} on ${c.ground}`).toBeGreaterThanOrEqual(c.bar);
+  });
+
+  it.each(
+    THEMES.flatMap((t) =>
+      (['sent', 'pending', 'declined', 'failed'] as const).map(
+        (st) => [`${t.value} · action-card state ${st}`, t.value, st] as const,
+      ),
+    ),
+  )('%s clears 4.5:1', (_label, theme, st) => {
+    const css = getSheet('components/ActionCard.css');
+    const base = declsOf(css, '.action-card');
+    const state = st === 'sent' ? {} : declsOf(css, `.action-card[data-state="${st}"]`);
+    const label = declsOf(css, '.action-card__state');
+    const ctx: Ctx = { ...ctxOf(theme) };
+    for (const [k, v] of Object.entries({ ...base, ...state })) if (k.startsWith('--')) ctx[k] = v;
+    let ground = resolve('var(--chat-panel)', ctx);
+    if (state.background) ground = over(resolve(state.background, ctx), ground);
+    const ink = resolve(label.color as string, ctx);
+    expect(ratio(ink, ground)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it.each(
+    THEMES.flatMap((t) =>
+      (['note', 'started', 'done', 'delivered', 'awaiting', 'failed'] as const).map(
+        (st) => [`${t.value} · mention-card state ${st}`, t.value, st] as const,
+      ),
+    ),
+  )('%s clears 4.5:1', (_label, theme, st) => {
+    const css = getSheet('components/ChatMentionPicker.css');
+    const base = declsOf(css, '.chat-mention-card-state');
+    const state = declsOf(css, `.chat-mention-card-state[data-state="${st}"]`);
+    const ctx: Ctx = { ...ctxOf(theme) };
+    for (const [k, v] of Object.entries({ ...base, ...state })) if (k.startsWith('--')) ctx[k] = v;
+    const elev = resolve('var(--chat-elev)', ctx);
+    const plate = over(resolve(ctx['--state-plate'] as string, ctx), elev);
+    const ink = resolve(ctx['--state-ink'] as string, ctx);
+    expect(ratio(ink, plate)).toBeGreaterThanOrEqual(4.5);
+  });
 });

@@ -313,7 +313,7 @@ describe('gap 1 — the state chip clears the row’s right edge', () => {
   // block's border-radius and reads as touching it. Every row kind that draws
   // a chip has to clear it, and by the same amount, or the chips stop sharing
   // a column.
-  const KINDS = ['.navtree-tab-row', '.navtree-ws-row', '.navtree-pane-row-wrap'];
+  const KINDS = ['.navtree-tab-row', '.navtree-ws-row'];
 
   it('every row kind insets its tail by one step of AIR — except the one that cannot', () => {
     for (const [name, t] of RAIL) {
@@ -334,19 +334,6 @@ describe('gap 1 — the state chip clears the row’s right edge', () => {
         expect(paddingRight(kind, t)).toBeGreaterThanOrEqual(12);
       }
     }
-  });
-
-  it('…and the sheet’s pane row still pays it', () => {
-    // The workspace-picker row and the pane row are still built from this
-    // scale; only the CHAT row left it, and now the rail's workspace header.
-    const air = resolve(SHEET['--nt-air'] as string, SHEET);
-    expect(paddingRight('.navtree-pane-row-wrap', SHEET)).toBe(air);
-  });
-  it('the pane row’s inset is on the WRAP, which is the box that paints the block', () => {
-    // On the list it was outside the accent block and bought the block nothing.
-    expect(ruleBody(NAV_CSS, '.navtree-pane-row-wrap')).toContain('padding-right: var(--nt-air)');
-    const list = ruleBody(NAV_CSS, '.navtree-pane-list');
-    expect(decl(list, 'padding').split(/\s+/)[1]).toBe('0');
   });
 });
 
@@ -430,8 +417,6 @@ describe('gap 3 — a truncated name never crowds the chip', () => {
   const LEADING: [selector: string, row: string | null][] = [
     ['.navtree-tab-row > .navtree-state:not(:empty)', '.navtree-tab-row'],
     ['.navtree-ws-row > .navtree-state:not(:empty)', '.navtree-ws-row'],
-    // The pane wrap is a FLEX row with no gap; the margin is the whole gap.
-    ['.navtree-pane-row-wrap > .navtree-state:not(:empty)', null],
   ];
 
   it('clears the 12px floor on every row kind, in both variants', () => {
@@ -493,11 +478,7 @@ describe('what the pass was NOT allowed to move', () => {
     // than a literal, but the number is frozen.
     // Asserted as a RESOLVED length, not as a spelling: naming it is a
     // readability win, but the thing that must not change is the pixel.
-    for (const arm of [
-      '.navtree-tab-row::before',
-      '.navtree-ws-row::before',
-      '.navtree-pane-row-wrap::before',
-    ]) {
+    for (const arm of ['.navtree-tab-row::before', '.navtree-ws-row::before']) {
       for (const [name, t] of VARIANTS) {
         expect({ arm, name, x: resolve(decl(ruleBody(STATE_CSS, arm), 'left'), t) }).toEqual({
           arm,
@@ -516,24 +497,6 @@ describe('what the pass was NOT allowed to move', () => {
     expect(left).toBe('calc(var(--nt-pad) + var(--nt-indent))');
     expect(resolve(left, BASE)).toBe(16); // rail: 4 + 12
     expect(ruleBody(NAV_CSS, '.navtree-tab-icon::before')).toContain('left: 0');
-  });
-
-  it('the sheet’s pane list keeps its 18px hierarchy step under the chat name', () => {
-    // Derived, because as a literal (64px) it silently shrank to a 6px step the
-    // moment the icon track grew — children reading as siblings.
-    //
-    // The DERIVATION changed with the rail rebuild and the step did not: a chat
-    // name used to start at `pad + disclosure + icon-track`, and now starts at
-    // `lead + emoji + gap`, because the leading disclosure column is gone. Both
-    // expressions are read out of the sheet's own rules here, so the step
-    // cannot drift again the next time either side moves.
-    const listLeft = decl(
-      ruleBody(NAV_CSS, '.navtree[data-variant="sheet"] .navtree-pane-list'),
-      'padding-inline-start',
-    );
-    const paneRowPad = side(decl(ruleBody(NAV_CSS, '.navtree-pane-row'), 'padding'), 'left');
-    const paneLabelLeft = resolve(listLeft, SHEET) + resolve(paneRowPad, SHEET);
-    expect(paneLabelLeft - chatNameLeft()).toBe(18);
   });
 
   it('the RAIL’s row height is the CHIP’s, and every row is the same height', () => {
@@ -624,19 +587,6 @@ describe('what the pass was NOT allowed to move', () => {
     // The row's own scale, not a number of its own: --nt-gutter is the step
     // between two content columns, and the pill is one.
     expect(decl(ruleBody(NAV_CSS, '.navtree-row-pill'), 'margin-left')).toBe('var(--nt-gutter)');
-  });
-
-  it('the rail has ONE disclosure shape, and the glyph is what differs', () => {
-    // Two hierarchies — panes inside a chat, chats under a chat — and they
-    // were both bare carets until one became a counted pill. Leaving the other
-    // a naked chevron made a difference in KIND read as a bug. Same base, two
-    // modifiers; the pane one never takes a state hue, because the row's own
-    // mark one cell along is already saying what the chat is doing.
-    expect(NAV_CSS).toMatch(/\.navtree-pane-pill\b/);
-    expect(NAV_CSS).not.toMatch(/\.navtree-pane-expander\b/);
-    for (const state of ['working', 'ready', 'blocked', 'dead']) {
-      expect(NAV_CSS).not.toMatch(new RegExp(`\\.navtree-pane-pill\\[data-state="${state}"\\]`));
-    }
   });
 
   it('the tick stops 8px short of the name it points at, by arithmetic', () => {

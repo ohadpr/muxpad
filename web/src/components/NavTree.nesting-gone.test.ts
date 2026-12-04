@@ -44,3 +44,49 @@ describe('the child-row machinery is gone from both sides', () => {
     expect(code(TSX)).not.toMatch(/shape=\{[^}]*parent/);
   });
 });
+
+/**
+ * PANE ROWS LEFT WITH THE SPLIT UI (3d44df3e), SO THEIR CSS LEAVES TOO.
+ *
+ * Commit 3d44df3e deleted the sheet's pane list and count pill from NavTree.tsx
+ * ("a tab holds one thing"), leaving twenty rules across NavTree.css,
+ * StateChip.css and StatusMark.css plus a stale selector in AppLayout.tsx — and
+ * tests pinning all of them. None of those classes are rendered anywhere.
+ */
+describe('the pane-row machinery is gone from both sides', () => {
+  const STATE = readFileSync(join(import.meta.dirname, 'StateChip.css'), 'utf8');
+  const STATUS = readFileSync(join(import.meta.dirname, 'StatusMark.css'), 'utf8');
+  const LAYOUT = readFileSync(join(import.meta.dirname, 'AppLayout.tsx'), 'utf8');
+  const DEAD = [
+    'navtree-pane-row',
+    'navtree-pane-row-wrap',
+    'navtree-pane-list',
+    'navtree-pane-label',
+    'navtree-pane-loading',
+    'navtree-pane-error',
+    'navtree-pane-pill',
+  ];
+
+  it('has no dead pane-row rules in NavTree, StateChip or StatusMark stylesheets', () => {
+    for (const [name, src] of [
+      ['NavTree.css', code(CSS)],
+      ['StateChip.css', code(STATE)],
+      ['StatusMark.css', code(STATUS)],
+    ] as const) {
+      for (const cls of DEAD) {
+        expect(src, `${cls} is still in ${name} but never rendered`).not.toContain(cls);
+      }
+    }
+  });
+
+  it('emits or queries none of those classes in NavTree.tsx or AppLayout.tsx', () => {
+    for (const [name, src] of [
+      ['NavTree.tsx', code(TSX)],
+      ['AppLayout.tsx', code(LAYOUT)],
+    ] as const) {
+      for (const cls of DEAD) {
+        expect(src, `${cls} in ${name}`).not.toContain(cls);
+      }
+    }
+  });
+});

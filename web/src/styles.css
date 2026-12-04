@@ -347,7 +347,7 @@
      is 5.51:1 on it today). The seam is the rail cut 32% with its ink,
      ≥2:1 against the rail and ≥2.7:1 against the pane. */
   --rail-seam: #7e8084;
-  --rail-accent: #d0b3ff;
+  --rail-accent: #d4baff;
   --rail-status-ready: #50fa7b;
   --rail-status-working: #f1fa8c;
   --bg: #282a36;
@@ -362,7 +362,7 @@
   --border-strong: #6272a4;
   --xterm-bg: #282a36;
   --xterm-fg: #f8f8f2;
-  --danger: #ff5555;
+  --danger: #ff6666;
   --accent: #bd93f9;
   --accent-fg: #282a36;
   /* Dark ground, and the one the fade was MEASURED on: 0.61 gives 2.49:1 and
@@ -415,7 +415,7 @@
   --rail-hover: #403c57;
   --rail-border: #4d4962;
   --rail-seam: transparent;
-  --rail-accent: #af95ff;
+  --rail-accent: #bca7ff;
   --rail-status-ready: #98bca8;
   /* Saturated amber, not the beige it was (#d0c19f/#d5c19d), which read as a
      near-white on the deep rail. 6.9:1 on --rail-surface. */
@@ -578,7 +578,7 @@
   --rail-hover: #302d3b;
   --rail-border: #3e3b46;
   --rail-seam: transparent;
-  --rail-accent: #b3a3ff;
+  --rail-accent: #b8a9ff;
   --rail-status-ready: #9bc3ae;
   /* Saturated amber, not the beige it was (#d0c19f/#d5c19d), which read as a
      near-white on the deep rail. 6.9:1 on --rail-surface. */
@@ -596,7 +596,7 @@
   --xterm-bg: #fdf6ea;
   --xterm-fg: #0d0d12;
   --danger: #c13451;
-  --accent: #6c53f9;
+  --accent: #6950f1;
   /* Light ground — alucard's ladder, cream being no kinder to a faded glyph
      than white is. */
   --fade-1: 0.7;
@@ -654,7 +654,7 @@
   --bg-chrome: #170c34;
   --bg-tabbar: #0a051e;
   --fg: #ebe5d2;
-  --fg-dim: #a39d8b;
+  --fg-dim: #a5a08e;
   --fg-faint: #6c6856;
   --border: #382670;
   --border-strong: #4d3490;
@@ -762,7 +762,7 @@
      is 5.51:1 on it today). The seam is the rail cut 32% with its ink,
      ≥2:1 against the rail and ≥2.7:1 against the pane. */
   --rail-seam: #58767b;
-  --rail-accent: #ff60db;
+  --rail-accent: #ff7ee2;
   --rail-status-ready: #2bff9a;
   --rail-status-working: #ffb224;
 
@@ -1145,7 +1145,7 @@
      is 5.51:1 on it today). The seam is the rail cut 32% with its ink,
      ≥2:1 against the rail and ≥2.7:1 against the pane. */
   --rail-seam: #5f88b6;
-  --rail-accent: #ffcf6b;
+  --rail-accent: #ffd171;
   --rail-status-ready: #5ddba0;
   --rail-status-working: #ffcf6b;
 
@@ -1308,7 +1308,7 @@
 
   /* The two drums. Fluorescent pink leads because on a riso it is the ink
      that cannot be reproduced any other way; the blue is the second pass. */
-  --accent: #da005d;
+  --accent: #d00059;
   --accent-fg: #fffaf6;
   --danger: #d4002b;
 
@@ -1327,7 +1327,7 @@
   --rail-hover: #2545d6;
   --rail-border: #3f5de0;
   --rail-seam: #2a49cf;
-  --rail-accent: #ff99c7;
+  --rail-accent: #ffaad0;
   --rail-status-ready: #5fe3a1;
   --rail-status-working: #ffd84d;
 
@@ -1505,7 +1505,7 @@
   --border: #121016;
   --border-strong: #121016;
 
-  --accent: #d6006e;
+  --accent: #d3006d;
   --accent-fg: #fffdfa;
   --danger: #d6192c;
 
@@ -1854,14 +1854,9 @@
   box-shadow: 2px 3px 0 var(--fg);
 }
 
-/* An act is a dialog box's line, not a window: square and framed, with the
-   outcome hues taken to the paper's step. The defaults are tuned for a white
-   card and measured under 3:1 as text on this grey. */
+/* An act is a dialog box's line, not a window: square and framed. Outcome hues
+   now come from the theme's own --status-* tokens in ActionCard.css. */
 [data-theme="wokintosh"] .action-card {
-  --a-wait: #8f5a00;
-  --a-sent: #006b0f;
-  --a-failed: #c41a1a;
-  --a-declined: #5b5b78;
   background: var(--bg-elev);
   border-radius: 0;
 }
