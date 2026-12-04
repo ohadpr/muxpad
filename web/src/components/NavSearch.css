@@ -106,21 +106,33 @@
 /* A single dot, no word: see the comment at its render site for why the
    StateChip is deliberately not used here. */
 .navsearch-row-state {
-  width: 6px;
-  height: 6px;
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   background: var(--status-quiet);
 }
+/* ONE SHAPE PER STATE, not one dot in four colours. With only the fill
+   changing, ready (green) and blocked (red) were the same disc to anyone who
+   cannot tell those two apart — and the rail draws them as a disc and a `!`
+   for exactly that reason (StatusMark.css). The family here: ready filled,
+   working a ring, blocked a square, dead a flat bar. Pinned by themes.test.ts,
+   "state marks differ by more than hue". */
 .navsearch-row-state[data-state="working"] {
-  background: var(--status-working);
+  background: transparent;
+  border: 1.5px solid var(--status-working);
 }
 .navsearch-row-state[data-state="blocked"] {
+  border-radius: 1px;
   background: var(--status-blocked);
 }
 .navsearch-row-state[data-state="ready"] {
   background: var(--status-ready);
 }
 .navsearch-row-state[data-state="dead"] {
+  height: 2px;
+  border-radius: 1px;
   background: var(--status-dead);
 }
 

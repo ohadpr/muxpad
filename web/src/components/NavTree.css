@@ -2765,7 +2765,7 @@
   color: var(--danger);
 }
 .navtree-menu-item.-danger:hover {
-  background: color-mix(in srgb, var(--danger) 16%, transparent);
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
 }
 /* ARMED — one click from doing something that cannot be undone. This is the
    whole of what replaced window.confirm, so it has to read as a question and

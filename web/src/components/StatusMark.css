@@ -376,7 +376,7 @@
    like the drum. It replaced a registration mark (a crosshair in a circle),
    which at row size reads as "+" (new) or as a locate target.
    The pink is the accent cut 30% with --fg, which lifts it on the deep rail
-   (raw, #ff4d9d measured 2.96:1 on #1333c4; mixed, ~3.9) and deepens it on
+   (it was #ff4d9d, 2.96:1 raw on #1333c4 and ~3.9 mixed; the rail accent is a paler #ff99c7 now) and deepens it on
    the paper, the same self-correcting move as --armed-fill. */
 [data-theme="riso"]
   :is(

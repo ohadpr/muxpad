@@ -611,6 +611,15 @@ describe('every theme’s tree reads, rail and phone', () => {
     bar: number;
   }[] = [
     { role: 'section header', base: '.navtree-ws-row .navtree-name-text', bar: 4.5 },
+    // A FOLDED workspace that holds the chat you are on names itself in the
+    // ACCENT — on the rail that is --rail-accent, which no other text role
+    // read, so nothing held it: riso's pink on ultramarine measured 2.96:1,
+    // demoscene's magenta 3.82, alucard's violet 4.25.
+    {
+      role: 'section header (folded, holds the open chat)',
+      base: '.navtree-group:not([data-expanded="true"]) > .navtree-ws-row[data-active="true"] .navtree-name-text',
+      bar: 4.5,
+    },
     {
       role: 'chat name (read)',
       base: '.navtree-tab-row',
@@ -931,4 +940,220 @@ describe('every theme’s tree reads, rail and phone', () => {
       Number(decl(NAV, '.navtree-tab-row[data-unread="true"] .navtree-name-text', 'font-weight')),
     ).toBe(600);
   });
+});
+
+/**
+ * THE SEMANTIC INKS READ ON THE SURFACES THEY ARE PAINTED ON.
+ *
+ * The tree sweep above resolves real rules; this one holds the TOKEN PAIRS
+ * every other stylesheet leans on without saying so. `color: var(--danger)` is
+ * the upload-failed line, the doc error, the red menu item; `color:
+ * var(--accent)` is a link, the hosted chip, the host segment. None of those
+ * components chose a background — they sit on --bg, a card on --bg-elev, a
+ * hovered row on --bg-hover — so a theme that picks its danger or accent
+ * against nothing ships a sub-AA error message in every one of them at once.
+ * Measured before this existed: acme's danger 4.18:1 on its own cream and its
+ * accent 4.42, riso's pink 4.41, acme-dark's secondary ink 4.45 on a hovered
+ * row and tokyo-night's rail secondary 4.36 on the rail's hover.
+ *
+ * --fg-faint is deliberately ABSENT: it is the decorative rung (rules, glyphs
+ * held to 3:1), and its text uses are a separate audit, not a token pair.
+ */
+describe('every theme’s semantic inks clear AA where they are painted', () => {
+  const bare = STYLES.replace(/\/\*[\s\S]*?\*\//g, '');
+  const vars = (body: string) => {
+    const out: Record<string, string> = {};
+    for (const d of body.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g))
+      out[d[1] as string] = (d[2] as string).trim();
+    return out;
+  };
+  const ROOT = vars(bare.match(/:root\s*\{([\s\S]*?)\n\}/)?.[1] ?? '');
+  const value = (tok: string, ctx: Record<string, string>, depth = 0): string => {
+    const v = ctx[tok];
+    if (!v || depth > 20) throw new Error(`unset ${tok}`);
+    const ref = /^var\((--[\w-]+)\)$/.exec(v);
+    return ref ? value(ref[1] as string, ctx, depth + 1) : v;
+  };
+  const lum = (hex: string) =>
+    [1, 3, 5]
+      .map((i) => Number.parseInt(hex.slice(i, i + 2), 16) / 255)
+      .map((s) => (s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4))
+      .reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i]!, 0);
+  const ratio = (a: string, b: string) => {
+    const [x, y] = [lum(a), lum(b)];
+    return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+  };
+
+  const DANGER_HOVER_WASH =
+    Number(
+      /\.navtree-menu-item\.-danger:hover\s*\{[^}]*color-mix\(in srgb, var\(--danger\) ([\d.]+)%, transparent\)/.exec(
+        readFileSync(join(HERE, 'components', 'NavTree.css'), 'utf8'),
+      )?.[1] ?? Number.NaN,
+    ) / 100;
+  it('reads the red menu item’s hover wash from NavTree.css', () => {
+    expect(DANGER_HOVER_WASH).toBeGreaterThan(0);
+  });
+
+  /** [ink, ground, bar, wash?]. Text is 4.5; a status mark is a glyph, 3.
+   *  `wash` lays the ink itself over the ground at that strength first. */
+  const PAIRS: [string, string, number, number?][] = [
+    ['--fg', '--bg', 4.5],
+    ['--fg-dim', '--bg', 4.5],
+    ['--fg-dim', '--bg-elev', 4.5],
+    ['--fg-dim', '--bg-hover', 4.5],
+    ['--fg-dim', '--bg-chrome', 4.5],
+    ['--fg-dim', '--bg-tabbar', 4.5],
+    ['--accent', '--bg', 4.5],
+    ['--accent', '--bg-elev', 4.5],
+    ['--accent-fg', '--accent', 4.5],
+    ['--danger', '--bg', 4.5],
+    ['--danger', '--bg-elev', 4.5],
+    // The red menu item's hover is NOT --bg-hover: it washes its own ink at
+    // 16% over the menu's card (NavTree.css, .navtree-menu-item.-danger:hover)
+    // — a ground that moves with the very colour being measured.
+    ['--danger', '--bg-elev', 4.5, DANGER_HOVER_WASH],
+    ['--hit-ink', '--hit-bg', 4.5],
+    ['--rail-ink-dim', '--rail-surface', 4.5],
+    ['--rail-ink-dim', '--rail-hover', 4.5],
+    ['--rail-accent', '--rail-surface', 4.5],
+    ['--status-ready', '--bg', 3],
+    ['--status-working', '--bg', 3],
+    ['--status-blocked', '--bg', 3],
+    ['--status-dead', '--bg', 3],
+    ['--rail-status-ready', '--rail-surface', 3],
+    ['--rail-status-working', '--rail-surface', 3],
+    ['--rail-status-blocked', '--rail-surface', 3],
+    ['--rail-status-dead', '--rail-surface', 3],
+  ];
+
+  const mix = (a: string, b: string, p: number) =>
+    `#${[1, 3, 5]
+      .map((i) =>
+        Math.round(
+          Number.parseInt(a.slice(i, i + 2), 16) * p +
+            Number.parseInt(b.slice(i, i + 2), 16) * (1 - p),
+        )
+          .toString(16)
+          .padStart(2, '0'),
+      )
+      .join('')}`;
+
+  const cases = THEMES.flatMap((t) =>
+    PAIRS.map(
+      ([ink, ground, bar, wash]) =>
+        [
+          `${t.value} · ${ink} on ${wash ? `${ink} ${wash * 100}% over ` : ''}${ground}`,
+          t.value,
+          ink,
+          ground,
+          bar,
+          wash,
+        ] as const,
+    ),
+  );
+
+  it('covers every theme and every pair', () => {
+    expect(cases.length).toBe(THEMES.length * PAIRS.length);
+  });
+
+  it.each(cases)('%s', (_n, theme, ink, ground, bar, wash) => {
+    const ctx = { ...ROOT, ...vars(block(theme)) };
+    const i = value(ink, ctx);
+    let g = value(ground, ctx);
+    expect(i, `${ink} is not a literal hex`).toMatch(/^#[0-9a-f]{6}$/i);
+    expect(g, `${ground} is not a literal hex`).toMatch(/^#[0-9a-f]{6}$/i);
+    if (wash) g = mix(i, g, wash);
+    expect(ratio(i, g), `${i} on ${g}`).toBeGreaterThanOrEqual(bar);
+  });
+});
+
+/**
+ * THE WEIGHT LADDER BELONGS TO NavTree.css, AND NO THEME RESTATES IT.
+ *
+ * The rail's ladder is read < selected < unread (450 · 550 · 600), and a row
+ * that is BOTH selected and unread takes the unread weight — on the rail by
+ * source order (the unread rule sits below the selected one at equal
+ * specificity), on the sheet by an explicit arm. A theme rule on
+ * `[data-theme] .navtree-tab-row[data-active] .navtree-name-text` is one
+ * attribute MORE specific than both, so whatever weight it names wins over
+ * unread outright.
+ *
+ * riso was caught hardcoding 700 there and was "fixed" to 550 — which still
+ * beat the unread arm, so a selected unread chat in riso stayed at 550 while
+ * every other theme showed 600. memphis and wokintosh hardcoded 700 and were
+ * never touched: in both, the chat you are on outweighed the chats that have
+ * something for you. A theme may restyle the lettering; the ladder is not
+ * lettering.
+ */
+describe('no theme restates the tree’s weight ladder', () => {
+  const rules = [...STYLES.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]*)\{([^{}]*)\}/g)].map(
+    (m) => ({ sel: (m[1] ?? '').trim().replace(/\s+/g, ' '), body: m[2] ?? '' }),
+  );
+
+  it('finds themed tree-row rules at all', () => {
+    expect(
+      rules.filter((r) => /\[data-theme=.*\.navtree-tab-row/.test(r.sel)).length,
+    ).toBeGreaterThan(0);
+  });
+
+  it('no [data-theme] rule sets the weight or ink of a chat row’s name', () => {
+    const offenders = rules
+      .filter((r) =>
+        r.sel
+          .split(',')
+          .some(
+            (s) => /\[data-theme=/.test(s) && /\.navtree-tab-row.*\.navtree-name-text\s*$/.test(s),
+          ),
+      )
+      .filter((r) => /(?:^|;|\s)(?:font-weight|color)\s*:/.test(r.body))
+      .map((r) => r.sel);
+    expect(offenders, 'these outrank the unread arm').toEqual([]);
+  });
+});
+
+/**
+ * NO TWO STATES ARE TOLD APART BY HUE ALONE.
+ *
+ * StatusMark.css's rule: the status family differs by FORM (filled · ring ·
+ * glyph), and the hue is the second channel. ⌘K's result rows drew status as a
+ * bare 6px dot whose only per-state declaration was its background, so
+ * `ready` (green) and `blocked` (red) — the classic pair — were the same disc
+ * in two colours: identical to anyone who cannot see red against green, and in
+ * every theme. Each state now has its own shape there, matching the rail's
+ * language: ready filled, working a ring, blocked a square, dead a bar.
+ */
+describe('state marks differ by more than hue', () => {
+  const SEARCH = readFileSync(join(HERE, 'components', 'NavSearch.css'), 'utf8').replace(
+    /\/\*[\s\S]*?\*\//g,
+    '',
+  );
+  /** Every declaration that applies to `sel`, merged in source order. */
+  const merged = (css: string, sel: string) => {
+    const out: Record<string, string> = {};
+    for (const m of css.matchAll(/([^{}]+)\{([^{}]*)\}/g))
+      if ((m[1] ?? '').split(',').some((s) => s.trim() === sel))
+        for (const d of (m[2] ?? '').matchAll(/([\w-]+)\s*:\s*([^;]+);/g))
+          out[d[1] as string] = (d[2] as string).trim();
+    return out;
+  };
+  /** The declarations left once every colour channel is removed. */
+  const form = (decls: Record<string, string>) =>
+    JSON.stringify(
+      Object.entries(decls)
+        .filter(([k]) => !/^(color|background(-color)?|border-color|fill|stroke)$/.test(k))
+        .map(([k, v]) => [k, v.replace(/var\(--status-[\w-]+\)|currentColor/g, 'HUE')])
+        .sort(),
+    );
+
+  const STATES = ['working', 'ready', 'blocked', 'dead'];
+  const base = '.navsearch-row-state';
+
+  it.each(STATES.flatMap((a, i) => STATES.slice(i + 1).map((b) => [a, b] as const)))(
+    '⌘K result dot: %s vs %s',
+    (a, b) => {
+      const at = (s: string) =>
+        form({ ...merged(SEARCH, base), ...merged(SEARCH, `${base}[data-state="${s}"]`) });
+      expect(at(a), `${a} and ${b} share a shape`).not.toBe(at(b));
+    },
+  );
 });

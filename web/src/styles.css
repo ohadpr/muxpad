@@ -288,7 +288,7 @@
      ground and measured under 3:1 here (themes.test.ts, the tree sweep). */
   --rail-status-dead: #9a9aa8;
   --rail-ink: #c0caf5;
-  --rail-ink-dim: #a3acd1;
+  --rail-ink-dim: #a9b1d4;
   --rail-ink-faint: #7b82a0;
   --rail-hover: #404355;
   --rail-border: #484c5f;
@@ -415,7 +415,7 @@
   --rail-hover: #403c57;
   --rail-border: #4d4962;
   --rail-seam: transparent;
-  --rail-accent: #a98cff;
+  --rail-accent: #af95ff;
   --rail-status-ready: #98bca8;
   /* Saturated amber, not the beige it was (#d0c19f/#d5c19d), which read as a
      near-white on the deep rail. 6.9:1 on --rail-surface. */
@@ -595,8 +595,8 @@
   --border-strong: #ddceae;
   --xterm-bg: #fdf6ea;
   --xterm-fg: #0d0d12;
-  --danger: #d83a5b;
-  --accent: #6f55ff;
+  --danger: #c13451;
+  --accent: #6c53f9;
   /* Light ground — alucard's ladder, cream being no kinder to a faded glyph
      than white is. */
   --fade-1: 0.7;
@@ -654,7 +654,7 @@
   --bg-chrome: #170c34;
   --bg-tabbar: #0a051e;
   --fg: #ebe5d2;
-  --fg-dim: #a09a87;
+  --fg-dim: #a39d8b;
   --fg-faint: #6c6856;
   --border: #382670;
   --border-strong: #4d3490;
@@ -762,7 +762,7 @@
      is 5.51:1 on it today). The seam is the rail cut 32% with its ink,
      ≥2:1 against the rail and ≥2.7:1 against the pane. */
   --rail-seam: #58767b;
-  --rail-accent: #ff2fd0;
+  --rail-accent: #ff60db;
   --rail-status-ready: #2bff9a;
   --rail-status-working: #ffb224;
 
@@ -1308,7 +1308,7 @@
 
   /* The two drums. Fluorescent pink leads because on a riso it is the ink
      that cannot be reproduced any other way; the blue is the second pass. */
-  --accent: #e0005f;
+  --accent: #da005d;
   --accent-fg: #fffaf6;
   --danger: #d4002b;
 
@@ -1327,7 +1327,7 @@
   --rail-hover: #2545d6;
   --rail-border: #3f5de0;
   --rail-seam: #2a49cf;
-  --rail-accent: #ff4d9d;
+  --rail-accent: #ff99c7;
   --rail-status-ready: #5fe3a1;
   --rail-status-working: #ffd84d;
 
@@ -1456,22 +1456,12 @@
    ink to step to — this rule put the pane's pale second ink on the rail's own
    ground there and measured 3.07:1. See --band-ink in NavTree.css, which the
    band's own rule uses; this one stops reaching into it. */
-[data-theme="riso"] .navtree-tab-row[data-active="true"] .navtree-name-text {
-  color: var(--fg);
-  /* ── 550: THIS WAS INVERTING THE RAIL'S WEIGHT LADDER ────────────────
-     The rail's ladder is read < selected < unread (450 / 550 / 600), and
-     NavTree.css declares an explicit arm so that a row which is BOTH gets
-     the unread weight — "you are here" is already told by the fill, and the
-     louder signal should be the one you have not dealt with.
-     This override hardcoded 700 for selection, so on riso alone the ladder
-     ran backwards: a selected row outweighed an unread one, and a row that
-     was both was indistinguishable from a row that was merely open. It only
-     stayed invisible while unread WAS 700 and the two happened to tie.
-     Found by measuring the live rail after the ladder stepped down, not by
-     reading the file: this rule lives in styles.css, nowhere near the one
-     it contradicts. */
-  font-weight: 550;
-}
+/* (There was a riso rule here restating the selected name's ink and weight —
+   700, then 550. Both were wrong for the same reason: one attribute more
+   specific than NavTree.css's unread rule, so a selected UNREAD chat stayed at
+   the selection weight in riso alone. NavTree.css already sets exactly this
+   ink and weight; the ladder is not a theme's to restate. themes.test.ts,
+   "no theme restates the tree's weight ladder".) */
 
 @media (prefers-reduced-motion: reduce), (prefers-contrast: more) {
   [data-theme="riso"] .brand,
@@ -1517,7 +1507,7 @@
 
   --accent: #d6006e;
   --accent-fg: #fffdfa;
-  --danger: #e01b2e;
+  --danger: #d6192c;
 
   --rail-surface: #17151d;
 
@@ -1676,10 +1666,10 @@
    the name already goes bold, and the shadow then drew a 3px bar under the
    row as well. Stacked with the band's seam and the section rules a screen
    away, the rail read as "a bit gaudy" — which it was. The chat side keeps
-   every sticker it had. */
-[data-theme="memphis"] .navtree-tab-row[data-active="true"] .navtree-name-text {
-  font-weight: 700;
-}
+   every sticker it had.
+   (The rule that stood here set the selected name to 700, which put the chat
+   you are on ABOVE the unread ones (600) in the ladder — the same inversion
+   riso had. The selected weight is NavTree.css's, 550.) */
 
 /* ─── THE SECTION NAME IS SET LIKE A POSTER, AND THAT IS ALL ───────────────
    Three goes at this. A solid cyan block at -2° was "cool but a bit much" —
@@ -2126,9 +2116,6 @@
 [data-theme="wokintosh"] .navtree-ws-name .navtree-name-text {
   color: var(--fg);
   font-family: var(--chrome-font);
-  font-weight: 700;
-}
-[data-theme="wokintosh"] .navtree-tab-row[data-active="true"] .navtree-name-text {
   font-weight: 700;
 }
 
