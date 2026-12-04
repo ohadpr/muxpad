@@ -3143,6 +3143,16 @@ export function attachWsServer(deps: {
               commands: conn.backgroundCommands,
             });
             if (frame.live === 0 && !conn.turnActive) {
+              // RE-LATCH THE STOP FIRST. `stoppedThisTurn` is consumed at
+              // turn-done, and this hand-back happens later — between turns,
+              // when the last background command finally exits. The question
+              // here is not "was the last turn stopped" but "is a Stop still
+              // the most recent thing the user did on this pane", which is
+              // exactly what these two stamps answer. Both readers below need
+              // it: the bus event the anti-yield gate subscribes to, and the
+              // task hand-back. Stop means stop; a background job finishing is
+              // not permission to carry on.
+              conn.stoppedThisTurn = conn.stoppedAt > conn.lastSendAt;
               emitTurn('done', 0);
               // …and the task that deferred to this work gets its turn back.
               // See handBackTask: no turn-done is coming, so this is the only
