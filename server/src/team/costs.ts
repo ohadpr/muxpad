@@ -88,12 +88,20 @@ function recordUsageTx(
   if (delta <= 0) return 0;
   const row = db
     .prepare(
-      'SELECT t.id AS tab_id, t.owner_id FROM panes p JOIN tabs t ON t.id = p.tab_id WHERE p.id = ?',
+      'SELECT t.id AS tab_id, t.owner_id, COALESCE(t.budget_root, t.id) AS root FROM panes p JOIN tabs t ON t.id = p.tab_id WHERE p.id = ?',
     )
-    .get(input.paneId) as { tab_id: string; owner_id: string | null } | undefined;
+    .get(input.paneId) as { tab_id: string; owner_id: string | null; root: string } | undefined;
   db.prepare(
-    'INSERT INTO usage_events (at, pane_id, tab_id, owner_id, session_id, cost_usd) VALUES (?, ?, ?, ?, ?, ?)',
-  ).run(now, input.paneId, row?.tab_id ?? null, row?.owner_id ?? null, input.session, delta);
+    'INSERT INTO usage_events (at, pane_id, tab_id, owner_id, session_id, cost_usd, budget_root) VALUES (?, ?, ?, ?, ?, ?, ?)',
+  ).run(
+    now,
+    input.paneId,
+    row?.tab_id ?? null,
+    row?.owner_id ?? null,
+    input.session,
+    delta,
+    row?.root ?? null,
+  );
   return delta;
 }
 
@@ -148,13 +156,18 @@ export function spentByTree(db: Database.Database, tabId: string, now = Date.now
     (
       db
         .prepare(
+          // Review R3 (F5): by the tree's DURABLE root, recorded with each
+          // spend — so a deleted parent's spend stays in its tree. Plus, as
+          // before, the live tree's tabs and panes (rows from before the
+          // root was recorded, and panes moved in).
           `${TREE_CTE}
            SELECT SUM(cost_usd) AS s FROM usage_events
-            WHERE (tab_id IN (SELECT id FROM tree)
-                   OR pane_id IN (SELECT id FROM panes WHERE tab_id IN (SELECT id FROM tree)))
-              AND at > ?`,
+            WHERE at > ?
+              AND (budget_root = (SELECT COALESCE(budget_root, id) FROM tabs WHERE id = ?)
+                   OR tab_id IN (SELECT id FROM tree)
+                   OR pane_id IN (SELECT id FROM panes WHERE tab_id IN (SELECT id FROM tree)))`,
         )
-        .get(tabId, tabId, now - WINDOW_MS) as { s: number | null }
+        .get(tabId, tabId, now - WINDOW_MS, tabId) as { s: number | null }
     ).s ?? 0
   );
 }

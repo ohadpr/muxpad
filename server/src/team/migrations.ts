@@ -228,6 +228,39 @@ export const TEAM_MIGRATIONS: TeamMigration[] = [
       db.exec('CREATE INDEX IF NOT EXISTS usage_pane_at ON usage_events(pane_id, at)');
     },
   },
+  {
+    version: 10,
+    // Review R3 (F5): a DURABLE budget identity. Every chat records the root
+    // of its spawn tree when it is created (a trigger, so every creation path
+    // gets it), and every spend records the root it was charged to. The tree's
+    // spend is then "rows with this root", which deleting a parent cannot
+    // shorten — R2 walked `spawned_by` live, and a deleted parent cut the walk.
+    apply: (db) => {
+      if (!hasColumn(db, 'tabs', 'budget_root'))
+        db.exec('ALTER TABLE tabs ADD COLUMN budget_root TEXT');
+      if (!hasColumn(db, 'usage_events', 'budget_root'))
+        db.exec('ALTER TABLE usage_events ADD COLUMN budget_root TEXT');
+      db.exec('CREATE INDEX IF NOT EXISTS usage_root_at ON usage_events(budget_root, at)');
+      db.exec(`CREATE TRIGGER IF NOT EXISTS tabs_budget_root AFTER INSERT ON tabs
+        BEGIN
+          UPDATE tabs SET budget_root = COALESCE(
+            (SELECT COALESCE(p.budget_root, p.id) FROM tabs p WHERE p.id = NEW.spawned_by),
+            NEW.id)
+          WHERE id = NEW.id;
+        END`);
+      // Existing chats: the root of the tree as it stands now.
+      db.exec(`WITH RECURSIVE r(id, root) AS (
+          SELECT id, id FROM tabs
+           WHERE spawned_by IS NULL OR spawned_by NOT IN (SELECT id FROM tabs)
+          UNION SELECT t.id, r.root FROM tabs t JOIN r ON t.spawned_by = r.id
+        )
+        UPDATE tabs SET budget_root = COALESCE((SELECT root FROM r WHERE r.id = tabs.id), id)
+         WHERE budget_root IS NULL`);
+      db.exec(`UPDATE usage_events SET budget_root =
+          (SELECT budget_root FROM tabs WHERE tabs.id = usage_events.tab_id)
+         WHERE budget_root IS NULL AND tab_id IS NOT NULL`);
+    },
+  },
 ];
 
 export function runTeamMigrations(db: Database.Database): void {

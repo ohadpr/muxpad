@@ -286,9 +286,16 @@ describe('C3: the git credential is for a pane that exists, and never cached', (
           privateKey: privateKey.export({ type: 'pkcs1', format: 'pem' }) as string,
         }),
         fetch: (async () =>
-          new Response(JSON.stringify({ token: 'ghs_x', expires_at: '2099-01-01T00:00:00Z' }), {
-            status: 201,
-          })) as typeof fetch,
+          new Response(
+            JSON.stringify({
+              token: 'ghs_x',
+              expires_at: '2099-01-01T00:00:00Z',
+              // GET /repos/trayoai/api, which R3 (F4) resolves first
+              id: 7,
+              full_name: 'trayoai/api',
+            }),
+            { status: 201 },
+          )) as typeof fetch,
       } as never),
     );
     const get = (h: Record<string, string>) =>
