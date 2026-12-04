@@ -49,6 +49,7 @@ import {
   verifyCredential,
 } from './api-auth.js';
 import { readAttachmentForRelay } from './attachment-files.js';
+import { parseBrowserProxyPath } from './browser/BrowserProxy.js';
 import { TaskStore } from './chat/TaskStore.js';
 import { TranscriptTail, identityNormalize, muxpadLocate } from './chat/TranscriptReader.js';
 import { agentPaneHasMessages } from './chat/has-messages.js';
@@ -87,6 +88,7 @@ import { tabLifecycle } from './tab-clock.js';
 import { canActOnPane, canSeePane } from './team/access.js';
 import { runAs } from './team/actor.js';
 import { recordAudit } from './team/audit.js';
+import { browserAccess } from './team/browser-access.js';
 import { capBreachForPane, onSpend, recordUsage } from './team/costs.js';
 import { filterEventFor } from './team/event-filter.js';
 import { type Principal, principalForNodeHeaders, teamAuthConfig } from './team/identity.js';
@@ -2169,10 +2171,22 @@ export function attachWsServer(deps: {
     // is the main reason it lives here rather than on the host's own port.
     if (url.pathname.startsWith('/browser/') && url.pathname.endsWith('/ws')) {
       const target = deps.browserViewerSocket?.(url.pathname);
-      if (!target) {
+      const viewerProfile = parseBrowserProxyPath(url.pathname)?.profile ?? null;
+      // team-muxpad (review R1, V11): someone who may see the owning chat
+      // may WATCH; only someone who may act on it may drive (input frames are
+      // dropped for everyone else).
+      const viewerVerdict = viewerProfile
+        ? browserAccess(deps.db, upgradePrincipal, viewerProfile, true)
+        : 'hidden';
+      const viewerSees =
+        viewerVerdict === 'ok' ||
+        (viewerProfile !== null &&
+          browserAccess(deps.db, upgradePrincipal, viewerProfile, false) === 'ok');
+      if (!target || !viewerSees) {
         refuseUpgrade(socket, 'no such browser');
         return;
       }
+      const viewerDrives = viewerVerdict === 'ok';
       wss.handleUpgrade(req, socket, head, (ws) => {
         // A plain byte pipe in both directions. Nothing here inspects frames:
         // the host already validates every input message, and a second opinion
@@ -2188,7 +2202,7 @@ export function attachWsServer(deps: {
           } catch {}
         };
         upstream.on('open', () => {
-          ws.on('message', (d) => upstream.readyState === 1 && upstream.send(d));
+          ws.on('message', (d) => viewerDrives && upstream.readyState === 1 && upstream.send(d));
         });
         upstream.on('message', (d, isBinary) => {
           if (ws.readyState === 1) ws.send(d, { binary: isBinary });

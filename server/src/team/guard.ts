@@ -111,6 +111,116 @@ function allowed(
   return 'ok';
 }
 
+/**
+ * EVERY /api namespace has a team policy, or a person and an agent are
+ * refused (review R1, L2: the guard used to be default-ALLOW, so a route a
+ * clean upstream merge added was open to everyone until someone noticed).
+ *
+ *   scoped — the URL names a tab/pane/workspace/cron/app: `targetOf` decides;
+ *            collections are filtered by list-filter.ts
+ *   team   — any signed-in person or pane; the handler (or list-filter, or a
+ *            per-route rule below) does its own authorization. Adding a
+ *            namespace HERE is the review step: read the handlers first.
+ *   admin  — install-wide configuration
+ *   a function — per method/path
+ *
+ * The install key (`system`) and solo mode are untouched.
+ */
+type Policy = 'scoped' | 'team' | 'admin';
+type Rule = Policy | ((method: string, rest: string[]) => Policy);
+const isRead = (m: string) => m === 'GET' || m === 'HEAD';
+
+export const API_POLICY: Record<string, Rule> = {
+  tabs: 'scoped',
+  panes: 'scoped',
+  'agent-sessions': 'scoped',
+  workspaces: 'scoped',
+  crons: 'scoped',
+  apps: 'scoped',
+  nodes: 'admin',
+  // team/routes.ts — who am I, the people list, audit (admin-checked inside),
+  // usage (per-viewer), visibility changes (owner-checked inside).
+  me: 'team',
+  users: 'team',
+  team: 'team',
+  audit: 'team',
+  approvals: 'team', // decided only by owner/admin, inside approvals.ts
+  slack: 'team', // pane-attributed; refuses people inside
+  github: 'team', // credential is pane-only inside
+  health: 'team',
+  boot: 'team', // list-filtered
+  events: 'team', // per-subscriber filter (event-filter.ts)
+  cards: 'team', // list-filtered
+  prefs: 'team', // the shared theme; a whitelist of keys
+  presence: 'team',
+  say: 'team',
+  review: 'team',
+  voice: 'team',
+  'agent-launch': 'team',
+  search: 'team', // per-hit filter, routes/search.ts
+  archive: 'team', // per-row filter, routes/search.ts
+  push: 'team', // subscriptions are per person, push-scope.ts
+  browsers: 'team', // per-profile app-owner check inside (browser-access.ts)
+  // Publishing an artifact is anyone's; the install's public base and tunnel
+  // are install configuration.
+  publish: (m, rest) =>
+    !isRead(m) && (rest[0] === 'base' || rest[0] === 'tunnel') ? 'admin' : 'team',
+  // Link-frame probing is harmless; asking browsers to open a URL is checked
+  // against the named chat in the route rule below.
+  open: 'team',
+};
+
+function policyFor(path: string, method: string): Policy | null {
+  const parts = path.split('/').filter(Boolean);
+  if (parts[0] !== 'api') return 'team';
+  const ns = parts[1];
+  if (!ns) return 'team';
+  const rule = API_POLICY[ns];
+  if (!rule) return null;
+  return typeof rule === 'function' ? rule(method, parts.slice(2)) : rule;
+}
+
+const refusedOnce = new Set<string>();
+
+/** Reorders write a SHARED position on every listed row: each must be the
+ *  caller's to change (review R1, V18), checked before anything is written. */
+async function reorderRefused(
+  db: Database.Database,
+  p: Principal,
+  path: string,
+  req: { json: () => Promise<unknown> },
+): Promise<boolean> {
+  const kind =
+    path === '/api/tabs/reorder' ? 'tab' : path === '/api/workspaces/reorder' ? 'workspace' : null;
+  if (!kind) return false;
+  const body = (await req.json().catch(() => null)) as { ids?: unknown } | null;
+  const ids = Array.isArray(body?.ids)
+    ? body.ids.filter((x): x is string => typeof x === 'string')
+    : [];
+  return ids.some((id) =>
+    kind === 'tab' ? !canActOnTab(db, p, id) : !canActOnWorkspace(db, p, id),
+  );
+}
+
+/** `POST /api/open/external` pops a toast in the browsers watching the named
+ *  chat: in team mode it must name one, and it must be the caller's. */
+async function openRefused(
+  db: Database.Database,
+  p: Principal,
+  path: string,
+  req: { json: () => Promise<unknown> },
+): Promise<boolean> {
+  if (path !== '/api/open/external') return false;
+  const body = (await req.json().catch(() => null)) as {
+    tab_id?: unknown;
+    pane_id?: unknown;
+  } | null;
+  const tab = typeof body?.tab_id === 'string' ? body.tab_id : null;
+  const pane = typeof body?.pane_id === 'string' ? body.pane_id : null;
+  if (!tab && !pane) return !isAdmin(p);
+  return (!!tab && !canActOnTab(db, p, tab)) || (!!pane && !canActOnPane(db, p, pane));
+}
+
 export function teamGuard(deps: { db: Database.Database }): MiddlewareHandler {
   return async (c, next) => {
     const p = principalOf(c);
@@ -118,9 +228,35 @@ export function teamGuard(deps: { db: Database.Database }): MiddlewareHandler {
     // short-circuit anyway so upstream behaviour costs nothing.
     if (!p || p.kind === 'system') return next();
     const path = new URL(c.req.url).pathname;
+    const method = c.req.method;
+    const policy = policyFor(path, method);
+    if (policy === null) {
+      const ns = path.split('/')[2] ?? '';
+      if (!refusedOnce.has(ns)) {
+        refusedOnce.add(ns);
+        console.warn(`[team] /api/${ns} has no team policy (guard.ts API_POLICY): refused`);
+      }
+      return c.json(
+        { error: { code: 'forbidden', message: 'this route has no team policy yet' } },
+        403,
+      );
+    }
+    if (policy === 'admin' && !isAdmin(p)) {
+      return c.json({ error: { code: 'forbidden', message: 'admins only' } }, 403);
+    }
+    if (method === 'POST' && !isAdmin(p)) {
+      if (
+        (await reorderRefused(deps.db, p, path, c.req)) ||
+        (await openRefused(deps.db, p, path, c.req))
+      ) {
+        return c.json(
+          { error: { code: 'forbidden', message: 'only the owner (or an admin) can change this' } },
+          403,
+        );
+      }
+    }
     const t = targetOf(path);
     if (!t) return next();
-    const method = c.req.method;
     const write = method !== 'GET' && method !== 'HEAD' && !VIEWER_ACTIONS.test(path);
     const verdict = allowed(deps.db, p, t, write);
     if (verdict === 'hidden') {

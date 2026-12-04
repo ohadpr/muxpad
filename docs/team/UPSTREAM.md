@@ -28,6 +28,7 @@ git merge --no-ff --no-commit upstream/main
 | Owner-specific text: names, his machine/tailnet, `@Investing`-style examples, "the owner's words" | Don't take it into injected instructions or user-facing UI; neutral wording. Upstream code COMMENTS are left alone. |
 | `server.ts` middleware order | Keep: `teamAuth` → `auditMutations` → `teamGuard` → team routes → … `jsonCache` → `teamListFilter` → `publishAttribution`. |
 | Store `create` methods, row mappers | Keep `stampNewRow` / `ownerFields` (owner_id, visibility). |
+| A new `/api/<namespace>` | **Refused to people and agents until it has a policy** (review R1: the guard is default-deny). Read the handlers, then add the namespace to `API_POLICY` in `team/guard.ts` as `scoped`, `team` (the handler authorizes) or `admin`. `team/guard-r1.test.ts` fails while any mounted namespace lacks one. |
 | New routes under `/api/tabs|panes|workspaces|crons|apps/:id/...` | The guard covers them by URL. If the new segment is not an id (like `/api/tabs/unread`), add it to `NOT_AN_ID` in `team/guard.ts`. If it MUTATES a row and should be on record, add it to `RULES` in `team/audit-hooks.ts`. |
 | New list endpoints | `teamListFilter` drops rows by shape (`id+slug+layout` tab, `tab_id`, `pane_id`, `workspace_id`). Check that the new JSON uses those keys. |
 | New EVENT types (`MuxpadEventSchema` in shared) | Add a case to `team/event-filter.ts`. The default passes the event through, so a new tab-scoped event leaks unless it gets a case. |

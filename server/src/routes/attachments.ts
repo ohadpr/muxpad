@@ -15,6 +15,8 @@ import { Hono } from 'hono';
 import { ulid } from 'ulid';
 import { attachmentNameProblem } from '../attachment-files.js';
 import { PaneStore } from '../store/PaneStore.js';
+import { attachmentAccess } from '../team/attachment-access.js';
+import { principalOf } from '../team/identity.js';
 
 export function attachmentsRoutes(deps: {
   db: Database.Database;
@@ -176,13 +178,20 @@ export function attachmentsRoutes(deps: {
     if (problem) return c.json({ error: { code: 'bad_request', message: problem } }, 400);
     const mime = attachmentMime(name) as string;
     const path = join(deps.dataDir, 'attachments', name);
+    // team-muxpad (review R1, V12): the bytes belong to the chat that holds
+    // them, decided NOW — not when the link was first shared.
+    const access = attachmentAccess(deps.db, principalOf(c), path, name);
+    if (access === 'hidden')
+      return c.json({ error: { code: 'not_found', message: 'attachment not found' } }, 404);
     let size: number;
     try {
       size = statSync(path).size;
     } catch {
       return c.json({ error: { code: 'not_found', message: 'attachment not found' } }, 404);
     }
-    const cache = 'private, max-age=31536000, immutable';
+    // In team mode access can be revoked, so a browser must ask again.
+    const cache =
+      access === 'revocable' ? 'private, no-cache' : 'private, max-age=31536000, immutable';
     // Served from muxpad's OWN origin, so an active type (e.g. text/html) would
     // execute same-origin script if opened directly — a stored XSS. Images and
     // videos must render inline (<img>/<video src>), so only NON-inline "file"
