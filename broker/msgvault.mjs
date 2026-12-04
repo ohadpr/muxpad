@@ -146,11 +146,30 @@ export const OWNER_DRAFT_ACCOUNT = OWNER_DRAFT_ACCOUNT_FALLBACK;
  * here) — and nothing anywhere checked that they referred to the same
  * mailbox. When they did not, msgvault answered `draft_disabled`, which
  * reads as "drafting is off" and is indistinguishable from the grant never
- * having been added. Measured: the grant was enabled on `source_id = 1`
+ * having been added. Observed: the grant was enabled on `source_id = 1`
  * while the installed broker composed into a hardcoded address, and compose
  * failed for days while `draft-reply` worked — because a reply passes NO
  * destination and inherits the parent message's source, so it rode the
  * grant that existed.
+ *
+ * ── AND THAT IS NOT WHY COMPOSE FAILS. READ THIS BEFORE ACTING ON THE ────
+ *
+ * The paragraph above is a real defect and a real fix, and it is NOT the
+ * cause of compose failing on this archive. It reads like one, and that cost
+ * a night: it was taken as the explanation, the owner was told the limit had
+ * been misdiagnosed, and the measurement that settles it was already written
+ * down one screen away (see `msgvault.draft-compose` in SPEC).
+ *
+ * Re-run by the owner 2026-12-04, locally as the service account, with the
+ * grant present and the destination named by the id the grant is keyed by —
+ * i.e. with every confusion in this note removed:
+ *
+ *   [[gmail.drafts]] source_id = 1, enabled = true
+ *   draft-compose --source-id 1 …  →  Error: draft_disabled
+ *
+ * A GMAIL SOURCE CANNOT COMPOSE. It can only draft a REPLY. Fixing the
+ * vocabulary was worth doing and changes nothing about that; compose starts
+ * working when an IMAP source with `[[imap.drafts]]` exists, and not before.
  *
  * So the destination is now the same integer the grant is, when config says
  * one. `--source-id` is exact; `--account` is a match against a display
