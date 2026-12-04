@@ -7,6 +7,7 @@ import { z } from 'zod';
 import type { AppRegistry } from '../apps/AppRegistry.js';
 import type { AppStatusProbe } from '../apps/AppStatus.js';
 import { AppStore } from '../store/AppStore.js';
+import { viewerTabFilter } from '../team/access.js';
 import { classifyUrlHost } from '../url-health.js';
 
 /**
@@ -57,7 +58,7 @@ export function appsRoutes(deps: {
    * returned with a HONEST unknown rather than a fabricated 'running': `state`
    * follows the enabled flag, `pty`/`health` are null. Never invent status.
    */
-  const decorate = async (row: App) => {
+  const decorateRaw = async (row: App) => {
     if (deps.status) return deps.status.status(row);
     return {
       ...row,
@@ -65,6 +66,13 @@ export function appsRoutes(deps: {
       pty: null,
       health: null,
     };
+  };
+  // team-muxpad (review R1, V11): an app made from a private chat does not
+  // name that chat to people who cannot see it.
+  const decorate = async (row: App) => {
+    const out = await decorateRaw(row);
+    const origin = (out as { origin_tab?: string | null }).origin_tab;
+    return origin && !viewerTabFilter(deps.db)(origin) ? { ...out, origin_tab: null } : out;
   };
 
   /**

@@ -175,6 +175,12 @@ export function createAppRegistry(deps: AppRegistryDeps): AppRegistry {
     // up) or a pane the registry has no pointer to.
     const created = deps.db.transaction(() => {
       const tab = tabs.create({ name: app.name, layout: '', workspace_id: workspaceId });
+      // team-muxpad (review R1, V11): the runtime tab is the APP OWNER's —
+      // not whoever pressed start, and not unowned after a background repair —
+      // so its pane's identity and environment are the owner's.
+      deps.db
+        .prepare('UPDATE tabs SET owner_id = (SELECT owner_id FROM apps WHERE id = ?) WHERE id = ?')
+        .run(app.id, tab.id);
       const pane = panes.create({
         tab_id: tab.id,
         shell: defaultShell,
