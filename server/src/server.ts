@@ -2,13 +2,7 @@ import { setSayKey } from '@muxpad/shared';
 import type Database from 'better-sqlite3';
 import { Hono } from 'hono';
 import type { AgentBridge } from './agent-bridge.js';
-import {
-  apiAuth,
-  authMode,
-  initApiAuth,
-  rotateIfBrowserIssued,
-  throttleRefusal,
-} from './api-auth.js';
+import { apiAuth, authMode, initApiAuth, rotateForTeamMode, throttleRefusal } from './api-auth.js';
 import type { AppRegistry } from './apps/AppRegistry.js';
 import type { AppStatusProbe } from './apps/AppStatus.js';
 import type { ArchiveDb } from './archive/ArchiveDb.js';
@@ -304,11 +298,12 @@ export function createApp(deps: AppDeps): Hono {
   // WOULD be refused so the flip can be decided from evidence instead of from
   // this comment.
   initApiAuth(resolved.dataDir);
-  // Review R1: a key that single-user mode handed to a browser as a cookie is
-  // replaced on the first team-mode boot. Scripts re-read the file each call;
-  // runners re-read it on every dial.
-  if (teamAuthConfig().mode === 'proxy' && rotateIfBrowserIssued(resolved.dataDir))
-    console.warn('[team] install key rotated: the previous one had been issued to a browser');
+  // Review R1/R2 (D1): a key that single-user mode (or an upstream build,
+  // which wrote no marker) may have handed to a browser is replaced on the
+  // first team-mode boot, and again after any stint that issued it to one.
+  // Scripts re-read the file each call; runners re-read it on every dial.
+  if (teamAuthConfig().mode === 'proxy' && rotateForTeamMode(resolved.dataDir))
+    console.warn('[team] install key rotated: it was not minted by a team-mode boot');
   // TEAM SIGN-IN (team-muxpad M3). Resolves the caller — a person via the
   // auth proxy, a pane via its key, or the install — for every route below,
   // and in `MUXPAD_AUTH_MODE=proxy` refuses anyone it cannot name. It

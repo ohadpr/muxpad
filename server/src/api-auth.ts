@@ -1,5 +1,5 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { chmodSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { chmodSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { MiddlewareHandler } from 'hono';
 
@@ -107,6 +107,47 @@ export function rotateIfBrowserIssued(dataDir: string): boolean {
   secret = fresh;
   try {
     unlinkSync(marker);
+  } catch {
+    /* rotated either way */
+  }
+  return true;
+}
+
+/** Marker: this key was minted (or re-minted) by a team-mode boot. */
+const TEAM_ADOPTED = 'api-secret.team-adopted';
+
+/**
+ * Review R2 (D1/F7): on a team-mode boot, rotate the install key unless THIS
+ * key is one a team boot minted and no browser has held it since. Upstream
+ * builds handed the key to browsers without ever writing the browser-issued
+ * marker, so "no marker" proves nothing about a key that predates team mode.
+ * Throws if the rotation cannot be completed: serving on an inherited key is
+ * worse than not starting.
+ */
+export function rotateForTeamMode(dataDir: string): boolean {
+  const adopted = join(dataDir, TEAM_ADOPTED);
+  const current = (() => {
+    try {
+      return readFileSync(join(dataDir, FILE), 'utf8').trim();
+    } catch {
+      return '';
+    }
+  })();
+  const fingerprint = (k: string) => createHash('sha256').update(k).digest('hex');
+  let recorded = '';
+  try {
+    recorded = readFileSync(adopted, 'utf8').trim();
+  } catch {
+    /* never adopted */
+  }
+  const issued = existsSync(join(dataDir, BROWSER_ISSUED));
+  if (!issued && current && recorded === fingerprint(current)) return false;
+  const fresh = randomBytes(32).toString('hex');
+  writeFileSync(join(dataDir, FILE), `${fresh}\n`, { mode: 0o600 });
+  writeFileSync(adopted, `${fingerprint(fresh)}\n`, { mode: 0o600 });
+  secret = fresh;
+  try {
+    unlinkSync(join(dataDir, BROWSER_ISSUED));
   } catch {
     /* rotated either way */
   }
