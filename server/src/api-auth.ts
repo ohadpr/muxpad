@@ -251,7 +251,18 @@ export const COOKIE_NAME = 'muxpad_key';
  *     Chrome session holding the user's logged-in cookie jar — the single
  *     worst thing on the list to have left open.
  */
-export function isExempt(path: string): boolean {
+export function isExempt(rawPath: string): boolean {
+  // team-muxpad (review R2): decide on the path the ROUTER will see. Hono
+  // decodes before routing, so `/%61pi/…` is `/api/…` — never "static".
+  let path = rawPath;
+  if (path.includes('%')) {
+    try {
+      path = decodeURIComponent(path);
+    } catch {
+      return false;
+    }
+  }
+  path = path.replace(/^\/{2,}/, '/');
   if (path === '/api/health') return true;
   if (
     path.startsWith('/api/') ||

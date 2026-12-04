@@ -272,8 +272,34 @@ export function setPrincipal(req: Request, p: Principal | null): void {
  * shell can know who loaded it) and refuses non-exempt requests with no
  * principal. In `off` mode nothing is ever refused.
  */
+/**
+ * ONE PATH, ONE MEANING (review R2, critical). The guard, the audit hooks and
+ * the exemptions read the URL's serialized path; Hono routes on a DECODED
+ * one and decodes params again. `/%61pi/tabs` was "static, exempt" to the
+ * former and `/api/tabs` to the latter; `/api/tabs/%30…` named no row to the
+ * guard (allowed, so the handler can 404) and a real one to the handler. In
+ * team mode a percent-escape anywhere in an API, browser or socket path is
+ * refused outright — no legitimate client sends one there (ids, slugs, cron
+ * names and profiles are all plain ASCII).
+ */
+export function ambiguousPath(rawPath: string): boolean {
+  if (!rawPath.includes('%')) return false;
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(rawPath);
+  } catch {
+    return true;
+  }
+  return /^\/+(api|browser|ws)(\/|$)/i.test(decoded) || /^\/+(api|browser|ws)(\/|$)/i.test(rawPath);
+}
+
 export function teamAuth(deps: { db: Database.Database }): MiddlewareHandler {
   return async (c, next) => {
+    if (teamAuthConfig().mode !== 'off' && ambiguousPath(new URL(c.req.url).pathname))
+      return c.json(
+        { error: { code: 'bad_request', message: 'percent-encoded API paths are not accepted' } },
+        400,
+      );
     const get: HeaderGet = (n) => c.req.raw.headers.get(n);
     const p = resolvePrincipal(get, { db: deps.db });
     byRequest.set(c.req.raw, p);
