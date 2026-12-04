@@ -5,9 +5,9 @@ import { AgentSessionStore } from '../store/AgentSessionStore.js';
 import { GlobalsStore } from '../store/GlobalsStore.js';
 import { TabStore } from '../store/TabStore.js';
 import { findTranscript, identityNormalize, muxpadLocate } from './TranscriptReader.js';
-import { readTailLines } from './has-messages.js';
 import {
   readTranscriptForPane,
+  readTranscriptWindow,
   transcriptForPane,
   transcriptIsLocal,
 } from './transcript-access.js';
@@ -1049,11 +1049,11 @@ const TIMEOUT_MS = 30_000;
 export function readRecentTurns(
   db: Database.Database,
   paneId: string,
-): { conversation: string; turns: number; said: number } {
+): { conversation: string; turns: number; said: number; complete: boolean } {
   const sessions = new AgentSessionStore(db);
   const sess = sessions.getByPane(paneId);
   const sid = sess?.current_sid;
-  if (!sid) return { conversation: '', turns: 0, said: 0 };
+  if (!sid) return { conversation: '', turns: 0, said: 0, complete: false };
   // ── THROUGH THE CHOKEPOINT ────────────────────────────────────────────
   //
   // This text is fed straight into model prompts — spawn-report, awaiting,
@@ -1065,17 +1065,23 @@ export function readRecentTurns(
   // `elsewhere` yields the empty result, which every caller already handles as
   // "nothing to summarise yet".
   const access = transcriptForPane(db, paneId, sid, sess.assistant);
-  if (access.kind !== 'local') return { conversation: '', turns: 0, said: 0 };
+  if (access.kind !== 'local') return { conversation: '', turns: 0, said: 0, complete: false };
   const path = access.path;
   const narrow = turnsInTail(path, sess.assistant, TAIL_BYTES);
   // THE WINDOW CANNOT ANSWER "DID IT EVER SPEAK". It can only say what is in
   // it, and the caller treats a `said` of zero as an accusation — so when the
-  // cheap read is about to accuse, and only then, read wide enough to be sure.
-  const scan = narrow.said === 0 ? turnsInTail(path, sess.assistant, WIDE_TAIL_BYTES) : narrow;
+  // cheap read is about to accuse and did not cover the whole file, read wide
+  // enough to be sure. `complete` travels out with the result so callers never
+  // mistake a truncated tail (> 4 MiB of tool output) for proven silence.
+  const scan =
+    narrow.said === 0 && !narrow.complete
+      ? turnsInTail(path, sess.assistant, WIDE_TAIL_BYTES)
+      : narrow;
   return {
     conversation: scan.out.join('\n').slice(-MAX_PROMPT_CHARS),
     turns: scan.turns,
     said: scan.said,
+    complete: scan.complete,
   };
 }
 
@@ -1113,7 +1119,7 @@ export function readRecentTurns(
 export async function readRecentTurnsAsync(
   db: Database.Database,
   paneId: string,
-): Promise<{ conversation: string; turns: number; said: number }> {
+): Promise<{ conversation: string; turns: number; said: number; complete: boolean }> {
   const sessions = new AgentSessionStore(db);
   const sess = sessions.getByPane(paneId);
   const narrowRes = await readTranscriptForPane(
@@ -1123,12 +1129,15 @@ export async function readRecentTurnsAsync(
     sess?.assistant,
     { mode: 'tail', maxBytes: TAIL_BYTES },
   );
-  if (narrowRes.kind !== 'lines') return { conversation: '', turns: 0, said: 0 };
+  if (narrowRes.kind !== 'lines') return { conversation: '', turns: 0, said: 0, complete: false };
   const narrow = turnsInLines(narrowRes.lines, narrowRes.assistant);
   let scan = narrow;
+  let complete = narrowRes.complete;
   // Widen only when the narrow window is about to accuse ("said === 0") AND
   // did not already cover the whole file — skipping a redundant 4 MiB hop when
-  // the transcript fits inside 64 KiB.
+  // the transcript fits inside 64 KiB. If the wide read fails (`unavailable`),
+  // `complete` stays `false` so callers never turn a failed wide read into an
+  // accusation that the worker produced no output.
   if (narrow.said === 0 && !narrowRes.complete) {
     const wideRes = await readTranscriptForPane(
       db,
@@ -1139,12 +1148,16 @@ export async function readRecentTurnsAsync(
     );
     if (wideRes.kind === 'lines') {
       scan = turnsInLines(wideRes.lines, wideRes.assistant);
+      complete = wideRes.complete;
+    } else {
+      complete = false;
     }
   }
   return {
     conversation: scan.out.join('\n').slice(-MAX_PROMPT_CHARS),
     turns: scan.turns,
     said: scan.said,
+    complete,
   };
 }
 
@@ -1177,14 +1190,14 @@ function turnsInTail(
   path: string,
   assistant: string,
   maxBytes: number,
-): { out: string[]; turns: number; said: number } {
-  let lines: string[];
+): { out: string[]; turns: number; said: number; complete: boolean } {
+  let win: { lines: string[]; complete: boolean };
   try {
-    lines = readTailLines(path, maxBytes);
+    win = readTranscriptWindow(path, 'tail', maxBytes);
   } catch {
-    return { out: [], turns: 0, said: 0 };
+    return { out: [], turns: 0, said: 0, complete: false };
   }
-  return turnsInLines(lines, assistant);
+  return { ...turnsInLines(win.lines, assistant), complete: win.complete };
 }
 
 /**

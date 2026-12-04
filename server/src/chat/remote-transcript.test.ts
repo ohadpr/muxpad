@@ -349,6 +349,51 @@ describe('every async caller behind the chokepoint lights up for remote panes', 
     expect(got.headline).toBe('Nginx timeout raised on trayo');
   });
 
+  it('spawn-report: does not accuse a remote worker of no output when the wide tail read is unavailable', async () => {
+    const parentTab = new TabStore(db).create({
+      name: 'parent',
+      layout: '',
+      workspace_id: wsId,
+    }).id;
+    const { tabId, paneId } = makeRemotePane({
+      sid: 'rem-wide-fail',
+      assistant: 'codex',
+      spawnedBy: parentTab,
+    });
+    const reader: RemoteTranscriptReader = async (req) => {
+      // Narrow 64 KiB tail has only a trailing user nudge (`said === 0`,
+      // `complete: false`); the 4 MiB wide read then fails with `unavailable`.
+      if (req.maxBytes <= 64 * 1024) {
+        return {
+          kind: 'lines',
+          assistant: 'codex',
+          complete: false,
+          lines: codexLines([{ ts: 2, kind: 'user', text: 'status?' }]),
+        };
+      }
+      return { kind: 'unavailable', reason: 'link dropped mid-read' };
+    };
+    setRemoteTranscriptReader(reader);
+
+    const turns = await readRecentTurnsAsync(db, paneId);
+    expect(turns.complete).toBe(false);
+
+    let asked = false;
+    const out = await maybeWriteSpawnReport(
+      db,
+      tabId,
+      paneId,
+      async () => {
+        asked = true;
+        return 'fabricated';
+      },
+      { now: 4_000 },
+    );
+    expect(asked).toBe(false);
+    expect(out?.state).toBe('failed');
+    expect(out?.report).toBeNull();
+  });
+
   it('worker-answer, spawn-report, and spawn-task work for remote sub-chats', async () => {
     const parentTab = new TabStore(db).create({
       name: 'parent',

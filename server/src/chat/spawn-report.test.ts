@@ -755,6 +755,33 @@ describe('maybeWriteSpawnReport — one attempt, and every failure is one', () =
       expect(out?.report).not.toMatch(/no output/i);
     });
 
+    it('does not falsely accuse a worker when >4 MiB of tool output hides its earlier answer', async () => {
+      const { tabId, paneId } = makeWorker([
+        { kind: 'user', text: 'count the todos' },
+        { kind: 'assistant', text: 'Found 41 TODOs across 6 files.' },
+        // Exceeds even WIDE_TAIL_BYTES (4 MiB) so the tail is truncated
+        // (`complete: false`) and sees only the trailing user nudge.
+        { kind: 'tool_result', text: 'x'.repeat(4 * 1024 * 1024 + 4096) },
+        { kind: 'user', text: 'status?' },
+      ]);
+      let asked = false;
+      const out = await maybeWriteSpawnReport(
+        db,
+        tabId,
+        paneId,
+        async () => {
+          asked = true;
+          return 'fabricated';
+        },
+        { now: 4_000 },
+      );
+      // Must neither fabricate a report from a prompt-only tail NOR lie that
+      // the worker produced no assistant messages at all.
+      expect(asked).toBe(false);
+      expect(out?.state).toBe('failed');
+      expect(out?.report).toBeNull();
+    });
+
     it('keeps a CRASH as the crash, which is the more certain fact', async () => {
       const { tabId, paneId } = makeWorker([{ kind: 'user', text: 'do the thing' }]);
       const out = await maybeWriteSpawnReport(db, tabId, paneId, async () => 'All done!', {

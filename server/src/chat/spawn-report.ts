@@ -626,7 +626,7 @@ export async function maybeWriteSpawnReport(
   // the report inside a turn-end handler see the model call enter before the
   // event loop turns; remote panes await the bounded host-link read.
   const local = transcriptIsLocal(db, paneId);
-  const { conversation, turns, said } = local
+  const { conversation, turns, said, complete } = local
     ? readRecentTurns(db, paneId)
     : await readRecentTurnsAsync(db, paneId);
   // A WORKER THAT FINISHED AND LEFT NO TRANSCRIPT IS A FAILURE, NOT A SUCCESS.
@@ -689,6 +689,19 @@ export async function maybeWriteSpawnReport(
   // No model call: there is nothing to summarise, and asking anyway is how the
   // fabrication happens. The report states the one fact we have.
   if (conversation && said === 0) {
+    // ONLY accuse when the read covered the WHOLE transcript. If the wide read
+    // failed (remote link dropped/timed out) or the transcript exceeded the 4
+    // MiB tail window, we saw zero assistant lines in the slice — NOT proof
+    // that the worker never spoke. Refusing to summarise a prompt-only slice
+    // still holds (avoiding fabricated success), but we report an unavailable
+    // summary (`fallback(true)`) instead of lying that the worker produced no
+    // output at all.
+    if (!complete) {
+      console.warn(
+        `[spawn-report] tab ${tabId} (pane ${paneId}): no assistant output in readable tail and full transcript could not be read — refusing to accuse or guess`,
+      );
+      return fallback([], true);
+    }
     console.warn(
       `[spawn-report] tab ${tabId} (pane ${paneId}): worker produced NO assistant output — reporting that, not summarising its prompt`,
     );
