@@ -390,23 +390,13 @@ describe('every async caller behind the chokepoint lights up for remote panes', 
       { now: 4_000 },
     );
     expect(asked).toBe(false);
-    // ── TWO REVIEWS DISAGREED HERE, IN TESTS. THE CALL, AND WHY ──────────
-    //
-    // This expected `state: 'failed'` with a null report: the round marked
-    // attempted-and-lost, so the card is not silent. The other review
-    // expected nothing written at all, so the writer retries.
-    //
-    // Nothing written wins, because `failed` is a claim about the WORKER and
-    // an unreadable transcript is evidence about the LINK. It is also sticky:
-    // stamping failed spends the one retry this branch exists to preserve, so
-    // a sub-chat whose VM blinked would be permanently recorded as having
-    // failed a job it may well have finished.
-    //
-    // The cost is the thing the `fallback` comment warns about — a card that
-    // says "No summary was generated for this one". That stays TRUE here
-    // (we never managed to attempt it), where "failed" would be false.
-    expect(out?.state).toBe('failed');
-    expect(out?.report).toBeNull();
+    // THE LINK DROPPED, so the read was UNREADABLE — transient. Nothing is
+    // written and the state stays unset, so SpawnReportWriter comes back.
+    // `failed` would be a claim about a worker we could not reach, and it
+    // would spend the one retry this case exists to preserve. The truncated
+    // case ends differently; see spawn-report.ts.
+    expect(out).toBeNull();
+    expect(new TabStore(db).getById(tabId)?.spawn_report_state).toBeUndefined();
   });
 
   it('worker-answer, spawn-report, and spawn-task work for remote sub-chats', async () => {
@@ -699,6 +689,9 @@ describe('every async caller behind the chokepoint lights up for remote panes', 
     // this test is named for is the SECOND half, and it is unchanged.
     expect(turns).toEqual({
       complete: false,
+      // …and NOT readable: the wide read failed rather than ran short, which
+      // is what tells spawn-report to retry instead of recording a loss.
+      readable: false,
       conversation: 'user: audit the service',
       turns: 1,
       said: 0,
@@ -716,11 +709,10 @@ describe('every async caller behind the chokepoint lights up for remote panes', 
         now: 300,
       },
     );
-    // Attempted-and-lost, never the 'No output' accusation. See the note in
-    // spawn-report.ts on why this ending is the merged one and what would
-    // have to change to split it by cause.
-    expect(write?.state).toBe('failed');
-    expect(write?.report).toBeNull();
+    // Same cause, same ending: the wide read FAILED, so this is retried
+    // rather than recorded as the worker's failure.
+    expect(write).toBeNull();
+    expect(new TabStore(db).getById(childTabId)?.spawn_report_state).toBeUndefined();
   });
 
   it('HostLink rejects an oversized transcript/lines reply that ignores maxBytes', async () => {

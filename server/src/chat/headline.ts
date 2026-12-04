@@ -137,6 +137,35 @@ const TAIL_BYTES = 64 * 1024;
  */
 const WIDE_TAIL_BYTES = 4 * 1024 * 1024;
 
+/**
+ * What a bounded transcript read saw, and HOW SURE IT IS.
+ *
+ * `complete` and `readable` are not the same question, and the difference
+ * decides what a caller may claim:
+ *
+ *   complete  · the window covered the whole file. `said === 0` under this is
+ *               proof of silence.
+ *   readable  · the read SUCCEEDED, it simply did not reach far enough — the
+ *               file is here, it is just bigger than the budget.
+ *
+ * So an incomplete-but-readable scan is permanent: reading again reads the
+ * same window and decides the same thing. An UNREADABLE one is transient —
+ * a host link that dropped, a file that vanished mid-read — and the only
+ * honest response is to come back later.
+ *
+ * Both reviews that found the false "No output" accusation stopped one step
+ * short of this: one retried everything, one accused on everything. The owner
+ * left the split to me.
+ */
+export interface TranscriptScan {
+  conversation: string;
+  turns: number;
+  said: number;
+  complete: boolean;
+  /** False only when a read FAILED. A truncated read is readable. */
+  readable: boolean;
+}
+
 /** Characters of conversation handed to the model. */
 const MAX_PROMPT_CHARS = 4000;
 
@@ -1046,14 +1075,11 @@ const TIMEOUT_MS = 30_000;
  * one exception is a window that found no conversation at all, which is read
  * again wider: see WIDE_TAIL_BYTES for why that case has to be paid for.
  */
-export function readRecentTurns(
-  db: Database.Database,
-  paneId: string,
-): { conversation: string; turns: number; said: number; complete: boolean } {
+export function readRecentTurns(db: Database.Database, paneId: string): TranscriptScan {
   const sessions = new AgentSessionStore(db);
   const sess = sessions.getByPane(paneId);
   const sid = sess?.current_sid;
-  if (!sid) return { conversation: '', turns: 0, said: 0, complete: false };
+  if (!sid) return { conversation: '', turns: 0, said: 0, complete: false, readable: false };
   // ── THROUGH THE CHOKEPOINT ────────────────────────────────────────────
   //
   // This text is fed straight into model prompts — spawn-report, awaiting,
@@ -1065,7 +1091,8 @@ export function readRecentTurns(
   // `elsewhere` yields the empty result, which every caller already handles as
   // "nothing to summarise yet".
   const access = transcriptForPane(db, paneId, sid, sess.assistant);
-  if (access.kind !== 'local') return { conversation: '', turns: 0, said: 0, complete: false };
+  if (access.kind !== 'local')
+    return { conversation: '', turns: 0, said: 0, complete: false, readable: false };
   const path = access.path;
   const narrow = turnsInTail(path, sess.assistant, TAIL_BYTES);
   // THE WINDOW CANNOT ANSWER "DID IT EVER SPEAK". It can only say what is in
@@ -1082,6 +1109,11 @@ export function readRecentTurns(
     turns: scan.turns,
     said: scan.said,
     complete: scan.complete,
+    // A LOCAL read either worked or threw, and a throw yields an empty scan
+    // with `complete: false` — so "we got lines, or the file is genuinely
+    // empty" is the same thing as "the read succeeded" here. The remote path
+    // below is where the distinction earns its keep.
+    readable: scan.complete || scan.out.length > 0,
   };
 }
 
@@ -1119,7 +1151,7 @@ export function readRecentTurns(
 export async function readRecentTurnsAsync(
   db: Database.Database,
   paneId: string,
-): Promise<{ conversation: string; turns: number; said: number; complete: boolean }> {
+): Promise<TranscriptScan> {
   const sessions = new AgentSessionStore(db);
   const sess = sessions.getByPane(paneId);
   const narrowRes = await readTranscriptForPane(
@@ -1129,10 +1161,12 @@ export async function readRecentTurnsAsync(
     sess?.assistant,
     { mode: 'tail', maxBytes: TAIL_BYTES },
   );
-  if (narrowRes.kind !== 'lines') return { conversation: '', turns: 0, said: 0, complete: false };
+  if (narrowRes.kind !== 'lines')
+    return { conversation: '', turns: 0, said: 0, complete: false, readable: false };
   const narrow = turnsInLines(narrowRes.lines, narrowRes.assistant);
   let scan = narrow;
   let complete = narrowRes.complete;
+  let readable = true;
   // Widen only when the narrow window is about to accuse ("said === 0") AND
   // did not already cover the whole file — skipping a redundant 4 MiB hop when
   // the transcript fits inside 64 KiB. If the wide read fails (`unavailable`),
@@ -1163,7 +1197,12 @@ export async function readRecentTurnsAsync(
       scan = turnsInLines(wideRes.lines, wideRes.assistant);
       complete = wideRes.complete;
     } else {
+      // THE READ FAILED, which is a different fact from "the window was too
+      // small" — and the owner left the split to me, so here it is: a failed
+      // read is TRANSIENT (the link dropped, the file vanished) and coming
+      // back later can change the answer. A truncated one is permanent.
       complete = false;
+      readable = false;
     }
   }
   return {
@@ -1171,6 +1210,7 @@ export async function readRecentTurnsAsync(
     turns: scan.turns,
     said: scan.said,
     complete,
+    readable,
   };
 }
 

@@ -626,7 +626,7 @@ export async function maybeWriteSpawnReport(
   // the report inside a turn-end handler see the model call enter before the
   // event loop turns; remote panes await the bounded host-link read.
   const local = transcriptIsLocal(db, paneId);
-  const { conversation, turns, said, complete } = local
+  const { conversation, turns, said, complete, readable } = local
     ? readRecentTurns(db, paneId)
     : await readRecentTurnsAsync(db, paneId);
   // A WORKER THAT FINISHED AND LEFT NO TRANSCRIPT IS A FAILURE, NOT A SUCCESS.
@@ -700,25 +700,35 @@ export async function maybeWriteSpawnReport(
       console.warn(
         `[spawn-report] tab ${tabId} (pane ${paneId}): no assistant output in readable tail and full transcript could not be read — refusing to accuse or guess`,
       );
-      // ── TWO ENDINGS, AND THE CASE DOES NOT SPLIT CLEANLY ──────────────
+      // ── TWO ENDINGS, SPLIT BY WHETHER COMING BACK CAN CHANGE THE ANSWER
       //
-      // Two reviews disagreed here in tests. `fallback([], true)` stamps the
-      // round `failed` with a null report, so the card is not silent;
-      // `fallback()` writes nothing, so SpawnReportWriter retries.
+      // Two reviews disagreed here in tests — one retried everything, one
+      // accused on everything — and the owner handed the split to me. It
+      // turns on `readable`, not on `complete`:
       //
-      // Neither is right for both causes of `!complete`, and they are
-      // different causes:
-      //   · the host link dropped mid-read — a retry can fix it, and
-      //     `failed` is a false claim about a worker we could not reach;
-      //   · 4 MiB of tool output hides an answer in a LOCAL file — a retry
-      //     reads the same window and decides the same thing, so writing
-      //     nothing leaves the card permanently silent.
+      //   NOT READABLE · the read itself failed: the host link dropped, the
+      //     file vanished. That is a fact about the LINK, not the worker, and
+      //     it is TRANSIENT. Write nothing, leave the state unset, and let
+      //     SpawnReportWriter come back — stamping `failed` here would spend
+      //     the one retry on a worker that may well have finished the job.
       //
-      // Kept as the merged behaviour for now (attempted-and-lost, never the
-      // 'No output' accusation), which is the safe half of both. Splitting it
-      // needs the reader to say WHY it was incomplete, and that is a design
-      // decision with a user-visible ending — the owner's to make, not one to
-      // take at the end of a long session.
+      //   READABLE BUT TRUNCATED · the file is here and we read 4 MiB of it;
+      //     the answer is simply buried under more tool output than that.
+      //     Reading again reads the same window and decides the same thing,
+      //     so a retry buys nothing and silence would be permanent. Record
+      //     attempted-and-lost so the card says something true.
+      //
+      // Neither ending is ever the 'No output' accusation. That claim needs
+      // `complete`, and `complete` is exactly what we do not have.
+      if (!readable) {
+        console.warn(
+          `[spawn-report] tab ${tabId} (pane ${paneId}): transcript could not be READ (link or file) — leaving the round unstamped so this is retried`,
+        );
+        return fallback();
+      }
+      console.warn(
+        `[spawn-report] tab ${tabId} (pane ${paneId}): no assistant output in a readable but TRUNCATED tail — recording attempted-and-lost; a retry would read the same window`,
+      );
       return fallback([], true);
     }
     console.warn(
