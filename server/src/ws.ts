@@ -3879,6 +3879,15 @@ export function attachWsServer(deps: {
           // A watcher's socket is a window, not a keyboard — decided NOW, not
           // at upgrade (review R1): a chat moved or a person demoted since.
           if (chatReadOnly || !mayAct(deps.db, upgradePrincipal, chatPaneId)) {
+            // Review R1 (A10): a watcher trying to drive is on record.
+            if (msg.t === 'send' || msg.t === 'stop' || msg.t === 'slash')
+              runAs(upgradePrincipal ?? { kind: 'system' }, () =>
+                recordAudit(deps.db, {
+                  verb: msg.t === 'send' ? 'chat.send' : `chat.${msg.t}`,
+                  target: chatPaneId,
+                  outcome: 'refused',
+                }),
+              );
             send({
               t: 'error',
               message: 'read-only: only the owner (or an admin) can drive this chat',
@@ -4000,21 +4009,6 @@ export function attachWsServer(deps: {
             return;
           }
           if (msg.t !== 'send' || typeof msg.text !== 'string' || !msg.text.trim()) return;
-          // team-muxpad M6: a person typing into a chat is an act on record
-          // (hash + size only — the transcript already holds the words).
-          if (upgradePrincipal?.kind === 'user') {
-            const text = msg.text;
-            runAs(upgradePrincipal, () =>
-              recordAudit(deps.db, {
-                verb: 'chat.send',
-                target: chatPaneId,
-                detail: {
-                  bytes: text.length,
-                  sha256: createHash('sha256').update(text).digest('hex'),
-                },
-              }),
-            );
-          }
           // Ack receipt immediately. The client arms a watchdog on send: with
           // no ack/error/turn-start coming back it knows the socket was dead
           // and restores the composer instead of spinning forever.
@@ -4025,6 +4019,27 @@ export function attachWsServer(deps: {
           // drains it later even with no browser open. (TUI sessions are
           // terminal-driven; chat is a read-only view and submitSend rejects.)
           const outcome = submitSend(chatPaneId, msg.text);
+          // team-muxpad M6: a person typing into a chat is an act on record
+          // (hash + size only — the transcript already holds the words).
+          // Recorded once the OUTCOME is known (review R1, A10: a cap-refused
+          // send was logged `ok`), sized in UTF-8 bytes (A13).
+          if (upgradePrincipal?.kind === 'user') {
+            const bytes = Buffer.from(msg.text, 'utf8');
+            runAs(upgradePrincipal, () =>
+              recordAudit(deps.db, {
+                verb: 'chat.send',
+                target: chatPaneId,
+                outcome: outcome.status === 'rejected' ? 'refused' : 'ok',
+                detail: {
+                  bytes: bytes.length,
+                  sha256: createHash('sha256').update(bytes).digest('hex'),
+                  ...(outcome.status === 'rejected' && outcome.reason
+                    ? { reason: outcome.reason.slice(0, 120) }
+                    : {}),
+                },
+              }),
+            );
+          }
           if (outcome.status === 'rejected') {
             send({
               t: 'error',

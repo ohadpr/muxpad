@@ -13,6 +13,8 @@ export interface Attribution {
   /** The chat the agent is running in, when the call came from one. */
   chat: string | null;
   paneId: string | null;
+  /** A signed-in PERSON made the call directly — not their agent (R1, C11). */
+  byPerson: boolean;
 }
 
 export function attributionFor(db: Database.Database): Attribution {
@@ -31,11 +33,13 @@ export function attributionFor(db: Database.Database): Attribution {
     email: user?.email ?? null,
     chat,
     paneId,
+    byPerson: p?.kind === 'user',
   };
 }
 
 /** One line for the bottom of a Slack message or a PR body. */
 export function attributionLine(a: Attribution): string {
+  if (a.byPerson && a.person) return `Sent by ${a.person} via team-muxpad`;
   const who = a.person ? `${a.person}'s agent` : 'a team-muxpad agent';
   return a.chat
     ? `Sent by ${who} (chat: ${a.chat}) via team-muxpad`

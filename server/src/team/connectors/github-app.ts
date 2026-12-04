@@ -261,41 +261,65 @@ export function githubRoutes(deps: {
 
   app.post('/comment', async (c) => {
     const b = (await c.req.json().catch(() => null)) as {
-      repo?: string;
-      number?: number;
-      body?: string;
+      repo?: unknown;
+      number?: unknown;
+      body?: unknown;
     } | null;
-    if (!b?.repo || !REPO.test(b.repo) || !b.number || !b.body?.trim()) {
+    // Review R1 (C4): validated at RUNTIME — the issue number is interpolated
+    // into the API path, so it must be a positive safe integer, nothing else.
+    if (
+      typeof b?.repo !== 'string' ||
+      !REPO.test(b.repo) ||
+      typeof b.number !== 'number' ||
+      !Number.isSafeInteger(b.number) ||
+      b.number <= 0 ||
+      typeof b.body !== 'string' ||
+      !b.body.trim()
+    ) {
       return c.json(
         { error: { code: 'invalid_request', message: 'repo, number and body are required' } },
         400,
       );
     }
+    const input = { repo: b.repo, number: b.number, body: b.body };
     const gh = appFor(cfgOf() as GithubConfig, deps.fetch);
     const a = attributionFor(deps.db);
     try {
       const out = await gh.api<{ html_url: string }>(
         'POST',
-        `/repos/${b.repo}/issues/${b.number}/comments`,
+        `/repos/${input.repo}/issues/${input.number}/comments`,
         {
-          body: `${b.body.trim()}\n\n_${attributionLine(a)}_`,
+          body: `${input.body.trim()}\n\n_${attributionLine(a)}_`,
         },
       );
       card({
         kind: 'github.comment',
-        title: `Commented on ${b.repo}#${b.number}`,
+        title: `Commented on ${input.repo}#${input.number}`,
         url: out.html_url,
-        body: b.body,
+        body: input.body,
         state: 'sent',
       });
       recordAudit(deps.db, {
         verb: 'github.comment',
-        target: `${b.repo}#${b.number}`,
+        target: `${input.repo}#${input.number}`,
         detail: { url: out.html_url },
       });
       return c.json({ ok: true, url: out.html_url });
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
+      // Review R1 (C9): a failure leaves the same trace a PR failure does.
+      card({
+        kind: 'github.comment',
+        title: `Comment on ${input.repo}#${input.number} failed`,
+        body: msg.slice(0, 300),
+        state: 'failed',
+      });
+      recordAudit(deps.db, {
+        verb: 'github.comment',
+        target: `${input.repo}#${input.number}`,
+        outcome: 'failed',
+        detail: { error: msg.slice(0, 300) },
+      });
       return c.json({ error: { code: 'github_error', message: msg } }, 502);
     }
   });

@@ -1,9 +1,9 @@
 import type Database from 'better-sqlite3';
 import { Hono } from 'hono';
 import { monotonicFactory } from 'ulid';
-import { canActOnTab, canSeeTab } from './access.js';
+import { canSeeTab } from './access.js';
 import { recordAudit } from './audit.js';
-import { isAdmin, principalOf, principalUser, teamAuthConfig } from './identity.js';
+import { type Principal, isAdmin, principalOf, principalUser, teamAuthConfig } from './identity.js';
 
 const ulid = monotonicFactory();
 
@@ -43,10 +43,27 @@ export interface ApprovalRow {
 
 const TTL_MS = 24 * 60 * 60_000;
 
-function expireOld(db: Database.Database): void {
+/** Inclusive deadline: at exactly 24h a request is expired, for reads AND
+ *  for the decision write (review R1, C7). */
+function expireOld(db: Database.Database, now = Date.now()): void {
   db.prepare(
-    "UPDATE approvals SET state = 'expired', decided_at = ? WHERE state = 'pending' AND created_at < ?",
-  ).run(Date.now(), Date.now() - TTL_MS);
+    "UPDATE approvals SET state = 'expired', decided_at = ? WHERE state = 'pending' AND created_at <= ?",
+  ).run(now, now - TTL_MS);
+}
+
+/**
+ * Who may see a request (review R1, C6/C8). Its chat's visibility while the
+ * chat exists; once it is gone (or there never was one), only the person it
+ * was filed against or by — never "everyone", which is what a missing tab
+ * used to mean. Admins, the install and solo mode see all.
+ */
+function approvalVisible(db: Database.Database, p: Principal | null, r: ApprovalRow): boolean {
+  if (teamAuthConfig().mode === 'off' || p?.kind === 'system' || isAdmin(p)) return true;
+  if (!p) return false;
+  const me = principalUser(p)?.id ?? null;
+  const tabExists = r.tab_id && !!db.prepare('SELECT 1 FROM tabs WHERE id = ?').get(r.tab_id);
+  if (tabExists) return canSeeTab(db, p, r.tab_id as string);
+  return !!me && (r.owner_id === me || r.requested_by === me);
 }
 
 export function approvalsRoutes(deps: { db: Database.Database }): Hono {
@@ -72,6 +89,21 @@ export function approvalsRoutes(deps: { db: Database.Database }): Hono {
           )
           .get(paneId) as { id: string; owner_id: string | null } | undefined) ?? null)
       : null;
+    // Review R1 (C8): in team mode a request is filed BY AN AGENT in a chat
+    // that has an owner — the person who will be asked. A request from a
+    // person, the install, or an unowned legacy chat has nobody to ask.
+    if (teamAuthConfig().mode === 'proxy' && !tab?.owner_id) {
+      recordAudit(db, { verb: 'approval.request', target: paneId, outcome: 'refused' });
+      return c.json(
+        {
+          error: {
+            code: 'forbidden',
+            message: 'approvals are requested by an agent, from a chat that has an owner',
+          },
+        },
+        403,
+      );
+    }
     const row: ApprovalRow = {
       id: ulid(),
       pane_id: paneId,
@@ -114,14 +146,15 @@ export function approvalsRoutes(deps: { db: Database.Database }): Hono {
         `SELECT * FROM approvals ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY created_at DESC LIMIT 200`,
       )
       .all(...args) as ApprovalRow[];
-    // You see the requests on chats you can see.
-    return c.json({ approvals: rows.filter((r) => !r.tab_id || canSeeTab(db, p, r.tab_id)) });
+    // You see the requests on chats you can see (and your own, once the chat
+    // is gone).
+    return c.json({ approvals: rows.filter((r) => approvalVisible(db, p, r)) });
   });
 
   app.get('/:id', (c) => {
     expireOld(db);
     const r = get(c.req.param('id'));
-    if (!r || (r.tab_id && !canSeeTab(db, principalOf(c), r.tab_id))) {
+    if (!r || !approvalVisible(db, principalOf(c), r)) {
       return c.json({ error: { code: 'not_found', message: 'no such approval' } }, 404);
     }
     return c.json(r);
@@ -129,36 +162,63 @@ export function approvalsRoutes(deps: { db: Database.Database }): Hono {
 
   app.post('/:id/decide', async (c) => {
     const p = principalOf(c);
-    const r = get(c.req.param('id'));
-    if (!r) return c.json({ error: { code: 'not_found', message: 'no such approval' } }, 404);
+    // Review R1 (C5): the body is read and validated BEFORE anything is
+    // decided, so no await sits between the check and the write.
+    const b = (await c.req.json().catch(() => null)) as {
+      approve?: unknown;
+      note?: unknown;
+    } | null;
+    if (typeof b?.approve !== 'boolean')
+      return c.json(
+        { error: { code: 'invalid_request', message: 'approve must be true or false' } },
+        400,
+      );
+    const note = typeof b.note === 'string' ? b.note.slice(0, 1000) : null;
+    const id = c.req.param('id');
+    const r = get(id);
+    if (!r || !approvalVisible(db, p, r))
+      return c.json({ error: { code: 'not_found', message: 'no such approval' } }, 404);
+    const refuse = (message: string) => {
+      recordAudit(db, { verb: 'approval.decide', target: r.id, outcome: 'refused' });
+      return c.json({ error: { code: 'forbidden', message } }, 403);
+    };
     // With team sign-in off there are no people, only the install: the one
     // person at the browser decides. With it on, only a signed-in person.
     const soloInstall = p?.kind === 'system' && teamAuthConfig().mode === 'off';
-    if (p?.kind !== 'user' && !soloInstall) {
+    if (p?.kind !== 'user' && !soloInstall) return refuse('only a signed-in person can decide');
+    // The OWNER it was filed against, or an admin. A legacy request with no
+    // owner is an admin's to settle — not "anyone who may act on an unowned
+    // chat", which is everyone (review R1, C8).
+    const ownerDecides = p?.kind === 'user' && !!r.owner_id && r.owner_id === p.user.id;
+    if (!(soloInstall || (p?.kind === 'user' && isAdmin(p)) || ownerDecides))
+      return refuse("only the chat's owner or an admin can decide");
+    const state = b.approve ? 'approved' : 'denied';
+    const now = Date.now();
+    // ONE conditional write decides the winner: still pending AND not past
+    // its deadline. The audit row commits with it.
+    const won = db.transaction(() => {
+      const changed = db
+        .prepare(
+          `UPDATE approvals SET state = ?, decided_at = ?, decided_by = ?, note = ?
+            WHERE id = ? AND state = 'pending' AND created_at > ?`,
+        )
+        .run(state, now, principalUser(p)?.id ?? null, note, r.id, now - TTL_MS).changes;
+      if (changed === 1)
+        recordAudit(db, {
+          verb: `approval.${state}`,
+          target: r.id,
+          detail: { summary: r.summary },
+        });
+      return changed === 1;
+    })();
+    if (!won) {
+      expireOld(db, now);
+      const cur = get(r.id);
       return c.json(
-        { error: { code: 'forbidden', message: 'only a signed-in person can decide' } },
-        403,
+        { error: { code: 'conflict', message: `already ${cur?.state ?? 'gone'}` } },
+        409,
       );
     }
-    const ownerDecides =
-      p?.kind === 'user' &&
-      (r.owner_id ? r.owner_id === p.user.id : r.tab_id ? canActOnTab(db, p, r.tab_id) : false);
-    const mayDecide = soloInstall || (p?.kind === 'user' && isAdmin(p)) || ownerDecides;
-    if (!mayDecide) {
-      return c.json(
-        { error: { code: 'forbidden', message: "only the chat's owner or an admin can decide" } },
-        403,
-      );
-    }
-    if (r.state !== 'pending') {
-      return c.json({ error: { code: 'conflict', message: `already ${r.state}` } }, 409);
-    }
-    const b = (await c.req.json().catch(() => null)) as { approve?: boolean; note?: string } | null;
-    const state = b?.approve === true ? 'approved' : 'denied';
-    db.prepare(
-      'UPDATE approvals SET state = ?, decided_at = ?, decided_by = ?, note = ? WHERE id = ?',
-    ).run(state, Date.now(), principalUser(p)?.id ?? null, b?.note?.slice(0, 1000) ?? null, r.id);
-    recordAudit(db, { verb: `approval.${state}`, target: r.id, detail: { summary: r.summary } });
     return c.json(get(r.id));
   });
 

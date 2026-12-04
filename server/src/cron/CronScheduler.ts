@@ -505,20 +505,24 @@ export class CronScheduler {
     const targetTab = cron.target_pane
       ? (this.panes.getById(cron.target_pane)?.tab_id ?? null)
       : null;
+    const owner = cron.owner_id ? new UserStore(this.deps.db).get(cron.owner_id) : null;
+    const as: Principal = owner ? { kind: 'user', user: owner } : { kind: 'system' };
     const breach = capBreach(this.deps.db, { ownerId: cron.owner_id ?? null, tabId: targetTab });
     if (breach) {
       this.store.setEnabled(cron.id, false);
       emitCronTabUpdate(this.deps, cron.target_pane);
       this.deps.notify?.(`cron ${cron.name} paused — cost cap`, breach.message);
-      recordAudit(this.deps.db, {
-        verb: 'cron.cost-cap',
-        target: cron.id,
-        detail: { spent: breach.spent, cap: breach.cap, scope: breach.scope },
-      });
+      // On record as the cron's OWNER, and as the refusal it is (R1, A10).
+      runAs(as, () =>
+        recordAudit(this.deps.db, {
+          verb: 'cron.cost-cap',
+          target: cron.id,
+          outcome: 'refused',
+          detail: { spent: breach.spent, cap: breach.cap, scope: breach.scope },
+        }),
+      );
       return { outcome: 'error', detail: `cost cap reached (${breach.scope})` };
     }
-    const owner = cron.owner_id ? new UserStore(this.deps.db).get(cron.owner_id) : null;
-    const as: Principal = owner ? { kind: 'user', user: owner } : { kind: 'system' };
     return runAs(
       as,
       () =>

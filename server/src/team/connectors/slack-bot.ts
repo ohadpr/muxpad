@@ -168,7 +168,7 @@ export function slackBotRoutes(deps: SlackDeps): Hono {
           { type: 'context', elements: [{ type: 'mrkdwn', text: `_${attributionLine(a)}_` }] },
         ],
         ...(process.env.MUXPAD_SLACK_CUSTOMIZE === '1' && a.person
-          ? { username: `${a.person}'s agent` }
+          ? { username: a.byPerson ? a.person : `${a.person}'s agent` }
           : {}),
         unfurl_links: false,
       });
@@ -243,6 +243,13 @@ export function slackBotRoutes(deps: SlackDeps): Hono {
       return c.json({ ok: true });
     } catch (e) {
       const code = e instanceof SlackError ? e.code : 'slack_error';
+      // Review R1 (C9): a failed reaction is on record too.
+      recordAudit(deps.db, {
+        verb: 'slack.react',
+        target: body.channel,
+        outcome: 'failed',
+        detail: { error: code },
+      });
       return c.json({ error: { code, message: slackHint(code) } }, 502);
     }
   });
@@ -274,13 +281,24 @@ export function slackBotRoutes(deps: SlackDeps): Hono {
   app.get('/channels', async (c) => {
     const s = bot() as SlackBot;
     try {
-      const out = await s.call<{ channels: { id: string; name: string; is_member: boolean }[] }>(
-        'conversations.list',
-        { types: 'public_channel,private_channel', limit: 1000, exclude_archived: true },
-        'GET',
-      );
+      // Review R1 (C10): every page, the same way resolveChannel walks them.
+      const all: { id: string; name: string; is_member: boolean }[] = [];
+      let cursor: string | undefined;
+      for (let page = 0; page < 20; page++) {
+        const out = await s.call<{
+          channels: { id: string; name: string; is_member: boolean }[];
+          response_metadata?: { next_cursor?: string };
+        }>(
+          'conversations.list',
+          { types: 'public_channel,private_channel', limit: 1000, exclude_archived: true, cursor },
+          'GET',
+        );
+        all.push(...out.channels);
+        cursor = out.response_metadata?.next_cursor || undefined;
+        if (!cursor) break;
+      }
       return c.json({
-        channels: out.channels.map((ch) => ({ id: ch.id, name: ch.name, member: ch.is_member })),
+        channels: all.map((ch) => ({ id: ch.id, name: ch.name, member: ch.is_member })),
       });
     } catch (e) {
       const code = e instanceof SlackError ? e.code : 'slack_error';

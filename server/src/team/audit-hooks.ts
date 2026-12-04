@@ -42,6 +42,12 @@ const RULES: Rule[] = [
   { method: 'POST', re: new RegExp(`^/api/panes/${ID}/respawn$`), verb: 'pane.respawn' },
   { method: 'POST', re: new RegExp(`^/api/panes/${ID}/send$`), verb: 'pane.send' },
   { method: 'POST', re: new RegExp(`^/api/panes/${ID}/stop$`), verb: 'pane.stop' },
+  // Review R1 (A10): what the CLI and the UI actually call.
+  { method: 'POST', re: new RegExp(`^/api/agent-sessions/${ID}/send$`), verb: 'pane.send' },
+  { method: 'POST', re: new RegExp(`^/api/agent-sessions/${ID}/stop$`), verb: 'pane.stop' },
+  { method: 'POST', re: new RegExp(`^/api/panes/${ID}/input$`), verb: 'pane.input' },
+  { method: 'POST', re: new RegExp(`^/api/panes/${ID}/move$`), verb: 'pane.move' },
+  { method: 'POST', re: new RegExp(`^/api/tabs/${ID}/move$`), verb: 'tab.move' },
   { method: 'POST', re: /^\/api\/agent-launch\/?$/, verb: 'agent.launch' },
   { method: 'POST', re: /^\/api\/crons\/?$/, verb: 'cron.create' },
   { method: 'PATCH', re: new RegExp(`^/api/crons/${ID}$`), verb: 'cron.update' },
@@ -82,9 +88,11 @@ export function auditMutations(deps: { db: Database.Database }): MiddlewareHandl
     if (!rule) return next();
     let digest: { sha256: string; bytes: number } | null = null;
     try {
-      const text = await c.req.raw.clone().text();
-      if (text)
-        digest = { sha256: createHash('sha256').update(text).digest('hex'), bytes: text.length };
+      // The exact BYTES received (review R1, A13): a decoded string would
+      // count UTF-16 units and hash a repaired copy of malformed input.
+      const raw = Buffer.from(await c.req.raw.clone().arrayBuffer());
+      if (raw.length)
+        digest = { sha256: createHash('sha256').update(raw).digest('hex'), bytes: raw.length };
     } catch {
       /* a body we cannot read is still an act worth recording */
     }
@@ -92,6 +100,16 @@ export function auditMutations(deps: { db: Database.Database }): MiddlewareHandl
     const status = c.res.status;
     if (status === 401) return; // nobody to name
     let target = rule.target;
+    // A 200 that carries a refusal (`{ ok: false }`, e.g. a cron run held by
+    // a cost cap) is not an act that happened (review R1, A10).
+    let refusedInBody = false;
+    if (status < 300 && c.res.headers.get('content-type')?.includes('json')) {
+      try {
+        refusedInBody = ((await c.res.clone().json()) as { ok?: unknown }).ok === false;
+      } catch {
+        /* not an object */
+      }
+    }
     // A create names its new row from the response.
     if (!target && status < 300 && c.res.headers.get('content-type')?.includes('json')) {
       try {
@@ -105,7 +123,13 @@ export function auditMutations(deps: { db: Database.Database }): MiddlewareHandl
     recordAudit(deps.db, {
       verb: rule.verb,
       target,
-      outcome: status < 400 ? 'ok' : status === 403 || status === 404 ? 'refused' : 'failed',
+      outcome: refusedInBody
+        ? 'refused'
+        : status < 400
+          ? 'ok'
+          : status === 403 || status === 404
+            ? 'refused'
+            : 'failed',
       detail: { status, ...(digest ? { body: digest } : {}) },
     });
   };
