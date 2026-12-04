@@ -61,7 +61,7 @@ export function ShellPaneBody({
   // Lazily mount the chat face on first use, then keep it mounted-but-hidden
   // (same contract as the web face) so its /ws/chat stays open and flipping
   // back is instant. Panes never viewed as chat pay nothing.
-  const [chatMounted, setChatMounted] = useState(false);
+  const [chatMounted, setChatMounted] = useState(showChat);
   useEffect(() => {
     if (showChat) setChatMounted(true);
   }, [showChat]);
@@ -256,7 +256,7 @@ export function ShellPaneBody({
           </div>
         </div>
       ) : null}
-      {chatMounted ? (
+      {chatMounted || showChat ? (
         <div className="shell-pane-face" hidden={!showChat}>
           <ChatPane
             paneId={pane.id}

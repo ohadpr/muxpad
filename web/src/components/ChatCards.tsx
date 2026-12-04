@@ -1,12 +1,13 @@
 import { type ChatCard, cardIsStale } from '@muxpad/shared';
 import type React from 'react';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { req } from '../api';
 import { subscribe, subscribeResync } from '../events';
 import { type CardWriter, changeRequestDraft, removalFollowUp } from '../lib/card-actions';
 import { cardColorScheme, measureCardSurface } from '../lib/card-frame';
 import { cardLineMarkdown, cardLineText } from '../lib/card-line';
 import { isCardOpen, toggleCardOpen, useCardOpen } from '../lib/card-open';
+import { useResolvedTheme } from '../settings';
 import './ChatCards.css';
 import { Markdown } from './ChatMarkdown';
 
@@ -287,8 +288,11 @@ function HtmlCard({
   const [live, setLive] = useState(false);
   // Rebuilt when the content or the THEME changes — a card keeps its injected
   // palette until it is re-rendered, so a theme switch has to produce new
-  // srcdoc rather than hoping the frame notices.
-  const theme = document.documentElement.dataset.theme ?? '';
+  // srcdoc rather than hoping the frame notices. Subscribe via useResolvedTheme
+  // so theme changes repaint the frame immediately instead of waiting for an
+  // unrelated re-render (like the 30s age clock tick).
+  const resolvedTheme = useResolvedTheme();
+  const theme = document.documentElement.dataset.theme || resolvedTheme;
   // THE CARD'S OWN SURFACE, measured rather than recomputed. It is a
   // color-mix() of two theme tokens, which JS cannot evaluate — and the frame
   // has to be painted with it exactly, or the card has a differently-coloured
@@ -482,7 +486,7 @@ async function removeCard(tabId: string, name: string): Promise<CardWriter[]> {
   }
 }
 
-export function ChatCards({
+export const ChatCards = memo(function ChatCards({
   tabId,
   onChangeRequest,
   onRemoved,
@@ -720,4 +724,4 @@ export function ChatCards({
       })}
     </div>
   );
-}
+});

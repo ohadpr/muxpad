@@ -219,19 +219,16 @@ function MentionedText({ text, hl }: { text: string; hl?: readonly string[] | un
 export const ChatLiveContext = createContext<React.ReactNode>(null);
 
 /**
- * A folded run of consecutive actions (tool calls + thinking) — long
- * agentic stretches read as one summarizable step, not a wall of rows.
- * The header names the mix ("14 actions · Bash ×6 · Edit ×4"), flags
- * failures, and expands in place to the ordinary per-action rows.
+ * Only the trailing ActionGroup mounts this child, so historical collapsed
+ * folds never subscribe to ChatLiveContext and never re-render when the
+ * active turn's live label/hint updates.
  */
-export function ActionGroup({
-  events,
-  expanded,
-  anchorId,
-  onToggle,
-  renderEvent,
-  tail,
-}: {
+function ActionGroupLive() {
+  const live = useContext(ChatLiveContext);
+  return live ? <span className="chat-action-group-live">{live}</span> : null;
+}
+
+interface ActionGroupProps {
   events: ChatEvent[];
   expanded: boolean;
   /** Is this run the LAST thing in the log? Only the last one can be the
@@ -241,7 +238,40 @@ export function ActionGroup({
   anchorId?: string | undefined;
   onToggle: () => void;
   renderEvent: (e: ChatEvent) => React.ReactNode;
-}) {
+}
+
+function actionGroupPropsEqual(prev: ActionGroupProps, next: ActionGroupProps): boolean {
+  if (
+    prev.expanded !== next.expanded ||
+    prev.tail !== next.tail ||
+    prev.anchorId !== next.anchorId ||
+    prev.events.length !== next.events.length
+  ) {
+    return false;
+  }
+  for (let i = 0; i < prev.events.length; i++) {
+    if (prev.events[i] !== next.events[i]) return false;
+  }
+  // Expanded groups render nested ToolRows/ChatRows through `renderEvent`,
+  // which closes over `resultFor` and `hl` — re-render when that changes.
+  if (next.expanded && prev.renderEvent !== next.renderEvent) return false;
+  return true;
+}
+
+/**
+ * A folded run of consecutive actions (tool calls + thinking) — long
+ * agentic stretches read as one summarizable step, not a wall of rows.
+ * The header names the mix ("14 actions · Bash ×6 · Edit ×4"), flags
+ * failures, and expands in place to the ordinary per-action rows.
+ */
+export const ActionGroup = memo(function ActionGroup({
+  events,
+  expanded,
+  anchorId,
+  onToggle,
+  renderEvent,
+  tail,
+}: ActionGroupProps) {
   const counts = new Map<string, number>();
   let failed = 0;
   for (const e of events) {
@@ -298,9 +328,6 @@ export function ActionGroup({
   // and it was not addressed to the agent as one.
   const reportsOnly = promptsOnly && events.every((e) => e.kind === 'user' && e.fold === 'report');
   const noun = reportsOnly ? 'report' : promptsOnly ? 'prompt' : 'note';
-  // Read unconditionally — a hook cannot be conditional — and `tail` gates
-  // only whether it is USED.
-  const live = useContext(ChatLiveContext);
   // ── ONE KIND NEEDS ONE WORD, NOT THREE ────────────────────────────────
   // `7 actions · Bash ×7` says seven twice and Bash once more than anybody
   // needs — and with the live line beside it the row read `7 actions · Bash
@@ -340,7 +367,7 @@ export function ActionGroup({
               restating the tool the bottom one named. Same row, and the
               sentence ellipsises rather than wrapping — see
               `.chat-action-group-live`. */}
-          {tail && live ? <span className="chat-action-group-live">{live}</span> : null}
+          {tail ? <ActionGroupLive /> : null}
         </button>
         {expanded ? (
           // Explicit arrow, NOT `.map(renderEvent)`: Array#map passes the index
@@ -355,7 +382,7 @@ export function ActionGroup({
       </div>
     </div>
   );
-}
+}, actionGroupPropsEqual);
 
 /** Memoized: the chat body rebuilds its element list on every subagent
  *  progress frame (~2/s during turns); stable props must skip re-rendering

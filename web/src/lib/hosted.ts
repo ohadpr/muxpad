@@ -1,6 +1,7 @@
 import type { AppWithStatus, Artifact, PublicBaseInfo } from '@muxpad/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { req } from '../api';
+import { sameJson } from './same-json';
 
 /**
  * Client for the Hosted view — muxpad's two kinds of hosted thing.
@@ -50,21 +51,50 @@ export function useHosted(): HostedState {
   const [error, setError] = useState<string | null>(null);
   const alive = useRef(true);
   const generation = useRef(0);
+  const last = useRef<{
+    apps: AppWithStatus[];
+    artifacts: Artifact[];
+    base: PublicBaseInfo | null;
+    loading: boolean;
+    error: string | null;
+  }>({ apps: [], artifacts: [], base: null, loading: true, error: null });
 
   const refresh = useCallback(async () => {
     const mine = ++generation.current;
     try {
       const [a, p] = await Promise.all([hostedApi.listApps(), hostedApi.listArtifacts()]);
       if (!alive.current || mine !== generation.current) return;
-      setApps(a.apps);
-      setArtifacts(p.publishes);
-      setBase(p.base ?? null);
-      setError(null);
+      const nextApps = sameJson(last.current.apps, a.apps);
+      const nextArtifacts = sameJson(last.current.artifacts, p.publishes);
+      const nextBase = sameJson(last.current.base, p.base ?? null);
+      if (nextApps !== last.current.apps) {
+        last.current.apps = nextApps;
+        setApps(nextApps);
+      }
+      if (nextArtifacts !== last.current.artifacts) {
+        last.current.artifacts = nextArtifacts;
+        setArtifacts(nextArtifacts);
+      }
+      if (nextBase !== last.current.base) {
+        last.current.base = nextBase;
+        setBase(nextBase);
+      }
+      if (last.current.error !== null) {
+        last.current.error = null;
+        setError(null);
+      }
     } catch (err) {
       if (!alive.current || mine !== generation.current) return;
-      setError(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      if (last.current.error !== msg) {
+        last.current.error = msg;
+        setError(msg);
+      }
     } finally {
-      if (alive.current && mine === generation.current) setLoading(false);
+      if (alive.current && mine === generation.current && last.current.loading) {
+        last.current.loading = false;
+        setLoading(false);
+      }
     }
   }, []);
 

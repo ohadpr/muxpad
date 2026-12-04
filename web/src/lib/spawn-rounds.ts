@@ -1,4 +1,4 @@
-import type { SpawnRound } from '@muxpad/shared';
+import { CHAT_DECAY_DAYS, type SpawnRound } from '@muxpad/shared';
 import { req } from '../api';
 import { type SpawnRoundsByChild, toMentionChats } from './chat-mention';
 import type { WorkspaceTabs } from './nav-search';
@@ -44,9 +44,18 @@ function toAnswer(res: RoundsResponse): SpawnRoundsByChild {
   return Object.assign(rounds, { children: toMentionChats(res.children) });
 }
 
+function fingerprint(res: RoundsResponse): string {
+  return JSON.stringify(res, (key, value: unknown) =>
+    key === 'fill' && typeof value === 'number'
+      ? Math.floor(Math.max(0, Math.min(1, value)) * CHAT_DECAY_DAYS)
+      : value,
+  );
+}
+
 interface Entry {
   at: number;
   rounds: SpawnRoundsByChild;
+  raw: string;
 }
 
 /**
@@ -108,8 +117,13 @@ export async function loadSpawnRounds(
         const res = await req<RoundsResponse>(
           `/api/tabs/${encodeURIComponent(parentTabId)}/spawn-rounds`,
         );
-        rounds = toAnswer(res);
-        hold(parentTabId, { at: Date.now(), rounds });
+        const raw = fingerprint(res);
+        const current = cache.get(parentTabId);
+        // Keep the previous Map identity when the 60s safety-net poll (or a
+        // forced refetch) returns unchanged data — ChatPane memos spawnCorpus,
+        // spawnedCards and the transcript body off this reference.
+        rounds = current && current.raw === raw ? current.rounds : toAnswer(res);
+        hold(parentTabId, { at: Date.now(), rounds, raw });
       } catch (err: unknown) {
         if ((err as { status?: number } | null)?.status === 404) unsupported = true;
       }

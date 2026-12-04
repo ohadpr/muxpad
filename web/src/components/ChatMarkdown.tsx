@@ -12,7 +12,14 @@
  * posture lives here too (no rehype-raw, so no user or model content can inject
  * markup), which is easier to audit in 160 lines than in 7,000.
  */
-import { type ComponentProps, Fragment, type ReactNode, isValidElement, useMemo } from 'react';
+import {
+  type ComponentProps,
+  Fragment,
+  type ReactNode,
+  isValidElement,
+  memo,
+  useMemo,
+} from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { type HighlightRun, highlightRuns, rehypeSearchHighlight } from '../lib/search-highlight';
@@ -117,7 +124,12 @@ const MD_COMPONENTS: Components = {
  * Absent (the overwhelmingly common case) the plugin list is `undefined` and
  * the pipeline is byte-for-byte what it was.
  */
-export function Markdown({ text, hl }: { text: string; hl?: readonly string[] | undefined }) {
+const REMARK_PLUGINS: ComponentProps<typeof ReactMarkdown>['remarkPlugins'] = [remarkGfm];
+
+export const Markdown = memo(function Markdown({
+  text,
+  hl,
+}: { text: string; hl?: readonly string[] | undefined }) {
   // Rebuilt only when the TERMS change, not per render: handing react-markdown
   // a fresh plugin array each time re-runs the whole pipeline, and this
   // component renders on every streaming frame.
@@ -136,7 +148,7 @@ export function Markdown({ text, hl }: { text: string; hl?: readonly string[] | 
   return (
     <div className="chat-md" dir="auto">
       <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
+        remarkPlugins={REMARK_PLUGINS}
         rehypePlugins={rehypePlugins}
         components={MD_COMPONENTS}
       >
@@ -144,7 +156,7 @@ export function Markdown({ text, hl }: { text: string; hl?: readonly string[] | 
       </ReactMarkdown>
     </div>
   );
-}
+});
 
 /**
  * Plain (non-markdown) message text with the search terms marked.

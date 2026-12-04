@@ -477,7 +477,7 @@ function ArtifactRow({ artifact, onChanged }: { artifact: Artifact; onChanged: (
  */
 export function HostedAppView() {
   const { slug } = useParams({ from: '/_app/hosted/a/$slug' });
-  const { apps, refresh } = useHosted();
+  const { apps, loading, refresh } = useHosted();
   const navigate = useNavigate();
   const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
   const [showLogs, setShowLogs] = useState(params?.get('logs') === 'true');
@@ -522,7 +522,9 @@ export function HostedAppView() {
         )}
       </header>
       <div className="hosted-app-body">
-        {showLogs ? (
+        {loading && !app ? (
+          <p className="hosted-empty">Loading…</p>
+        ) : showLogs ? (
           app?.pane_id ? (
             <Suspense fallback={null}>
               <XtermPane paneId={app.pane_id} foregroundCmd={null} />

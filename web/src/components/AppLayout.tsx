@@ -80,7 +80,9 @@ export function AppLayout() {
   const chrome = shellChrome({ isMobile, inWorkspace: !!wsSlug || shellRoute, embedded });
   const sidebarMode = chrome.sidebar;
   const sidenavRef = useRef<HTMLDivElement>(null);
-  const [visitedWsSlugs, setVisitedWsSlugs] = useState<Set<string>>(() => new Set());
+  const [visitedWsSlugs, setVisitedWsSlugs] = useState<Set<string>>(() =>
+    wsSlug ? new Set([wsSlug]) : new Set(),
+  );
   /**
    * WHICH WORKSPACE THE RAIL SHOULD LOOK LIKE on a destination route.
    *
@@ -278,7 +280,10 @@ export function AppLayout() {
               />
             )}
             <div className="workspace-hosts" hidden={hostsHidden} aria-hidden={hostsHidden}>
-              {[...visitedWsSlugs].map((slug) => (
+              {(wsSlug && !visitedWsSlugs.has(wsSlug)
+                ? [...visitedWsSlugs, wsSlug]
+                : [...visitedWsSlugs]
+              ).map((slug) => (
                 <div
                   key={slug}
                   className="workspace-host-slot"
