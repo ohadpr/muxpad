@@ -66,7 +66,7 @@
 }
 .navsearch-row-sub {
   font-size: var(--chrome-size-sm);
-  color: var(--fg-faint);
+  color: var(--fg-dim);
 }
 .navsearch-row-ws {
   color: var(--fg-dim);
@@ -170,7 +170,7 @@
    so the label is a fact about the link rather than a fault. */
 .navsearch-row-lapsed,
 .navsearch-row-why {
-  color: var(--fg-faint);
+  color: var(--fg-dim);
   font-style: italic;
 }
 .navsearch-row[data-cursor="true"] .navsearch-row-lapsed,
@@ -180,7 +180,7 @@
 /* WHICH CHAT MADE IT. The quietest thing on the line — it is the answer to a
    question you only ask once you have already found the thing. */
 .navsearch-row-origin {
-  color: var(--fg-faint);
+  color: var(--fg-dim);
 }
 .navsearch-row[data-cursor="true"] .navsearch-row-origin {
   color: var(--accent-fg);

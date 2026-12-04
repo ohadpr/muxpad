@@ -189,7 +189,7 @@
   min-height: 55vh;
   padding: 40px 24px;
   text-align: center;
-  color: var(--chat-faint);
+  color: var(--chat-dim);
 }
 .chat-empty p {
   margin: 0;
@@ -309,7 +309,7 @@
 }
 .chat-md del {
   text-decoration: line-through;
-  color: var(--chat-faint);
+  color: var(--chat-dim);
 }
 .chat-md a {
   color: var(--chat-accent);
@@ -681,10 +681,10 @@
   cursor: pointer;
   font-family: var(--chrome-font, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 0.78125rem;
-  color: var(--chat-faint);
+  color: var(--chat-dim);
 }
 .chat-action-group-head:hover {
-  color: var(--chat-dim);
+  color: var(--chat-fg);
 }
 .chat-action-group-chevron {
   display: inline-block;
@@ -769,7 +769,7 @@
   min-width: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  color: var(--chat-faint);
+  color: var(--chat-dim);
   font-style: italic;
   /* em — see .chat-md pre code */
   font-size: 0.87em;
@@ -791,7 +791,7 @@
   padding: 4px 2px;
   border: 0;
   background: transparent;
-  color: var(--chat-faint);
+  color: var(--chat-dim);
   font-family: var(--chrome-font, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 0.78125rem;
   text-align: left;
@@ -823,14 +823,14 @@
   font-size: 0.71875rem;
 }
 .chat-toolrow-stat .add {
-  color: #3fb950;
+  color: color-mix(in srgb, var(--status-ready) var(--status-ink-mix, 55%), var(--chat-fg));
 }
 .chat-toolrow-stat .del {
   color: var(--chat-danger);
 }
 .chat-toolrow-chevron {
   flex: 0 0 auto;
-  color: var(--chat-faint);
+  color: var(--chat-dim);
   font-size: 0.9375rem;
   line-height: 1;
 }
@@ -967,7 +967,7 @@
 }
 .chat-modal-label {
   margin: 6px 0 6px;
-  color: var(--chat-faint);
+  color: var(--chat-dim);
   font-size: 0.75rem;
   font-weight: 600;
   text-transform: uppercase;
@@ -1004,7 +1004,7 @@
 }
 .chat-modal-empty {
   padding: 10px 0;
-  color: var(--chat-faint);
+  color: var(--chat-dim);
   font-size: 0.8125rem;
 }
 
@@ -1070,7 +1070,7 @@
   border: 1px solid var(--chat-border);
   border-radius: 999px;
   background: color-mix(in srgb, var(--chat-panel) 60%, transparent);
-  color: var(--chat-faint);
+  color: var(--chat-dim);
   font-size: 0.75rem;
   line-height: 1.45;
 }
@@ -1151,7 +1151,7 @@
   gap: 5px;
   align-items: center;
   margin-bottom: 4px;
-  color: var(--chat-faint);
+  color: var(--chat-dim);
   font-size: 0.71875rem;
   font-variant-numeric: tabular-nums;
 }
@@ -1212,13 +1212,13 @@
    a column you can read down and the numbers form one you can compare. */
 .chat-sysnote-fired-count {
   margin-left: auto;
-  color: var(--chat-faint);
+  color: var(--chat-dim);
   font-variant-numeric: tabular-nums;
 }
 .chat-sysnote-fired-at {
   min-width: 5.5em;
   text-align: right;
-  color: var(--chat-faint);
+  color: var(--chat-dim);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1237,7 +1237,7 @@
    faint ink rather than the accent for exactly that reason. */
 .chat-sysnote-compacted .chat-sysnote-icon,
 .chat-sysnote-compacted .chat-sysnote-text {
-  color: var(--chat-faint);
+  color: var(--chat-dim);
 }
 
 /* ── Diffs ─────────────────────────────────────────────────────────────── */
@@ -1262,15 +1262,15 @@
   overflow-wrap: anywhere;
 }
 .chat-diff-line.add {
-  background: rgba(46, 160, 67, 0.15);
-  color: #7ee787;
+  background: color-mix(in srgb, var(--status-ready) 14%, transparent);
+  color: color-mix(in srgb, var(--status-ready) var(--status-ink-mix, 55%), var(--chat-fg));
 }
 .chat-diff-line.del {
-  background: rgba(248, 81, 73, 0.15);
-  color: #ffa198;
+  background: color-mix(in srgb, var(--status-blocked) 14%, transparent);
+  color: color-mix(in srgb, var(--status-blocked) var(--status-ink-mix, 55%), var(--chat-fg));
 }
 .chat-diff-line.ctx {
-  color: var(--chat-faint);
+  color: var(--chat-dim);
 }
 
 /* ── Composer ──────────────────────────────────────────────────────────── */
@@ -1554,7 +1554,7 @@
 }
 .chat-tools-item svg {
   flex: 0 0 auto;
-  color: var(--chat-faint);
+  color: var(--chat-dim);
 }
 .chat-tools-item:hover svg {
   color: inherit;
@@ -1867,7 +1867,7 @@
   border: 0;
   border-radius: 50%;
   background: transparent;
-  color: var(--chat-faint);
+  color: var(--chat-dim);
   cursor: pointer;
   font-size: 0.8125rem;
   line-height: 1;
@@ -2088,7 +2088,7 @@
 }
 .chat-question-option-desc {
   font-size: 0.75rem;
-  color: var(--chat-faint);
+  color: var(--chat-dim);
 }
 /* Inline, with the separator in CSS so the markup stays two clean spans — and
    so an option with no description (every "Other…") gets no stray dash. */
@@ -2614,7 +2614,7 @@
   width: 100%;
 }
 .chat-open-instead-lbl {
-  color: var(--fg-faint, #6f7488);
+  color: var(--fg-dim, #a9b1d6);
   font-family: var(--chrome-font, inherit);
   font-size: 0.6875rem;
   letter-spacing: 0.04em;
@@ -2936,7 +2936,7 @@
 }
 .chat-status-seg.-host:hover,
 .chat-status-seg.-host.is-open {
-  color: var(--accent);
+  color: color-mix(in srgb, var(--accent) 65%, var(--fg));
   background: color-mix(in srgb, var(--accent) 12%, transparent);
 }
 
@@ -3091,7 +3091,7 @@
   min-width: 0;
   padding: 1px 4px;
   font-size: 0.6875rem;
-  color: var(--chat-faint);
+  color: var(--chat-dim);
 }
 @keyframes chat-roster-spin {
   to {
@@ -3167,7 +3167,7 @@
 }
 .chat-session-head {
   padding: 5px 10px 4px;
-  color: var(--fg-faint, #6f7488);
+  color: var(--fg-dim, #a9b1d6);
   font-size: 0.625rem;
   font-weight: 600;
   letter-spacing: 0.06em;
@@ -3255,7 +3255,7 @@
 .chat-session-context-label {
   display: block;
   margin-top: 4px;
-  color: var(--fg-faint, #6f7488);
+  color: var(--fg-dim, #a9b1d6);
   font-size: 0.65625rem;
 }
 .chat-session-item {
@@ -3300,7 +3300,7 @@
 }
 .chat-session-item.-action:hover:not(:disabled) {
   border-color: var(--accent, #4a9eff);
-  color: var(--accent, #4a9eff);
+  color: color-mix(in srgb, var(--accent, #4a9eff) 65%, var(--fg));
   background: color-mix(in srgb, var(--accent, #4a9eff) 10%, transparent);
 }
 .chat-session-item.-action:disabled {
@@ -3318,7 +3318,7 @@
   color: var(--danger, #f7768e);
 }
 .chat-session-item-desc {
-  color: var(--fg-faint, #6f7488);
+  color: var(--fg-dim, #a9b1d6);
   font-size: 0.65625rem;
   line-height: 1.35;
 }
@@ -3430,7 +3430,7 @@
 }
 .chat-harness-quiet svg {
   flex: 0 0 auto;
-  color: var(--fg-faint, #565f89);
+  color: var(--fg-dim, #a9b1d6);
 }
 .chat-harness-quiet:hover:not(:disabled) {
   color: var(--fg, #c0caf5);
@@ -3501,7 +3501,7 @@
 .chat-folder-nocontext {
   font-size: 0.75rem;
   line-height: 1.4;
-  color: var(--danger, #d9534f);
+  color: color-mix(in srgb, var(--danger, #d9534f) 65%, var(--fg));
   background: color-mix(in srgb, var(--danger, #d9534f) 10%, transparent);
   border-radius: 5px;
   padding: 6px 8px;
@@ -3577,7 +3577,7 @@
 .chat-empty-ident-cwd {
   font-family: var(--mono-font, monospace);
   font-size: 0.71875rem;
-  color: var(--fg-faint, #6f7488);
+  color: var(--fg-dim, #a9b1d6);
   word-break: break-all;
 }
 
@@ -3641,7 +3641,7 @@
   border: 1px solid color-mix(in srgb, var(--danger, #f7768e) 45%, transparent);
   border-radius: 10px;
   background: color-mix(in srgb, var(--danger, #f7768e) 10%, transparent);
-  color: var(--danger, #f7768e);
+  color: color-mix(in srgb, var(--danger, #f7768e) 65%, var(--fg));
   font-family: var(--chrome-font, inherit);
   font-size: 0.78125rem;
   line-height: 1.4;
@@ -3680,7 +3680,7 @@
   flex: 1 1 auto;
   font-family: var(--chrome-font, inherit);
   font-size: 0.71875rem;
-  color: var(--fg-faint, #6f7488);
+  color: var(--fg-dim, #a9b1d6);
 }
 .chat-launch-cancel {
   flex: 0 0 auto;
@@ -3689,7 +3689,7 @@
   margin: -10px -8px -10px 0;
   border: 0;
   background: transparent;
-  color: var(--fg-faint, #6f7488);
+  color: var(--fg-dim, #a9b1d6);
   font-size: 0.9375rem;
   line-height: 1;
   cursor: pointer;
@@ -3708,12 +3708,12 @@
   font-size: 0.6875rem;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: var(--fg-faint, #6f7488);
+  color: var(--fg-dim, #a9b1d6);
 }
 .chat-launch-note {
   font-size: 0.71875rem;
   line-height: 1.4;
-  color: var(--fg-faint, #6f7488);
+  color: var(--fg-dim, #a9b1d6);
 }
 .chat-launch-models {
   display: flex;
@@ -3742,7 +3742,7 @@
 /* Selection is aria-pressed, so the visual state and the announced state can
    never drift apart. */
 .chat-launch-model[aria-pressed="true"] {
-  color: var(--accent, #7aa2f7);
+  color: color-mix(in srgb, var(--accent, #7aa2f7) 65%, var(--fg));
   border-color: color-mix(in srgb, var(--accent, #7aa2f7) 65%, transparent);
   background: color-mix(in srgb, var(--accent, #7aa2f7) 12%, transparent);
 }
@@ -3817,7 +3817,7 @@
   white-space: nowrap;
   font-family: var(--mono-font, monospace);
   font-size: 0.65625rem;
-  color: var(--fg-faint, #6f7488);
+  color: var(--fg-dim, #a9b1d6);
   line-height: 1.15;
 }
 .chat-folder-chip:hover:not(:disabled) {
@@ -3831,7 +3831,7 @@
   background: color-mix(in srgb, var(--accent, #7aa2f7) 12%, transparent);
 }
 .chat-folder-chip[aria-pressed="true"] .chat-folder-chip-name {
-  color: var(--accent, #7aa2f7);
+  color: color-mix(in srgb, var(--accent, #7aa2f7) 65%, var(--fg));
 }
 .chat-folder-chip:disabled {
   opacity: 0.5;

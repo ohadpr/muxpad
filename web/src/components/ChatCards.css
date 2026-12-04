@@ -194,7 +194,7 @@
   z-index: 1;
   font-size: 0.6875rem;
   line-height: 1.3;
-  color: var(--chat-faint);
+  color: var(--chat-dim);
   font-variant-numeric: tabular-nums;
   pointer-events: none;
 }

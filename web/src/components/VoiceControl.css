@@ -49,7 +49,7 @@
 
 .voice-btn.is-live:hover {
   color: var(--chat-accent-fg, #fff);
-  background: color-mix(in srgb, var(--chat-danger) 85%, #000);
+  background: color-mix(in srgb, var(--chat-danger) 86%, var(--chat-fg));
 }
 
 /* ── The live bar ─────────────────────────────────────────────────────────── */
@@ -95,7 +95,7 @@
 
 .voice-bar-budget {
   margin-left: auto;
-  color: var(--chat-faint);
+  color: var(--chat-dim);
 }
 
 .voice-bar-msg {
@@ -121,12 +121,12 @@
 
 .voice-bar-stop {
   margin-left: 8px;
-  color: #fff;
+  color: var(--chat-accent-fg, #fff);
   background: var(--chat-danger);
 }
 
 .voice-bar-stop:hover {
-  background: color-mix(in srgb, var(--chat-danger) 85%, #000);
+  background: color-mix(in srgb, var(--chat-danger) 86%, var(--chat-fg));
 }
 
 .voice-bar-dismiss {
@@ -146,31 +146,36 @@
   width: 8px;
   height: 8px;
   flex: 0 0 auto;
+  box-sizing: border-box;
   border-radius: 50%;
   background: var(--chat-dim);
 }
 
-/* Connecting — a slow pulse that reads as "not yet". */
+/* Connecting — hollow ring + slow pulse so it differs by shape even with
+   prefers-reduced-motion. */
 .voice-bar.-connecting .voice-dot {
-  background: var(--chat-faint);
+  background: transparent;
+  border: 1.5px solid var(--chat-dim);
   animation: voice-pulse 1.4s ease-in-out infinite;
 }
 
-/* Listening — the mic is open. Steady, so it does not compete for attention
-   with the two states that mean something is happening. */
+/* Listening — the mic is open. Filled disc, steady. */
 .voice-bar.-listening .voice-dot {
   background: var(--chat-accent);
 }
 
-/* Working — the agent has the request. */
+/* Working — the agent has the request. Rounded square in theme-tuned amber. */
 .voice-bar.-thinking .voice-dot {
-  background: #d19a3a;
+  border-radius: 2px;
+  background: var(--status-working, #d19a3a);
   animation: voice-pulse 1s ease-in-out infinite;
 }
 
-/* Speaking — fastest pulse, because it is the one state where the user should
-   wait a beat before talking over it. */
+/* Speaking — wide pill + fastest pulse, distinct in shape even when still. */
 .voice-bar.-speaking .voice-dot {
+  width: 12px;
+  height: 6px;
+  border-radius: 3px;
   background: var(--chat-accent);
   animation: voice-pulse 0.6s ease-in-out infinite;
 }

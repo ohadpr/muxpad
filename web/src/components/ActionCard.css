@@ -10,14 +10,15 @@
  * that posted three times does not grow three banners across its width.
  */
 .action-card {
-  /* One hue per outcome. `pending` is the loud one, because it is the only
-     state that is asking for something — and it is where an act spends most of
-     its life, since every outbound integration goes through an approval. */
-  --a-wait: #f0943f;
-  --a-sent: #4f9d69;
-  --a-declined: #8f8fb0;
-  --a-failed: #d4564b;
+  /* One hue per outcome, drawn from the theme's own status tokens so light and
+     dark surfaces both clear contrast (the hardcoded pastels measured 2.07–4.01:1
+     on light cards and 3.45–4.21:1 for failed on dark ones). */
+  --a-wait: var(--status-working, #f0943f);
+  --a-sent: var(--status-ready, #4f9d69);
+  --a-declined: var(--chat-dim, #5b5b6b);
+  --a-failed: var(--status-blocked, #d4564b);
   --a-mark: var(--a-sent);
+  --a-ink: color-mix(in srgb, var(--a-mark) var(--status-ink-mix, 55%), var(--chat-fg, #1c1c22));
   --a-wash: 13%;
   /* One line box shared by the glyph, the text and the link, so all three
      centre on the same thing rather than each centring on itself. */
@@ -97,12 +98,12 @@
    what happened. */
 .action-card__state {
   flex: 0 0 auto;
-  color: var(--a-mark);
+  color: var(--a-ink);
   font-variant-caps: all-small-caps;
   letter-spacing: 0.04em;
 }
 .action-card__detail {
-  color: var(--chat-fg-dim, #5b5b6b);
+  color: var(--chat-dim, #5b5b6b);
 }
 
 .action-card__toggle {
@@ -110,7 +111,7 @@
   padding: 0;
   border: 0;
   background: none;
-  color: var(--chat-fg-dim, #5b5b6b);
+  color: var(--chat-dim, #5b5b6b);
   font: inherit;
   text-decoration: underline;
   text-decoration-style: dotted;
@@ -141,7 +142,7 @@
   height: var(--a-line);
   display: grid;
   place-items: center;
-  color: var(--a-mark);
+  color: var(--a-ink);
   text-decoration: none;
   font-weight: 560;
 }

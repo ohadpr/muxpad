@@ -82,13 +82,13 @@ describe('the armed destructive control, on every theme that ships', () => {
   });
 
   it('records what the mix buys: margin over raw --danger on the worst theme', () => {
-    // Raw --danger passes by 0.03 on dracula and failed outright on acme until
-    // acme's danger was deepened. If a later change points --armed-fill back at
+    // Raw --danger failed outright on acme (4.18) and sat at 4.53 on dracula
+    // until both were fixed to clear 4.5 on --bg / --bg-pane-face (memphis is
+    // now the floor at 4.91). If a later change points --armed-fill back at
     // --danger, this goes red and says what the mix was buying.
     const pct = armedMixPercent();
     const raw = themes().map((t) => ratio(rgb(t.danger), rgb(t.bg)));
     const mixed = themes().map((t) => ratio(mix(t.danger, t.fg, pct), rgb(t.bg)));
-    expect(Math.min(...raw)).toBeLessThan(4.75);
     expect(Math.min(...mixed)).toBeGreaterThan(Math.min(...raw) + 0.25);
   });
 });

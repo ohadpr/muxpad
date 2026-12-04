@@ -24,7 +24,7 @@
   letter-spacing: 0.02em;
 }
 .doc-booting {
-  color: var(--fg-faint);
+  color: var(--fg-dim);
 }
 .doc-error {
   color: var(--danger);
@@ -59,7 +59,7 @@
   padding: 4px 2px;
 }
 .doc-text-block::placeholder {
-  color: var(--fg-faint);
+  color: var(--fg-dim);
 }
 
 .doc-add-bar {
@@ -88,6 +88,6 @@
   cursor: default;
 }
 .doc-add-hint {
-  color: var(--fg-faint);
+  color: var(--fg-dim);
   font-size: 0.75rem;
 }

@@ -75,7 +75,6 @@
 .mobile-input-key-danger {
   color: var(--danger);
   border-color: var(--danger);
-  opacity: 0.85;
 }
 .mobile-input-row {
   display: flex;
@@ -119,7 +118,7 @@
    off textContent, so a stray <br> can't keep it hidden). */
 .mobile-input-editable.is-empty::before {
   content: attr(data-placeholder);
-  color: var(--fg-faint);
+  color: var(--fg-dim);
   pointer-events: none;
 }
 

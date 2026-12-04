@@ -33,6 +33,7 @@
   --status-working: var(--rail-status-working);
   --status-blocked: var(--rail-status-blocked);
   --status-dead: var(--rail-status-dead);
+  scrollbar-color: var(--rail-ink-faint) transparent;
   background: var(--rail-surface);
   color: var(--fg);
 }
@@ -132,6 +133,7 @@
   --status-working: var(--rail-status-working);
   --status-blocked: var(--rail-status-blocked);
   --status-dead: var(--rail-status-dead);
+  scrollbar-color: var(--rail-ink-faint) transparent;
   background: var(--rail-surface);
   color: var(--fg);
 }
@@ -635,7 +637,7 @@
   padding: 0 4px;
   border-radius: 9px;
   background: var(--danger, #e01e5a);
-  color: #fff;
+  color: var(--accent-fg);
   font-size: 0.6875rem;
   font-weight: 700;
   line-height: 17px;

@@ -413,6 +413,10 @@
   --status-working: var(--rail-status-working);
   --status-blocked: var(--rail-status-blocked);
   --status-dead: var(--rail-status-dead);
+  /* Standard scrollbar-color inherits the computed value from html/body, which
+     is the PANE's --fg-faint (1.83:1 on wokintosh's teal rail). Re-declare it
+     inside the rail island so the thumb tracks the rail's own palette. */
+  scrollbar-color: var(--rail-ink-faint) transparent;
   /* DERIVED TOKENS ARE SUBSTITUTED WHERE THEY ARE DECLARED, so these have to be
      re-derived here from the rail's values — and re-derived again on the
      selected row, which is painted in the pane's colour. This is the bug that
@@ -1941,11 +1945,6 @@
 .navtree-subs-pill[data-state="dead"] {
   --pill-hue: var(--status-dead);
 }
-/* PANES NEVER TAKE A STATE HUE. The pill counts boxes in a layout; whether
-   anything in them is working is the ROW's own mark, one cell along, and
-   colouring this too would put the same fact on two objects — the exact
-   duplication the sub-chat pill was built to remove. */
-.navtree-pane-pill,
 /* QUIET — idle only. The rail's own ink rather than a status hue, because
    "nothing is happening" is not a state the status channel owns: giving idle a
    colour would put a mark on every group in the list.
@@ -1954,7 +1953,7 @@
    whose only remaining state was the PARENT's: a chat with two running
    sub-agents expanded under it wore a green tick and nothing else. The caret
    says open; the hue says what the workers are doing. */
-  .navtree-subs-pill[data-state="idle"] {
+.navtree-subs-pill[data-state="idle"] {
   background: color-mix(in srgb, var(--fg) 11%, transparent);
   color: var(--fg-dim);
 }
@@ -1968,7 +1967,6 @@
   background: color-mix(in srgb, var(--pill-hue) 40%, transparent);
   color: color-mix(in srgb, var(--pill-hue) 40%, var(--fg));
 }
-.navtree-tab-row[data-active="true"] .navtree-pane-pill,
 .navtree-tab-row[data-active="true"] .navtree-subs-pill[data-state="idle"] {
   background: color-mix(in srgb, var(--fg) 20%, transparent);
   color: var(--fg);
@@ -1979,7 +1977,6 @@
 .navtree-tab-row[data-active="true"] .navtree-row-pill:hover {
   background: color-mix(in srgb, var(--pill-hue) 52%, transparent);
 }
-.navtree-pane-pill:hover,
 .navtree-subs-pill[data-state="idle"]:hover {
   background: color-mix(in srgb, var(--fg) 18%, transparent);
 }
@@ -2167,7 +2164,9 @@
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  color: var(--fg-faint);
+  /* Interactive icon button: --fg-dim clears 3:1 in every theme; --fg-faint
+     measured 2.51–2.96:1 on dark themes. */
+  color: var(--fg-dim);
   background: transparent;
   border: 0;
   padding: 0;
@@ -2205,16 +2204,14 @@
 }
 /* …and on the sheet, where the resting × is deliberately 16% opaque and the
    armed one must not be. Specificity, not duplication of intent. */
-.navtree[data-variant="sheet"] .navtree-wspick-row .navtree-close.-armed,
-.navtree[data-variant="sheet"] .navtree-pane-row-wrap .navtree-close.-armed {
+.navtree[data-variant="sheet"] .navtree-wspick-row .navtree-close.-armed {
   opacity: 1;
 }
 
-/* Sheet: the WORKSPACE-PICKER and PANE rows keep their × (neither is
-   swipeable). CHAT rows on the sheet render no × at all — pin, mark-unread and
-   close live under the row behind a left swipe. */
-.navtree[data-variant="sheet"] .navtree-wspick-row .navtree-close,
-.navtree[data-variant="sheet"] .navtree-pane-row-wrap .navtree-close {
+/* Sheet: the WORKSPACE-PICKER rows keep their × (not swipeable). CHAT rows on
+   the sheet render no × at all — pin, mark-unread and close live under the row
+   behind a left swipe. */
+.navtree[data-variant="sheet"] .navtree-wspick-row .navtree-close {
   flex-basis: var(--nt-hit);
   width: var(--nt-hit);
   height: var(--nt-hit); /* touch needs the full hit square */
@@ -2225,8 +2222,7 @@
 }
 /* The row you're on gets a slightly more present × — it's the one you're most
    likely to close, so it shouldn't need hunting. */
-.navtree[data-variant="sheet"] .navtree-wspick-row[data-active="true"] .navtree-close,
-.navtree[data-variant="sheet"] .navtree-pane-row-wrap[data-active="true"] .navtree-close {
+.navtree[data-variant="sheet"] .navtree-wspick-row[data-active="true"] .navtree-close {
   opacity: 0.4;
 }
 /* ── WHEN THE BUTTONS COME OUT ──────────────────────────────────────────────
@@ -2370,18 +2366,6 @@
   background-color: var(--nt-hover);
   color: var(--danger);
 }
-/* The PANE row is split out of that rule rather than sharing it, because its
-   selection is still a solid accent block (see the sheet's pane list, and the
-   note there on why it has to be): a pane row never stopped emitting
-   `data-state`, so it still carries a state tint and still cannot spend the tint
-   channel on selection. The inversion is therefore still exactly right HERE —
-   red on a saturated accent is unreadable, so the square becomes the block's own
-   ink and the glyph stays --danger against that. Sharing one rule across two
-   surfaces that no longer share a fill is what would be wrong. */
-.navtree-pane-row-wrap[data-active="true"] .navtree-close:hover {
-  background-color: var(--accent-fg);
-  color: var(--danger);
-}
 
 /* ─── ARCHIVE is not destructive, and must not hover red ──────────────────
    It borrows `.navtree-close` for its geometry (the hit box, the hover square,
@@ -2482,112 +2466,6 @@
   color: var(--accent);
 }
 
-/* ─── Sheet pane list (mobile: tab row expands into its panes) ───────── */
-
-/* The pane expander's old chevron rules are GONE with the chevron: it is a
-   `.navtree-pane-pill` now, sharing the sub-chat pill's shape so the rail has
-   one disclosure object instead of two that differ by accident. A stylesheet
-   keeping the dead selector is how a layout grows a second answer to one
-   question. */
-
-/* The expanded pane rows — one hierarchy step deeper than tab rows. */
-.navtree-pane-list {
-  display: flex;
-  flex-direction: column;
-  /* LEFT is DERIVED, so the 18px hierarchy step survives a change to the icon
-     column. A tab name starts at `pad + disc + col-icon` inside the list; a
-     pane label has to start 18px further in, and the pane button contributes
-     8px of its own padding — so the list's inset is that sum minus the 8px the
-     button already pays. Written as a literal (64px) it silently shrank to a
-     6px step the moment the icon track grew.
-     RIGHT is ZERO: the row's own air lives on .navtree-pane-row-wrap below, so
-     the pane's accent block ends on the same x as a tab row's block instead of
-     4px short of it, and the rightmost ink in every sheet row lands on one
-     vertical line. */
-  padding: 2px 0 6px calc(var(--nt-pad) + var(--nt-disc) + var(--nt-col-icon) + 18px - 8px);
-}
-/* Pane row = navigable pill + trailing × sibling (can't nest the × in the
-   row's own <button>). The wrap owns the flex row + the hover-reveal. */
-.navtree-pane-row-wrap {
-  display: flex;
-  align-items: center;
-  /* Anchor for the row's own left state bar (StateChip.css) — pane rows speak
-     the same state language as the tabs above them, one indent deeper. */
-  position: relative;
-  /* Same air a tab row's padding gives its tail, on the row's own box rather
-     than on the list, because THIS is the box that paints the accent block
-     when the pane is the one you are in. On the list it was outside the block
-     and bought the block nothing. */
-  padding-right: var(--nt-air);
-}
-/* The chip trails the button, which grows; no fixed track down here, because a
-   pane list is short and never scanned as a column of its own. A sibling of the
-   button rather than a child — see NavTree.tsx for why — so its space is a
-   margin on the WRAP's flex line, and an idle (empty) chip pays nothing. Air,
-   not the gutter, for the same reason as the tab rows': the thing in front of
-   it is a label that ends at its truncation point. */
-.navtree-pane-row-wrap > .navtree-state:not(:empty) {
-  margin-left: var(--nt-air);
-}
-/* Re-inked against the solid block, same rule as the tab row's controls. */
-.navtree-pane-row-wrap[data-active="true"] .navtree-close {
-  color: color-mix(in srgb, var(--accent-fg) 78%, var(--accent));
-}
-.navtree-pane-row-wrap[data-active="true"] .navtree-close:hover {
-  background-color: var(--accent-fg);
-  color: var(--danger);
-}
-.navtree-pane-row-wrap .navtree-pane-row {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-/* Same rule as the tab rows above, for the same reason: the pane you are
-   looking at holds focus, so `:focus-within` pinned its close button open. */
-.navtree-pane-row-wrap:hover .navtree-close,
-.navtree-pane-row-wrap:has(:focus-visible) .navtree-close {
-  flex-basis: var(--nt-ctl);
-  width: var(--nt-ctl);
-  margin-left: 0;
-  opacity: 1;
-}
-.navtree-pane-row {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  height: calc(var(--nt-row-tab) - 4px);
-  padding: 0 8px;
-  background: transparent;
-  border: none;
-  border-radius: var(--nt-pill);
-  color: var(--fg-dim);
-  font-family: inherit;
-  font-size: 0.95em;
-  text-align: left;
-  cursor: pointer;
-  touch-action: manipulation;
-  -webkit-tap-highlight-color: transparent;
-}
-.navtree-pane-row:active {
-  background-color: var(--bg-hover);
-}
-/* The pane you're currently viewing shares the active TAB's exact language — a
-   full-row SOLID accent block with the accent's own ink — just one indent
-   deeper, so the relationship reads from POSITION (parent tab, child pane
-   below it), not from a different colour or shape. It used to be a slightly
-   STRONGER tint than the tab's, which is exactly the distinction that stopped
-   being available: tints now mean state, and two levels of selection told
-   apart by 4% of accent were never a real distinction anyway. The block lives
-   on the WRAP so it spans the whole row, × included, exactly like the tab (an
-   inset chip that stopped short of the × was what made them feel like two
-   different things). No bold — weight means unread. */
-.navtree-pane-row-wrap[data-active="true"] {
-  background-color: var(--accent);
-  border-radius: var(--nt-pill);
-}
-.navtree-pane-row[data-active="true"] .navtree-pane-label {
-  color: var(--accent-fg);
-}
-
 /* Unread = "done, unreviewed" — an agent finished a turn here while you weren't
    looking, or you marked it. A BOLD name, like unread mail: orthogonal to the
    red attention dot and the active pill, and the ONE thing weight now means. */
@@ -2626,8 +2504,7 @@
    NOT the row you are on: `data-working` is already false there (see
    NavTree.tsx), because bold means "come back to this". */
   .navtree-tab-row[data-working="true"]
-  .navtree-name-text,
-.navtree-pane-row[data-unread="true"] .navtree-pane-label {
+  .navtree-name-text {
   /* ── 600, NOT 700: THE WEIGHT STOPPED HAVING TO CARRY THIS ───────────
      It was 700 because weight was the ONLY channel — the colour step had
      been removed (dimming read names failed AA on four themes), so the
@@ -2644,39 +2521,6 @@
      with both rows the same ink, is the thing that was "not strong enough". */
   color: var(--fg);
 }
-/* The WORKSPACE-level unread bold is deliberately gone. `unread` bolded pane +
-   tab + workspace simultaneously — the exact triple-signal the attention dot
-   already refuses (it renders on collapsed workspace rows only, so it never
-   repeats what an expanded tab is already saying). Pane and tab keep the bold;
-   the workspace row now says the same thing once, in the status rail. */
-.navtree-pane-label {
-  /* GROW, so the status column that follows is pushed to the row's right edge
-     and lands on the same vertical line as every tab and workspace mark. It was
-     `flex: 0 1 auto` when the glyph was meant to trail the name — which is
-     precisely what made the old rail unscannable. */
-  flex: 1 1 auto;
-  text-align: left;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.navtree-pane-loading {
-  padding: 4px 8px;
-  /* Text, so --fg-dim — see .navtree-ws-count for the measured reason. */
-  color: var(--fg-dim);
-}
-/* Shown when the pane-list poll has missed repeatedly (D16). Any marks still
-   rendered below are a stale snapshot, so this has to be legible rather than a
-   whisper — but it is a transient condition, not an error the user caused, so
-   it stays --fg-dim rather than --danger. */
-.navtree-pane-error {
-  padding: 4px 8px;
-  color: var(--fg-dim);
-  font-size: 0.6875rem;
-  font-style: italic;
-}
-
 /* ─── Inline rename (sidebar) ────────────────────────────────────────── */
 
 .navtree-rename {
@@ -2813,7 +2657,7 @@
   gap: 8px;
 }
 .navtree-menu-caret {
-  color: var(--fg-faint);
+  color: var(--fg-dim);
   font-size: 0.875rem;
   line-height: 1;
 }
@@ -3143,6 +2987,7 @@
   --status-working: var(--rail-status-working);
   --status-blocked: var(--rail-status-blocked);
   --status-dead: var(--rail-status-dead);
+  scrollbar-color: var(--rail-ink-faint) transparent;
   /* flex-basis is overridden inline with the persisted/dragged width; this
      is just the fallback before React mounts. grow/shrink stay 0 so the rail
      holds whatever width the user dragged. Kept in step with
@@ -3887,23 +3732,6 @@ body.sidenav-resizing iframe {
    the done-drawer head uses, saying what clicking a row in THIS list does.
    The switch surface has none: it is the navigator, and a caption over the
    navigator says nothing. */
-
-/* ─── The sheet's pane list, re-indented ──────────────────────────────────
-   The hierarchy step is still 18px under where a tab NAME starts — but a tab
-   name starts at lead + emoji + gap now, not at pad + disclosure + icon-track,
-   because the leading disclosure column is gone. Derived from the same tokens
-   the rows use, so the step cannot silently shrink again. The 8px subtraction
-   is the pane button's own padding, which already pays part of the indent. */
-.navtree[data-variant="sheet"] .navtree-pane-list {
-  padding-inline-start: calc(
-    var(--nt-rail-lead) +
-    var(--nt-rail-emoji) +
-    var(--nt-rail-gap) +
-    18px -
-    8px
-  );
-  padding-inline-end: 0;
-}
 
 /* ── A WORKER IS QUIETER, NOT INDENTED ──────────────────────────────────────
    A sub-chat that is still running is a row on the rail again (see

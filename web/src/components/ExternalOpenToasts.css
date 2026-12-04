@@ -70,14 +70,14 @@
   border-color: var(--fg-faint);
 }
 .external-open-toast-action:focus-visible {
-  outline: 2px solid var(--fg-faint);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
 .external-open-toast-dismiss {
   background: transparent;
   border: none;
-  color: var(--fg-faint);
+  color: var(--fg-dim);
   font-size: 1.125rem;
   line-height: 1;
   width: 22px;
@@ -93,6 +93,6 @@
   color: var(--fg);
 }
 .external-open-toast-dismiss:focus-visible {
-  outline: 2px solid var(--fg-faint);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
