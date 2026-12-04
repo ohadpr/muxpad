@@ -29,18 +29,56 @@ export const TEAM_ADOPTED_MARKER = '.team-adopted';
 /** The team notes seed carries this; a file without it predates the fork. */
 const TEAM_NOTES_MARK = 'TEAM NOTES';
 
-export function adoptTeamDataDir(dataDir: string, now = Date.now()): { quarantined?: string } {
+/** Review R2 (D7): written by a SOLO boot of an adopted directory. */
+export const SOLO_SINCE_MARKER = '.solo-since-team';
+
+/**
+ * Review R2 (D7): adoption happens on a TEAM-mode boot only, and its record
+ * says so (`team <iso>`). A solo boot of the fork leaves the notes where they
+ * are (they are still that person's), and if the directory had been adopted
+ * it leaves a `.solo-since-team` mark: whatever the notes gained while solo
+ * goes for review again on the next team boot. A marker written by an older
+ * build — which adopted on ANY boot, solo included — proves nothing, so the
+ * notes are treated as pre-team.
+ */
+export function adoptTeamDataDir(
+  dataDir: string,
+  opts: { team: boolean; now?: number },
+): { quarantined?: string } {
   pruneRetiredHelp(dataDir);
+  const now = opts.now ?? Date.now();
   const marker = join(dataDir, TEAM_ADOPTED_MARKER);
-  if (existsSync(marker)) return {};
+  const soloMark = join(dataDir, SOLO_SINCE_MARKER);
+  let recorded = '';
+  try {
+    recorded = readFileSync(marker, 'utf8');
+  } catch {
+    /* never adopted */
+  }
+  const adopted = recorded.startsWith('team ');
+  const legacyMark = !!recorded && !adopted;
+  const soloSince = existsSync(soloMark);
+  if (!opts.team) {
+    try {
+      if (adopted && !soloSince) writeFileSync(soloMark, `${new Date(now).toISOString()}\n`);
+    } catch {
+      /* best-effort: worst case the next team boot keeps the notes */
+    }
+    return {};
+  }
+  if (adopted && !soloSince) return {};
   let quarantined: string | undefined;
   const notes = agentNotesPath(dataDir);
   try {
-    if (existsSync(notes) && !readFileSync(notes, 'utf8').includes(TEAM_NOTES_MARK)) {
+    if (
+      existsSync(notes) &&
+      (soloSince || legacyMark || !readFileSync(notes, 'utf8').includes(TEAM_NOTES_MARK))
+    ) {
       quarantined = join(dataDir, AGENT_NOTES_FILE.replace(/\.md$/, `.imported-${now}.md`));
       renameSync(notes, quarantined);
     }
-    writeFileSync(marker, `${new Date(now).toISOString()}\n`);
+    writeFileSync(marker, `team ${new Date(now).toISOString()}\n`);
+    if (soloSince) unlinkSync(soloMark);
   } catch {
     // Unreadable or unwritable: retried next boot, before anything is marked.
   }

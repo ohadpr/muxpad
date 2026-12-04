@@ -30,7 +30,7 @@ function personalDir() {
 /** Boot order, as index.ts and node-agent do it. */
 function boot(dir: string) {
   seedAgentInstructions(dir);
-  const r = adoptTeamDataDir(dir);
+  const r = adoptTeamDataDir(dir, { team: true });
   ensureAgentNotes(dir);
   return r;
 }

@@ -239,7 +239,9 @@ export async function startNodeAgent(opts: NodeAgentOptions): Promise<{ close: (
   seedAgentInstructions(dataDir);
   seedChatMode(dataDir);
   retireLegacyChatModeFile(dataDir);
-  adoptTeamDataDir(dataDir);
+  // A node of a team install is a team machine: its data dir never served
+  // anyone's solo muxpad, so it adopts on every boot (review R2, D7).
+  adoptTeamDataDir(dataDir, { team: true });
   ensureAgentNotes(dataDir);
 
   // ── THIS MACHINE'S OWN ARCHIVE ──────────────────────────────────────────
