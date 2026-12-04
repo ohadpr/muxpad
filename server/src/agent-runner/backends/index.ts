@@ -1,23 +1,37 @@
 // Backend dispatch. The harness parses `--backend <id>` and calls this to
 // construct the matching AgentBackend; everything downstream speaks the
 // provider-neutral interface.
+//
+// ── EACH BACKEND IS LOADED ONLY WHEN IT IS THE ONE ASKED FOR ──────────────
+// A runner hosts exactly one backend for its whole life, and the Claude one
+// statically imports `@anthropic-ai/claude-agent-sdk`: importing it alone takes
+// a bare Node 24 process from ~43 MB to ~72 MB RSS (~63 ms, 5-run median). With
+// static imports every codex, cursor and antigravity runner paid that cost at
+// boot for nothing. Measured (5-run medians, Node v24.13.1, dist import +
+// createBackend):
+//   · codex:       128 ms → 55 ms, 89 MB → 65 MB RSS (−24 MB)
+//   · cursor:      114 ms → 44 ms, 89 MB → 65 MB RSS (−24 MB)
+//   · antigravity:  93 ms → 45 ms, 89 MB → 65 MB RSS (−24 MB)
+//   · claude:     ~107 ms, ~92 MB RSS (loads the same modules as before)
+// A fresh non-Claude session still dynamic-imports the SDK once inside
+// `accountCompletion` after turn 1 to self-title; resumed sessions never do.
 import type { BackendId } from '../protocol.js';
-import { createAntigravityBackend } from './antigravity.js';
-import { createClaudeBackend } from './claude.js';
-import { createCodexBackend } from './codex.js';
-import { createCursorBackend } from './cursor.js';
 import type { AgentBackend, BackendOptions, RunnerHost } from './types.js';
 
-export function createBackend(id: BackendId, host: RunnerHost, opts: BackendOptions): AgentBackend {
+export async function createBackend(
+  id: BackendId,
+  host: RunnerHost,
+  opts: BackendOptions,
+): Promise<AgentBackend> {
   switch (id) {
     case 'claude':
-      return createClaudeBackend(host, opts);
+      return (await import('./claude.js')).createClaudeBackend(host, opts);
     case 'codex':
-      return createCodexBackend(host, opts);
+      return (await import('./codex.js')).createCodexBackend(host, opts);
     case 'cursor':
-      return createCursorBackend(host, opts);
+      return (await import('./cursor.js')).createCursorBackend(host, opts);
     case 'antigravity':
-      return createAntigravityBackend(host, opts);
+      return (await import('./antigravity.js')).createAntigravityBackend(host, opts);
     default:
       throw new Error(`unknown backend: ${id}`);
   }

@@ -1,4 +1,4 @@
-import type { Tab } from '@muxpad/shared';
+import type { PaneSpec, Tab } from '@muxpad/shared';
 import {
   AgentModeInputSchema,
   BOOTSTRAP_TAB_NAME,
@@ -16,6 +16,7 @@ import { z } from 'zod';
 import { bootstrapTab, deleteTabCascade } from '../agent-tab.js';
 import { lastMessagesForTabs } from '../chat/last-message.js';
 import type { EventBus } from '../events.js';
+import { fanoutRefusal } from '../fanout-cap.js';
 import type { PaneOps } from '../node-link/PaneRouter.js';
 import { hasProjectContext } from '../project-root.js';
 import { type PtydCache, cronsByTab, decoratePane, decorateTab } from '../ptyd-cache.js';
@@ -30,9 +31,42 @@ import { TabStore } from '../store/TabStore.js';
 import { WorkspaceStore } from '../store/WorkspaceStore.js';
 import { pruneDeadPanes } from '../store/migrations.js';
 import type { TabActivity } from '../tab-activity.js';
-import { type ClockSnapshot, clockSnapshot, reviveChat, tabLifecycle } from '../tab-clock.js';
+import {
+  type ClockSnapshot,
+  clockSnapshot,
+  reviveChat,
+  tabLifecycle,
+  tabLiveChildTabs,
+} from '../tab-clock.js';
 import { decorateSelectedTabs, liveCorpusTabs, orderedTabsForWorkspace } from '../tab-list.js';
 import { retireChat } from '../tab-retire.js';
+
+/** Names compare case- and whitespace-insensitively: `Audit  Billing ` is `audit billing`. */
+const normName = (s: string): string => s.trim().replace(/\s+/g, ' ').toLowerCase();
+
+/**
+ * The parent's LIVE child chat called `name`, with its pane — or null.
+ * Live = not done by the clock (retired, delivered, died) AND its pane's
+ * runner is not dead; a dead or finished worker is no place to send a brief.
+ */
+export function findLiveNamedChild(
+  db: Database.Database,
+  cache: PtydCache,
+  parentTabId: string,
+  name: string,
+): { tab: Tab; pane: PaneSpec } | null {
+  const want = normName(name);
+  const tabs = new TabStore(db);
+  const panes = new PaneStore(db);
+  for (const id of tabLiveChildTabs(db, parentTabId)) {
+    const tab = tabs.getById(id);
+    if (!tab || normName(tab.name) !== want) continue;
+    const pane = panes.listByTab(id)[0];
+    if (!pane || cache.getStatus(pane.id, false) === 'dead') continue;
+    return { tab, pane };
+  }
+  return null;
+}
 
 /**
  * CRUD for tabs (the things in the tab bar). Each tab belongs to a
@@ -122,6 +156,16 @@ export function tabsRoutes(deps: {
          * machine that asked for it.
          */
         node_id: z.string().optional(),
+        /**
+         * REUSE A LIVE SAME-NAMED CHILD instead of starting a duplicate — what
+         * `muxpad agent new --name=X` sends unless `--new`. After a compaction
+         * or a respawn a parent tends to start "audit billing" again next to
+         * the one still running, which doubles the cost and yields two reports
+         * that disagree. See {@link findLiveNamedChild}.
+         */
+        reuse_named: z.boolean().optional(),
+        /** `--force`: start this sub-agent even over the fan-out cap (fanout-cap.ts). */
+        force: z.boolean().optional(),
       })
       .parse(await c.req.json().catch(() => ({})));
     // A tab holds one thing, so it cannot be BORN split either — the same
@@ -198,6 +242,26 @@ export function tabsRoutes(deps: {
     // chat sits provisionless with no explanation.
     if (body.node_id && !new NodeStore(deps.db).get(body.node_id))
       return c.json({ error: { code: 'invalid_request', message: 'no such host' } }, 400);
+    const isAgentChild = body.bootstrap === 'agent' && spawned_by !== null;
+    if (isAgentChild) {
+      // Routing another brief to an existing live child uses no additional slot,
+      // so named reuse is checked BEFORE the fan-out cap.
+      if (body.reuse_named && body.name?.trim()) {
+        const hit = findLiveNamedChild(deps.db, deps.cache, spawned_by, body.name);
+        if (hit)
+          return c.json(
+            {
+              ...hit.tab,
+              workspace_id,
+              panes: [decoratePane(deps.cache, hit.pane, deps.db)],
+              reused: true,
+            },
+            200,
+          );
+      }
+      const refusal = !body.force && fanoutRefusal(deps.db, spawned_by);
+      if (refusal) return c.json({ error: { code: 'fanout_cap', message: refusal } }, 429);
+    }
     const created = await bootstrapTab(deps, {
       workspace_id,
       name,

@@ -282,9 +282,15 @@ function deliverSend(b: AgentBackend, text: string): void {
     });
 }
 
+// Awaited at top level: the backend module is loaded on demand (see
+// backends/index.ts), and nothing below runs until it exists.
 const backend: AgentBackend | null = pickMode
   ? null
-  : createBackend(requestedBackend, host, { requestedSid, requestedModel, mode: requestedMode });
+  : await createBackend(requestedBackend, host, {
+      requestedSid,
+      requestedModel,
+      mode: requestedMode,
+    });
 
 function connect(): void {
   if (closed || !backend) return;

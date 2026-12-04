@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { EventBus } from '../events.js';
+import { isCapValue } from '../fanout-cap.js';
 import { MAX_PREF_BYTES, PrefStore, isPrefKey } from '../store/PrefStore.js';
 
 /**
@@ -40,6 +41,18 @@ export function prefsRoutes(deps: { db: Database.Database; events: EventBus }): 
     if (value !== null && Buffer.byteLength(value, 'utf8') > MAX_PREF_BYTES)
       return c.json(
         { error: { code: 'invalid_request', message: `value exceeds ${MAX_PREF_BYTES} bytes` } },
+        400,
+      );
+    // Fan-out caps (fanout-cap.ts): refuse garbage here with a sentence rather
+    // than storing a row readCap would silently treat as the default.
+    if ((key === 'subagent_cap' || key === 'agent_cap') && value !== null && !isCapValue(value))
+      return c.json(
+        {
+          error: {
+            code: 'invalid_request',
+            message: 'a sub-agent cap is a whole number from 1, or "off"',
+          },
+        },
         400,
       );
     const s = store();

@@ -1056,6 +1056,8 @@ later), not a single generic verb (\`check\`, \`review\`, \`fix\`), and not a
 sentence. If
 the subject has a proper name, use it in full: the point of the name is that it
 still means something to someone who was not in this conversation.
+Reusing a \`--name\` this chat already has live sends the brief to that worker
+instead of starting a twin; \`--new\` forces a fresh one.
 
 **Do not relay the harness's own housekeeping.** Notices about MCP servers that
 need authorizing, connectors that are not signed in, or tools that are

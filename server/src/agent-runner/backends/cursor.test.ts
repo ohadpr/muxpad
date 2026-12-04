@@ -10,6 +10,17 @@ import type { RunnerFrame } from '../protocol.js';
 import { createCursorBackend } from './cursor.js';
 import type { RunnerHost } from './types.js';
 
+// A fresh session self-titles through a real haiku call; never from a test.
+// Tests that assert self-titling configure `titleResult` directly.
+let titleResult: string | null = null;
+const titlePrompts: string[] = [];
+vi.mock('../../claude-accounts/completion.js', () => ({
+  accountCompletion: async function* (args: { prompt: string }) {
+    titlePrompts.push(args.prompt);
+    if (titleResult) yield { type: 'result', subtype: 'success', result: titleResult };
+  },
+}));
+
 interface FakeChild extends EventEmitter {
   stdout: EventEmitter;
   stderr: EventEmitter;
@@ -65,6 +76,8 @@ describe('cursor backend', () => {
   let dataDir: string;
   let prev: string | undefined;
   beforeEach(() => {
+    titleResult = null;
+    titlePrompts.length = 0;
     dataDir = mkdtempSync(join(tmpdir(), 'cursor-'));
     prev = process.env.MUXPAD_DATA_DIR;
     process.env.MUXPAD_DATA_DIR = dataDir;
@@ -670,6 +683,39 @@ describe('cursor backend', () => {
       await Promise.race([done, new Promise((r) => setTimeout(r, 100))]);
       expect(settled).toBe(true);
       expect(listedModels).toBe(false);
+    });
+  });
+
+  describe('self-titling', () => {
+    it('titles a fresh session after its first completed turn, and skips resumed sessions', async () => {
+      titleResult = 'Fix login redirect';
+      const { b, frames, calls } = await boot();
+      b.send('fix the login redirect');
+      await tick();
+      const turn = calls[1]!.child;
+      line(turn, { type: 'system', subtype: 'init', session_id: 'cur-title', model: 'Auto' });
+      line(turn, {
+        type: 'assistant',
+        message: { content: [{ type: 'text', text: 'Patched the callback URL.' }] },
+      });
+      line(turn, { type: 'result', subtype: 'success', is_error: false, result: 'Patched.' });
+      closeChild(turn, 0);
+      await tick();
+      expect(frames).toContainEqual({ t: 'title', title: 'Fix login redirect' });
+      expect(titlePrompts).toHaveLength(1);
+      expect(titlePrompts[0]).toContain('fix the login redirect');
+      expect(titlePrompts[0]).toContain('Patched the callback URL.');
+
+      titlePrompts.length = 0;
+      const resumed = await boot('cur-existing');
+      resumed.b.send('more');
+      await tick();
+      const rTurn = resumed.calls[1]!.child;
+      line(rTurn, { type: 'result', subtype: 'success', is_error: false, result: 'ok' });
+      closeChild(rTurn, 0);
+      await tick();
+      expect(resumed.frames.filter((f) => f.t === 'title')).toHaveLength(0);
+      expect(titlePrompts).toHaveLength(0);
     });
   });
 });

@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ChatEvent } from '@muxpad/shared';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { muxpadTranscriptPath } from '../../chat/TranscriptReader.js';
 import type { RunnerFrame } from '../protocol.js';
 import {
@@ -14,6 +14,17 @@ import {
   resolveAgyBin,
 } from './antigravity.js';
 import type { RunnerHost } from './types.js';
+
+// A fresh session self-titles through a real haiku call; never from a test.
+// Tests that assert self-titling configure `titleResult` directly.
+let titleResult: string | null = null;
+const titlePrompts: string[] = [];
+vi.mock('../../claude-accounts/completion.js', () => ({
+  accountCompletion: async function* (args: { prompt: string }) {
+    titlePrompts.push(args.prompt);
+    if (titleResult) yield { type: 'result', subtype: 'success', result: titleResult };
+  },
+}));
 
 /**
  * ── THE SCHEMA IS THE RISK, SO THE SCHEMA IS WHAT IS TESTED ─────────────
@@ -251,6 +262,8 @@ describe('antigravity backend', () => {
   let dataDir: string;
   let prev: string | undefined;
   beforeEach(() => {
+    titleResult = null;
+    titlePrompts.length = 0;
     dataDir = mkdtempSync(join(tmpdir(), 'agy-'));
     prev = process.env.MUXPAD_DATA_DIR;
     process.env.MUXPAD_DATA_DIR = dataDir;
@@ -436,6 +449,39 @@ describe('antigravity backend', () => {
       { spawn, listModels: noModels, bin: 'agy' },
     );
     expect(logs.join('\n')).toContain('chat mode is Claude-only');
+  });
+
+  it('titles a fresh session after its first completed turn, and skips resumed sessions', async () => {
+    titleResult = 'Deploy checklist review';
+    const { b, frames, calls } = await boot();
+    b.send('check the deploy checklist');
+    await tick();
+    const turn = calls[1]!.child;
+    line(turn, { event: 'init', conversation_id: 'conv-title', init: {} });
+    line(turn, {
+      event: 'result',
+      result: { status: 'SUCCESS', conversation_id: 'conv-title', response: 'All checks green.' },
+    });
+    turn.emit('close', 0);
+    await tick();
+    expect(frames).toContainEqual({ t: 'title', title: 'Deploy checklist review' });
+    expect(titlePrompts).toHaveLength(1);
+    expect(titlePrompts[0]).toContain('check the deploy checklist');
+    expect(titlePrompts[0]).toContain('All checks green.');
+
+    titlePrompts.length = 0;
+    const resumed = await boot('conv-existing');
+    resumed.b.send('anything else');
+    await tick();
+    const rTurn = resumed.calls[1]!.child;
+    line(rTurn, {
+      event: 'result',
+      result: { status: 'SUCCESS', conversation_id: 'conv-existing', response: 'Nope.' },
+    });
+    rTurn.emit('close', 0);
+    await tick();
+    expect(resumed.frames.filter((f) => f.t === 'title')).toHaveLength(0);
+    expect(titlePrompts).toHaveLength(0);
   });
 });
 
