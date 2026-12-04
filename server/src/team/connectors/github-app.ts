@@ -82,9 +82,39 @@ export class GithubApp {
     this.f = f ?? fetch;
   }
 
+  private readonly pushTokens = new Map<string, { value: string; expiresAt: number }>();
+
+  /**
+   * Review R2 (B3/B6): the token handed to `git` inside a pane. Contents write
+   * (push/fetch) on ONE repository of the installation and nothing else — no
+   * PRs, issues or reviews, no other repository. The server's own full token
+   * (PRs and comments, below) never leaves the server.
+   */
+  async pushToken(
+    repoName: string,
+    now = Date.now(),
+  ): Promise<{ value: string; expiresAt: number }> {
+    const hit = this.pushTokens.get(repoName);
+    if (hit && hit.expiresAt - 5 * 60_000 > now) return hit;
+    const t = await this.mint(now, {
+      repositories: [repoName],
+      permissions: { contents: 'write', metadata: 'read' },
+    });
+    this.pushTokens.set(repoName, t);
+    return t;
+  }
+
   /** An installation token, cached until five minutes before it expires. */
   async installationToken(now = Date.now()): Promise<{ value: string; expiresAt: number }> {
     if (this.token && this.token.expiresAt - 5 * 60_000 > now) return this.token;
+    this.token = await this.mint(now);
+    return this.token;
+  }
+
+  private async mint(
+    now: number,
+    scope?: { repositories: string[]; permissions: Record<string, string> },
+  ): Promise<{ value: string; expiresAt: number }> {
     const res = await this.f(
       `https://api.github.com/app/installations/${this.cfg.installationId}/access_tokens`,
       {
@@ -94,7 +124,9 @@ export class GithubApp {
           accept: 'application/vnd.github+json',
           'x-github-api-version': '2022-11-28',
           'user-agent': 'team-muxpad',
+          ...(scope ? { 'content-type': 'application/json' } : {}),
         },
+        ...(scope ? { body: JSON.stringify(scope) } : {}),
       },
     );
     const json = (await res.json().catch(() => ({}))) as {
@@ -104,11 +136,10 @@ export class GithubApp {
     };
     if (!res.ok || !json.token)
       throw new GithubError(res.status, json.message ?? 'could not mint a token');
-    this.token = {
+    return {
       value: json.token,
       expiresAt: Date.parse(json.expires_at ?? '') || now + 3_600_000,
     };
-    return this.token;
   }
 
   async api<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -213,9 +244,27 @@ export function githubRoutes(deps: {
     const a = attributionFor(deps.db);
     const body = `${b.body?.trim() ? `${b.body.trim()}\n\n` : ''}---\n_${attributionLine(a)}_`;
     try {
-      const base =
-        b.base ??
-        (await gh.api<{ default_branch: string }>('GET', `/repos/${b.repo}`)).default_branch;
+      const defaultBranch = (await gh.api<{ default_branch: string }>('GET', `/repos/${b.repo}`))
+        .default_branch;
+      const base = b.base ?? defaultBranch;
+      // Review R2 (B3): a PR is a branch asking to land somewhere else.
+      if (b.head === base || b.head === defaultBranch) {
+        recordAudit(deps.db, {
+          verb: 'github.pr',
+          target: b.repo,
+          outcome: 'refused',
+          detail: { head: b.head, base },
+        });
+        return c.json(
+          {
+            error: {
+              code: 'invalid_request',
+              message: 'head must be a branch of its own, not the base or the default branch',
+            },
+          },
+          400,
+        );
+      }
       const pr = await gh.api<{ number: number; html_url: string }>(
         'POST',
         `/repos/${b.repo}/pulls`,
@@ -325,7 +374,7 @@ export function githubRoutes(deps: {
   });
 
   /**
-   * A short-lived installation token for `git push`, served to the git
+   * A short-lived, push-only token for ONE repository, served to the git
    * credential helper (`muxpad github credential`). Only for callers inside a
    * pane or the install itself — never a browser.
    */
@@ -340,13 +389,35 @@ export function githubRoutes(deps: {
         403,
       );
     }
-    c.header('cache-control', 'no-store');
-    try {
-      const t = await appFor(cfgOf() as GithubConfig, deps.fetch).installationToken();
+    // Review R2 (B3): the repository being pushed, from git's own request
+    // (`credential.useHttpPath`, set by `muxpad github setup-git`).
+    const repo = (c.req.query('repo') ?? '').replace(/\.git$/, '');
+    if (!REPO.test(repo)) {
       recordAudit(deps.db, {
         verb: 'github.credential',
-        target: 'git',
-        detail: { expires_at: t.expiresAt },
+        target: repo || 'git',
+        outcome: 'refused',
+      });
+      return c.json(
+        {
+          error: {
+            code: 'invalid_request',
+            message:
+              'name the repository (owner/name); re-run `muxpad github setup-git` in this checkout',
+          },
+        },
+        400,
+      );
+    }
+    c.header('cache-control', 'no-store');
+    try {
+      const t = await appFor(cfgOf() as GithubConfig, deps.fetch).pushToken(
+        repo.split('/')[1] as string,
+      );
+      recordAudit(deps.db, {
+        verb: 'github.credential',
+        target: repo,
+        detail: { expires_at: t.expiresAt, permissions: 'contents:write' },
       });
       return c.json({ username: 'x-access-token', password: t.value, expires_at: t.expiresAt });
     } catch (e) {

@@ -1214,13 +1214,25 @@ cmd_github() {
       # git credential helper protocol: `git` calls `<helper> get` and reads
       # username=/password= lines. Anything but `get` is a no-op.
       [ "${1:-get}" = "get" ] || exit 0
-      local out; out="$(http_request GET /api/github/credential)"
+      # Review R2 (B3): the token is scoped to the repository git is talking
+      # to; git sends it as path=owner/name(.git) (credential.useHttpPath).
+      local line gpath=''
+      while IFS= read -r line && [ -n "$line" ]; do
+        case "$line" in path=*) gpath="${line#path=}" ;; esac
+      done
+      gpath="${gpath%.git}"
+      if [ -z "$gpath" ]; then
+        echo 'muxpad github credential: git sent no repository path; run `muxpad github setup-git` in this checkout' >&2
+        exit 1
+      fi
+      local out; out="$(http_request GET "/api/github/credential?repo=$(jq -rn --arg v "$gpath" '$v|@uri')")"
       printf 'username=%s\npassword=%s\n' "$(jq -r .username <<<"$out")" "$(jq -r .password <<<"$out")"
       ;;
     setup-git)
       # Point THIS repo's git at the App for github.com (not global config).
       git config credential.https://github.com.helper '' &&
-        git config --add credential.https://github.com.helper "!$MUXPAD_BIN github credential"
+        git config --add credential.https://github.com.helper "!$MUXPAD_BIN github credential" &&
+        git config credential.https://github.com.useHttpPath true
       printf '%s✓%s git in %s now authenticates to github.com as the team GitHub App\n' "$C_GREEN" "$C_RESET" "$(pwd)"
       ;;
     status)

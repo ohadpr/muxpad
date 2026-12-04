@@ -291,7 +291,8 @@ describe('C3: the git credential is for a pane that exists, and never cached', (
           })) as typeof fetch,
       } as never),
     );
-    const get = (h: Record<string, string>) => a.request('/api/github/credential', { headers: h });
+    const get = (h: Record<string, string>) =>
+      a.request('/api/github/credential?repo=trayoai/api', { headers: h });
     expect((await get({ 'x-muxpad-key': apiCredential() as string })).status).toBe(403);
     const ghost = {
       'x-muxpad-pane': '01GHOST',

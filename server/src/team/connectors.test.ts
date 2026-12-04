@@ -207,9 +207,14 @@ describe('GitHub App', () => {
       expires_at: new Date(Date.now() + 3_600_000).toISOString(),
     }));
     const app = mount(db, '/api/github', githubRoutes({ db, config: cfg, fetch: f }));
-    const ok = await send(app, 'GET', '/api/github/credential', fromPane);
+    const ok = await send(app, 'GET', '/api/github/credential?repo=trayoai/api', fromPane);
     expect(ok.body).toMatchObject({ username: 'x-access-token', password: 'ghs_y' });
-    const no = await send(app, 'GET', '/api/github/credential', as('ana@trayo.ai'));
+    const no = await send(
+      app,
+      'GET',
+      '/api/github/credential?repo=trayoai/api',
+      as('ana@trayo.ai'),
+    );
     expect(no.status).toBe(403);
   });
 

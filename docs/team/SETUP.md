@@ -242,9 +242,22 @@ A GitHub org owner creates it at **github.com/organizations/trayoai/settings/app
 7. Restart muxpad. To check it, run `muxpad github status` from a pane; then, in a repo,
    `muxpad github setup-git` followed by `git push` of a scratch branch.
 
+**What a pane gets (review R2).** The git credential handed to `git` inside a
+pane is minted per repository with `contents: write` only: no pull-request,
+issue or review rights, and no other repository. PRs and comments go through
+the server (`muxpad github pr|comment`), which keeps the full token to itself.
+`muxpad github setup-git` sets `credential.useHttpPath` so git names the repo;
+checkouts set up before this change must re-run `muxpad github setup-git`.
+
 **Branch protection is the merge gate.** muxpad offers no merge verb. On each
 repo, protect `main` (require a PR and one approving review) so that the App's
-write access cannot reach `main` without a person. Commits and PRs appear as
+write access cannot reach `main` without a person. Also make sure the App's own
+approval can never count as that review (the server never calls `/reviews`,
+but the App has Pull requests write): require review from **code owners**, or
+use a ruleset whose required-approval list excludes `trayo-muxpad[bot]`. Check
+it once by hand: an App-approved PR must still show "review required".
+Protect any release branches the same way: a pane's token can push (and
+force-push) unprotected branches of its repository. Commits and PRs appear as
 `trayo-muxpad[bot]`. The PR body names whose agent opened it.
 
 ## Risky actions: owner approval (no setup)
