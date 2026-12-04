@@ -117,7 +117,7 @@ describe('the card describes the grant it is actually making', () => {
     // SlackPasskeyApproval.test.tsx, which is the stronger version of this.
     expect(CODE).toMatch(/scopeCopy\(key, connectorOf\(request\.action\) === SLACK\)/);
     expect(CODE).toMatch(/All agents can read/);
-    expect(CODE).toMatch(/search and read your mail/);
+    expect(CODE).toMatch(/read your mail and write drafts/);
     // THIS PINNED A FALSE PROMISE. It asserted "Drafting is never covered by
     // a duration", on the reasoning that `timedReadOnly` keeps a timed grant
     // read-only — and `timedReadOnly` is FALSE for msgvault, with the owner's
@@ -130,8 +130,8 @@ describe('the card describes the grant it is actually making', () => {
     // truth of it, which is how a dialog came to overstate what you were not
     // agreeing to.
     expect(CODE).not.toMatch(/never covered by a duration/);
-    expect(CODE).toMatch(/create, edit and delete drafts without asking again/);
-    expect(CODE).toMatch(/Nothing here can send/);
+    expect(CODE).toMatch(/write drafts without asking/);
+    expect(CODE).toMatch(/Nothing can be sent/);
     expect(CODE).not.toMatch(/cannot send, draft or change anything/);
   });
 

@@ -232,10 +232,61 @@ const fallbackTitle = (action: string): string => {
   const [system, ...verb] = action.split('.');
   const rest = verb.join('.');
   if (!rest) return action;
-  return `${system === 'msgvault' ? 'Your archive' : system === 'slack' ? 'Slack' : system} · ${rest}`;
+  return `${system === 'msgvault' ? 'Your mail' : system === 'slack' ? 'Slack' : system} · ${rest}`;
 };
 
+/**
+ * ── `msgvault.run` SAYS WHAT IT DOES, NOT WHAT IT IS ─────────────────────
+ *
+ * The draft verbs reach the broker as free-form argv, so the card read
+ * "Your archive · run" over `["draft-delete","--json","--","draft-…"]`.
+ * The owner: "I just want to know it's email". So the heading names the act
+ * in words, the body (when there is one) is the field shown large, and the
+ * literal command stays visible underneath — a security prompt still shows
+ * everything it is about to send.
+ */
+const RUN_TITLES: Record<string, string> = {
+  'draft-delete': 'Delete an email draft',
+  'draft-edit': 'Edit an email draft',
+  'draft-get': 'Read an email draft',
+  'draft-reply': 'Draft an email reply',
+  'draft-compose': 'Draft a new email',
+  'draft-forward': 'Draft an email forward',
+  search: 'Search your email',
+  'show-message': 'Read an email',
+  'show-thread': 'Read an email thread',
+  stats: 'Count your mail',
+  calendar: 'Your calendar',
+};
+const flagValue = (args: string[], name: string): string | undefined => {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i] ?? '';
+    if (a === name) return args[i + 1];
+    if (a.startsWith(`${name}=`)) return a.slice(name.length + 1);
+  }
+  return undefined;
+};
+function describeRun(payload: Record<string, unknown>): Described {
+  const args = Array.isArray(payload.args) ? payload.args.map(String) : [];
+  const verb = args[0] ?? '';
+  const sub = verb === 'calendar' ? args.find((a, i) => i > 0 && !a.startsWith('-')) : undefined;
+  const title =
+    RUN_TITLES[verb] !== undefined
+      ? sub
+        ? `${RUN_TITLES[verb]} · ${sub}`
+        : RUN_TITLES[verb]
+      : `Your mail · ${verb || 'run'}`;
+  const body = flagValue(args, '--body');
+  return {
+    title,
+    qualifier: verb.startsWith('draft-') ? 'a draft — nothing is sent' : undefined,
+    primary: body ? { key: 'body', value: body } : undefined,
+    rest: [['command', `msgvault ${args.join(' ')}`]],
+  };
+}
+
 export function describeRequest(action: string, payload: Record<string, unknown>): Described {
+  if (action === 'msgvault.run') return describeRun(payload ?? {});
   const rule = RULES[action];
   const entries = Object.entries(payload ?? {});
   const primaryKey = rule?.primary;

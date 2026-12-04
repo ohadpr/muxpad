@@ -81,11 +81,14 @@ const scopeCopy = (variant: ScopeVariant, slack: boolean): string => {
       // sentence on an approval dialog that overstates what you are NOT
       // agreeing to is worse than a blunt one: it is the sentence someone
       // reads instead of thinking about it.
-      'All agents on this machine can search and read your mail, and create, edit and delete drafts without asking again. Nothing here can send: the grant carries no send permission at all.';
+      // ── ONE LINE, BECAUSE A WALL OF IT WAS THE COMPLAINT ──────────────
+      // "tons of text on what it's going to do, no clarity, I just want to
+      // know it's email". Same facts, shortest true form.
+      'Agents can read your mail and write drafts without asking. Nothing can be sent.';
   const ends =
     variant === 'until-revoked'
-      ? ' Ends when you revoke it in Settings, when the broker restarts, or when this approval session expires — it is not stored on disk.'
-      : ' Ends within the selected period, on restart or when revoked in Settings.';
+      ? ' Until you revoke it (or the broker restarts).'
+      : ' Ends after the selected time.';
   return `${covers} ${ends}`;
 };
 /**
@@ -415,7 +418,21 @@ export function SlackPasskeyApproval({
           blocked.current = true;
           setError(humanError(e));
           const target = (e as { secureURL?: unknown })?.secureURL;
-          if (typeof target === 'string' && target.startsWith('https://')) setSecureURL(target);
+          // ── NOT AN ERROR TO READ: AN ADDRESS TO GO TO ─────────────────
+          // A passkey only works on muxpad's https address. This used to
+          // print "Open this chat at its secure muxpad address to use
+          // 1Password" in the dialog AND in a bar above the composer, and
+          // leave the person to work out what to do. Approve now just goes
+          // there — same chat, same request — and asks again on arrival.
+          if (typeof target === 'string' && target.startsWith('https://')) {
+            setError('Opening the secure muxpad address to approve…');
+            setSecureURL(target);
+            window.location.assign(target);
+          }
+          // A failure after signing closed the dialog; bring it back to say
+          // so, since there is no bar above the composer any more.
+          // A Deny that was cancelled stays closed, as it always has.
+          else if (decision === 'approve' && !dialog.current?.open) dialog.current?.showModal();
         }
       }
     } finally {
@@ -434,8 +451,14 @@ export function SlackPasskeyApproval({
    *  the poll ticks at 2s, which is finer than this needs to be. */
   const expired = !!request && request.expires <= Date.now();
   const close = () => {
+    // Closing decides nothing — the request stays pending at the broker and
+    // expires on its own. It is just not shown again here.
+    if (current.current) hidden.current.add(current.current.id);
+    current.current = null;
+    setRequest(null);
+    setError('');
     dialog.current?.close();
-    setDismissed(true);
+    setDismissed(false);
     blocked.current = false;
   };
   return (
@@ -453,59 +476,12 @@ export function SlackPasskeyApproval({
           </button>
         </output>
       )}
-      {dismissed && request && (
-        <div className="slack-passkey-inline">
-          {connectorOf(request.action) === SLACK ? (
-            <SlackLogo />
-          ) : (
-            <span aria-hidden="true">📥</span>
-          )}
-          <output>
-            {busy
-              ? `Finishing ${connectorOf(request.action).name} approval…`
-              : error || `${connectorOf(request.action).name} approval`}
-          </output>
-          {!busy && (
-            <>
-              <button
-                type="button"
-                onClick={() => {
-                  setDismissed(false);
-                  dialog.current?.showModal();
-                }}
-              >
-                Review
-              </button>
-              {/* ── IT HAS TO BE POSSIBLE TO PUT THIS DOWN ──────────────────
-                  This bar had no way out. Closing the dialog set `dismissed`,
-                  which rendered the bar; the bar offered only "Review", which
-                  reopened the dialog; and the poll put the card straight back
-                  if you closed it again. The only exit was waiting five
-                  minutes for the request to expire, with a WebAuthn error
-                  pinned above the composer the whole time.
-
-                  Dismissing decides NOTHING. The request stays pending at the
-                  broker and expires on its own — which is the honest meaning
-                  of walking away, and the reason this is not spelled "Deny".
-                  Saying no is a decision, and a decision is signed. */}
-              <button
-                type="button"
-                onClick={() => {
-                  hidden.current.add(request.id);
-                  current.current = null;
-                  setRequest(null);
-                  setError('');
-                  blocked.current = false;
-                  setDismissed(false);
-                  dialog.current?.close();
-                }}
-              >
-                Dismiss
-              </button>
-            </>
-          )}
-        </div>
-      )}
+      {/* ── NO BAR ABOVE THE COMPOSER ───────────────────────────────────
+          A closed dialog used to leave a "Review / Dismiss" bar pinned over
+          the composer, often carrying a passkey error. The owner: "these
+          bars above compose — never show them". Closing the dialog now
+          puts the request down (it expires at the broker on its own), and
+          the chat card reports how the call ended. */}
       <dialog
         className="slack-passkey-dialog"
         ref={dialog}
@@ -567,15 +543,18 @@ export function SlackPasskeyApproval({
                   approve", and in this mode it never was. It is a LABEL the
                   asking side asserts — said plainly, because a duration is now
                   refused for any origin the broker cannot attribute. */}
-              <p className="slack-passkey-note">
-                asked by <strong>{request.origin ?? 'unknown'}</strong>
-                {/* The workspace id used to sit here, between the machine
+              {/* "asked by local" is every request on this machine — it
+                  said nothing, so only a REMOTE asker is named. */}
+              {request.origin !== 'local' && (
+                <p className="slack-passkey-note">
+                  asked by <strong>{request.origin ?? 'unknown'}</strong>
+                  {/* The workspace id used to sit here, between the machine
                     name and the verdict — three facts of different weight in
                     one 0.75rem line, which then wrapped and shoved the
                     duration picker onto a row of its own. It is a DETAIL, so
                     it sits with the details below; still Slack-only, because
                     it means nothing on an archive read. */}
-                {/* ── WHETHER THAT NAME IS EVIDENCE ──────────────────────
+                  {/* ── WHETHER THAT NAME IS EVIDENCE ──────────────────────
                     This said "unverified, so approve-once only" for ANY
                     remote origin, which was true when no remote machine could
                     prove anything. It is not any more, and the first proven
@@ -588,12 +567,13 @@ export function SlackPasskeyApproval({
                     — so the answer comes from `timedAllowed`, its verdict on
                     THIS request, rather than from a guess about what the
                     origin's name implies. */}
-                {request.origin === 'local'
-                  ? ''
-                  : request.timedAllowed === false
-                    ? ' — unverified, so approve-once only'
-                    : ' — verified'}
-              </p>
+                  {request.origin === 'local'
+                    ? ''
+                    : request.timedAllowed === false
+                      ? ' — unverified, so approve-once only'
+                      : ' — verified'}
+                </p>
+              )}
               {/* ── ONLY OFFER WHAT THE BROKER WOULD ACCEPT ──────────────────
                   `timedAllowed: false` means a duration will be REFUSED at the
                   decision: the broker cannot attribute this request's origin,

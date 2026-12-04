@@ -213,3 +213,27 @@ describe('the dialog shows what is actually there', () => {
     expect(d.rest.find(([k]) => k === 'ref')?.[1]).toContain('\\u202E');
   });
 });
+
+describe('msgvault.run says what it does in words', () => {
+  it('names a draft delete plainly and still shows the command', () => {
+    const d = describeRequest('msgvault.run', {
+      args: ['draft-delete', '--json', '--revision', '1', 'draft-abc'],
+    });
+    expect(d.title).toBe('Delete an email draft');
+    expect(d.qualifier).toBe('a draft — nothing is sent');
+    expect(d.rest).toEqual([['command', 'msgvault draft-delete --json --revision 1 draft-abc']]);
+  });
+  it('shows an edited body large', () => {
+    const d = describeRequest('msgvault.run', {
+      args: ['draft-edit', '--json', '--body=new text', 'draft-abc'],
+    });
+    expect(d.title).toBe('Edit an email draft');
+    expect(d.primary).toEqual({ key: 'body', value: 'new text' });
+  });
+  it('falls back to "Your mail", never "Your archive"', () => {
+    expect(describeRequest('msgvault.run', { args: ['mystery'] }).title).toBe(
+      'Your mail · mystery',
+    );
+    expect(describeRequest('msgvault.whatever', {}).title).toBe('Your mail · whatever');
+  });
+});

@@ -198,7 +198,7 @@ it('says nothing for a duration that did not take either — the card carries it
   await click('Approve');
   expect(host.querySelector('output.slack-passkey-inline')?.textContent ?? '').toBe('');
 });
-it('mismatched outcome closes but stays unresolved inline and never resubmits a decision', async () => {
+it('mismatched outcome is shown in the dialog and never resubmits a decision', async () => {
   const api = vi.mocked(passkeyAPI).getMockImplementation()!;
   vi.mocked(passkeyAPI).mockImplementation(async (path, body) => {
     if (path === 'decision') return { ...result, id: 'other-request' };
@@ -206,8 +206,8 @@ it('mismatched outcome closes but stays unresolved inline and never resubmits a 
   });
   await render();
   await click('Approve');
-  expect(host.querySelector('dialog')!.open).toBe(false);
-  expect(host.textContent).toContain('Mismatched decision');
+  expect(host.querySelector('dialog')!.open).toBe(true);
+  expect(host.querySelector('dialog')!.textContent).toContain('Mismatched decision');
   await act(async () => {
     await vi.advanceTimersByTimeAsync(4000);
   });
@@ -290,7 +290,7 @@ it('Settings creates only pending candidate and exposes exact confirmation; neve
   ).toBe(false);
 });
 
-it('uncertain decision can be dismissed without retry and reviewed in this chat', async () => {
+it('an uncertain decision is shown in the dialog, closes without a bar, and is never retried', async () => {
   const api = vi.mocked(passkeyAPI).getMockImplementation()!;
   vi.mocked(passkeyAPI).mockImplementation(async (path, body) => {
     if (path === 'decision') throw Error('Connection lost');
@@ -298,11 +298,13 @@ it('uncertain decision can be dismissed without retry and reviewed in this chat'
   });
   await render();
   await click('Approve');
+  // Signing closed the dialog; the failure brings it back to say so.
+  expect(host.querySelector('dialog')!.open).toBe(true);
+  expect(host.querySelector('dialog')!.textContent).toContain('Connection lost');
   await click('Close');
   expect(host.querySelector('dialog')!.open).toBe(false);
-  expect(host.textContent).toContain('Review');
-  await click('Review');
-  expect(host.querySelector('dialog')!.open).toBe(true);
+  // No bar above the composer — "never show them".
+  expect(host.querySelector('.slack-passkey-inline')).toBeNull();
   expect(vi.mocked(passkeyAPI).mock.calls.filter(([p]) => p === 'decision')).toHaveLength(1);
 });
 
@@ -457,17 +459,17 @@ it('closes immediately after passkey returns while single signed submission is s
   await render();
   await click('Approve');
   expect(host.querySelector('dialog')!.open).toBe(false);
-  expect(host.textContent).toContain('Finishing Slack approval');
-  expect([...host.querySelectorAll('.slack-passkey-inline button')]).toHaveLength(0);
+  // Nothing pinned above the composer while it finishes.
+  expect(host.querySelector('.slack-passkey-inline')).toBeNull();
   expect(vi.mocked(passkeyAPI).mock.calls.filter(([path]) => path === 'decision')).toHaveLength(1);
   await act(async () => {
     pending = [];
     finish(result);
   });
   expect(host.querySelector('dialog')!.open).toBe(false);
-  expect(host.textContent).not.toContain('Finishing Slack approval');
+  expect(host.querySelector('.slack-passkey-inline')).toBeNull();
 });
-it('uncertain submission after passkey stays closed with inline error and no automatic resend', async () => {
+it('uncertain submission after passkey reopens the dialog with the error and never resends', async () => {
   const api = vi.mocked(passkeyAPI).getMockImplementation()!;
   vi.mocked(passkeyAPI).mockImplementation(async (path, body) => {
     if (path === 'decision') throw Error('Approval submission unavailable');
@@ -475,10 +477,8 @@ it('uncertain submission after passkey stays closed with inline error and no aut
   });
   await render();
   await click('Approve');
-  expect(host.querySelector('dialog')!.open).toBe(false);
-  expect(host.querySelector('.slack-passkey-inline')!.textContent).toContain(
-    'Approval submission unavailable',
-  );
+  expect(host.querySelector('.slack-passkey-inline')).toBeNull();
+  expect(host.querySelector('dialog')!.textContent).toContain('Approval submission unavailable');
   await act(async () => {
     await vi.advanceTimersByTimeAsync(4000);
   });
@@ -582,8 +582,7 @@ it('offers an approval that lasts until revoked, and says what that actually mea
   // session that minted them, so the dialog must not promise persistence it
   // does not have.
   expect(host.textContent).not.toMatch(/forever/i);
-  expect(host.textContent).toContain('when the broker restarts');
-  expect(host.textContent).toContain('not stored on disk');
+  expect(host.textContent).toContain('Until you revoke it (or the broker restarts)');
 });
 
 it('never argues with itself about whether the asking machine is verified', async () => {
@@ -615,9 +614,8 @@ it('still says approve-once when the broker refuses a duration', async () => {
 });
 
 it('lets a stuck approval be put down, and does not put it straight back', async () => {
-  // The bar had no exit: closing the dialog rendered it, it offered only
-  // "Review", and the poll re-opened the card if you closed that too. The
-  // only way out was waiting five minutes for the request to expire.
+  // Closing used to leave a bar above the composer with no exit. Now closing
+  // IS putting it down: no bar, and the poll does not reopen the card.
   vi.mocked(passkeyCeremony).mockRejectedValue(
     Object.assign(Error('The operation either timed out or was not allowed. See: https://…'), {
       name: 'NotAllowedError',
@@ -625,23 +623,13 @@ it('lets a stuck approval be put down, and does not put it straight back', async
   );
   await render();
   await click('Approve');
-  // The ceremony threw, so the dialog stays open with the error — exactly
-  // what a cancelled Touch ID prompt looks like. Closing it is what puts the
-  // bar above the composer, and the bar is what had no way out.
   expect(host.querySelector('dialog')!.open).toBe(true);
-  await click('Close');
-  const bar = host.querySelector('.slack-passkey-inline')!;
   // The implementer-facing WebAuthn string never reaches the person.
-  expect(bar.textContent).not.toContain('w3.org');
-  expect(bar.textContent).toContain('cancelled or timed out');
-  const dismiss = [...host.querySelectorAll('.slack-passkey-inline button')].find(
-    (b) => b.textContent === 'Dismiss',
-  ) as HTMLButtonElement;
-  expect(dismiss, 'no way to dismiss the bar').toBeTruthy();
-  await act(async () => dismiss.click());
+  expect(host.querySelector('dialog')!.textContent).not.toContain('w3.org');
+  expect(host.querySelector('dialog')!.textContent).toContain('cancelled or timed out');
+  await click('Close');
   expect(host.querySelector('.slack-passkey-inline')).toBeNull();
   expect(host.querySelector('dialog')!.open).toBe(false);
-  // …and the poll does not resurrect it while the request is still pending.
   await act(async () => {
     await vi.advanceTimersByTimeAsync(6000);
   });
@@ -655,12 +643,8 @@ it('dismissing decides nothing — no decision is ever sent', async () => {
   );
   await render();
   await click('Approve');
-  await click('Close');
   const before = vi.mocked(passkeyAPI).mock.calls.filter(([p]) => p === 'decision').length;
-  const dismiss = [...host.querySelectorAll('.slack-passkey-inline button')].find(
-    (b) => b.textContent === 'Dismiss',
-  ) as HTMLButtonElement;
-  await act(async () => dismiss.click());
+  await click('Close');
   await act(async () => {
     await vi.advanceTimersByTimeAsync(6000);
   });
@@ -750,9 +734,9 @@ it('keeps every scope variant mounted, so choosing a duration cannot move the bu
   };
 
   for (const [value, needle] of [
-    ['1d', 'Ends within the selected period'],
-    ['until-revoked', 'not stored on disk'],
-    ['10m', 'Ends within the selected period'],
+    ['1d', 'Ends after the selected time'],
+    ['until-revoked', 'Until you revoke it'],
+    ['10m', 'Ends after the selected time'],
     ['once', 'Nothing is remembered'],
   ] as const) {
     await pick(value);
@@ -804,12 +788,10 @@ it('promises mail things for mail and Slack things for Slack', async () => {
   ];
   await render();
   await pickADuration();
-  expect(shown()).toContain('search and read your mail');
   // A duration covers the draft verbs too — timedReadOnly is false for
-  // msgvault and timedGrants is unset — so the dialog says so. It used to
-  // claim the opposite.
-  expect(shown()).toContain('create, edit and delete drafts without asking again');
-  expect(shown()).toContain('Nothing here can send');
+  // msgvault and timedGrants is unset — so the dialog says so, in one line.
+  expect(shown()).toContain('read your mail and write drafts without asking');
+  expect(shown()).toContain('Nothing can be sent');
   // The Slack sentence must not appear on an archive request.
   expect(shown()).not.toContain('Slack workspace');
 });
