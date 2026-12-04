@@ -223,6 +223,7 @@ import { ANCHOR_ATTR, domScrollSurface } from '../lib/chat-scroll-dom';
 import { shouldPageOlder, topPageZone } from '../lib/chat-scroll-intent';
 import { companionTextForImagePaste, splitClipboard } from '../lib/clipboard-detect';
 import { trackKeyboardInset } from '../lib/keyboard-inset';
+import { useChatLive } from '../lib/live-gate';
 import {
   childIsRunning,
   liveStatusLabel,
@@ -233,6 +234,7 @@ import {
 } from '../lib/live-status';
 import { isMobileLayout } from '../lib/mobile-layout';
 import { MOBILE_BREAKPOINT } from '../lib/mobile-layout';
+import { useKeepAliveHold } from '../lib/tab-keepalive';
 import { useDismissable } from '../lib/use-dismissable';
 import { useMediaQuery } from '../use-media-query';
 import { SlackApprovalAlert } from './SlackApprovalAlert';
@@ -1000,6 +1002,16 @@ export const ChatPane = memo(function ChatPane({
     setShowScrollDown(el.scrollHeight - el.scrollTop - el.clientHeight > 120);
   }, []);
 
+  // ── HOLD A READER PARKED IN PAGED-IN HISTORY ─────────────────────────────
+  // The keep-alive LRU (lib/tab-keepalive) unmounts older chats, and a cold
+  // mount restores only onto a row inside the opening snapshot — `canSeek`
+  // deliberately does not page for restores. While the reader's anchor is a
+  // row paged in beyond the opening snapshot, hold this chat mounted so
+  // switching away cannot drop them back to the bottom.
+  const openingIds = useRef<ReadonlySet<string>>(new Set());
+  const [parkedInPaged, setParkedInPaged] = useState(false);
+  useKeepAliveHold('history', parkedInPaged);
+
   const saveScroll = useCallback(() => {
     const c = scroll.current;
     if (!c) return;
@@ -1013,6 +1025,11 @@ export const ChatPane = memo(function ChatPane({
       return;
     const rec = c.record(renderedSid.current);
     if (rec) rememberChatScroll(paneId, rec);
+    setParkedInPaged(
+      c.phase(hasMoreOlderRef.current) === 'ANCHORED' &&
+        !!rec?.anchorId &&
+        !openingIds.current.has(rec.anchorId),
+    );
   }, [paneId]);
 
   /**
@@ -1211,6 +1228,10 @@ export const ChatPane = memo(function ChatPane({
   // there. The pane's `tabId` prop still names it.
   const ownTabId = myChat?.tabId ?? (tabId || undefined);
 
+  // Active AND document visible (lib/live-gate): pauses background timers and
+  // card resyncs while hidden or backgrounded, and catches up once on return.
+  const chatLive = useChatLive(active);
+
   // Browsers muxpad owns. The machinery lives in the hook; the CARDS are placed
   // in the log below, at the moment each thing happened.
   const {
@@ -1219,6 +1240,9 @@ export const ChatPane = memo(function ChatPane({
     answer: answerBrowser,
     modal: browserModal,
   } = useBrowsers({ by: paneId, tabId: ownTabId ?? '' });
+  // Keep this chat mounted while its browser viewer modal is open so the wheel
+  // lease renewal timer in BrowserModal is not torn down silently.
+  useKeepAliveHold('browser', browserModal !== null);
   // A link tapped in a message opens in a sheet over the chat when the page can
   // be framed, and otherwise is left to its own target=_blank — the OS browser.
   // See lib/link-sheet.
@@ -1311,14 +1335,11 @@ export const ChatPane = memo(function ChatPane({
   // report on a child that has already left the corpus — and no signature can
   // see that. A slow re-ask catches it within a minute.
   useEffect(() => {
-    // ONLY FOR THE CONVERSATION IN FRONT OF YOU. Every visited chat stays
-    // MOUNTED (AppLayout keeps the hosts alive), so with no `active` guard a
-    // session that had opened eight coordinators ran eight of these forever,
-    // each re-fetching every child's rounds a minute apart for a pane nobody
-    // was looking at. Found by review. The effect above still runs for a
-    // hidden pane — it is driven by a signature that actually moved, and it
-    // is what keeps the cards correct when you come back.
-    if (!spawnParent || !hasChildren || !active) return;
+    // ONLY FOR THE CONVERSATION ON SCREEN RIGHT NOW (active AND document
+    // visible — lib/live-gate). Kept-alive hidden chats and backgrounded
+    // browser tabs skip this 60s safety net; the signature effect above still
+    // updates whenever a child row actually moves.
+    if (!spawnParent || !hasChildren || !chatLive) return;
     let live = true;
     const timer = window.setInterval(() => {
       void loadSpawnRounds(spawnParent).then((r) => {
@@ -1334,7 +1355,7 @@ export const ChatPane = memo(function ChatPane({
       live = false;
       window.clearInterval(timer);
     };
-  }, [spawnParent, hasChildren, active]);
+  }, [spawnParent, hasChildren, chatLive]);
   // THE CORPUS AS THIS CONVERSATION'S CHILDREN SEE IT — live rows, plus the
   // finished children the rounds answer put back. The drawer and the cards
   // read the same list, so a worker cannot be in one and missing from the other.
@@ -2353,11 +2374,14 @@ export const ChatPane = memo(function ChatPane({
           // appending through `byId` leaves behind.
           const merged = mergeHistorySnapshot(ordered.current, msg.events);
           if (!merged) return;
+          openingIds.current = new Set(msg.events.map((e) => e.id));
           ordered.current = merged.events;
           byId.current = new Set(merged.events.map((e) => e.id));
           if (merged.reset) {
             // Everything the reader had paged in is gone with the old list, so
-            // the paging cursor has to go back to "there may be more".
+            // the paging cursor has to go back to "there may be more" and any
+            // paged-history hold lifts immediately.
+            setParkedInPaged(false);
             setHasMoreOlder(true);
             hasMoreOlderRef.current = true;
           }
@@ -2835,6 +2859,7 @@ export const ChatPane = memo(function ChatPane({
     ws.send(JSON.stringify({ t: 'send', text: outgoing }));
     // Your own message lands at the end, so that is where you go — see `sent`.
     scroll.current?.dispatch({ t: 'sent' });
+    setParkedInPaged(false);
     setNotice(null);
     setSending(true);
     armSendWatchdog(outgoing);
@@ -2939,6 +2964,7 @@ export const ChatPane = memo(function ChatPane({
       ws.send(JSON.stringify({ t: 'send', text: outgoing }));
       // The queued bubble renders at the end too — same reason as `dispatchSend`.
       scroll.current?.dispatch({ t: 'sent' });
+      setParkedInPaged(false);
       armSendWatchdog(outgoing);
     } else {
       // Idle → optimistic send (instant echo + working state). If the server
@@ -3085,6 +3111,12 @@ export const ChatPane = memo(function ChatPane({
   // row below the composer renders it, so the pick has a receipt immediately
   // and a 300 MB video has a bar instead of a spinner.
   const [chips, setChips] = useState<UploadItem[]>([]);
+  // Unsent composer work and an unanswered question keep this chat mounted past
+  // the keep-alive cap (lib/tab-keepalive): UploadQueue aborts in-flight
+  // uploads and clears chips on unmount, and an open ask_user prompt is where
+  // the user is coming back to answer.
+  useKeepAliveHold('draft', input.trim() !== '' || chips.length > 0);
+  useKeepAliveHold('question', question !== null);
   // Per-item preview, kept OUT of the queue: an object URL is a browser
   // resource with a lifetime, and the queue is a tested value with none. Keyed
   // by item id, revoked when the item leaves.
@@ -4306,6 +4338,9 @@ export const ChatPane = memo(function ChatPane({
     },
   };
   const voice = useVoice({ paneId, enabled: voiceMic, agent: agentLink, mode });
+  // A live Realtime voice session holds a mic stream and WebRTC peer
+  // connection; evicting the chat while talking would hang up the call.
+  useKeepAliveHold('voice', voiceIsLive(voice.state));
 
   // ── SCREEN REVIEW ──────────────────────────────────────────────────────────
   //
@@ -4315,6 +4350,10 @@ export const ChatPane = memo(function ChatPane({
   // list is the review-before-send affordance, and it is the only defence
   // against a mishearing or a bad split, both of which read plausibly.
   const review = useReview(paneId);
+  // Screen review holds a display+mic capture while recording and unsent
+  // transcribed notes in memory only — evicting would kill capture and drop
+  // every recorded note.
+  useKeepAliveHold('review', review.state.phase !== 'idle' || review.state.items.length > 0);
 
   // ── THE LEFT CLUSTER IS ONE BUTTON, ON EVERY LAYOUT ───────────────────────
   // It was three permanent targets (attach, review a screen, dictate) and then,
@@ -6325,6 +6364,7 @@ export const ChatPane = memo(function ChatPane({
               a child here and not a sibling pinned at `bottom: composerH`. */}
             <ChatCards
               tabId={tabId}
+              live={chatLive}
               // A change request FILLS the composer and stops: only the person
               // knows what the change is, and a card that rewrote itself from
               // one click would be a card nobody could predict.

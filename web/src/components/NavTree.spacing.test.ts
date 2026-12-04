@@ -1001,9 +1001,16 @@ describe('the row’s right-hand side holds one thing at a time', () => {
   // `:focus-within` is true on the ACTIVE row for as long as you are in that
   // chat, because clicking its link leaves focus there. So the row you were
   // using was the one row permanently wearing its hover controls. The reveal
-  // has to key off a KEYBOARD focus, which is what `:focus-visible` means — and
-  // the keyboard path must keep working, which is why the selector is replaced
-  // rather than deleted.
+  // has to key off a KEYBOARD focus — and the keyboard path must keep working,
+  // which is why the selector is replaced rather than deleted.
+  //
+  // It used to be `:has(:focus-visible)`. Measured A-B-A-B in HeadlessChrome
+  // 156 (299 nav rows), `:has(:focus-visible)` added ~1.8x style-recalc
+  // overhead on sidebar status/name ticks (0.68 ms vs 0.38 ms). The keyboard
+  // signal is now a root `data-kbd` flag (lib/keyboard-modality) gating a
+  // cheap `:focus-within`, wrapped in `:where()` so it adds no specificity.
+  const KBD = ':where(:root[data-kbd]) ';
+
   it('reveals the controls on hover or a KEYBOARD focus, never on a click', () => {
     const revealing = rules(NAV_CSS).filter(
       (r) => r.atRules.length === 0 && /flex-basis:\s*var\(--nt-ctl\)/.test(r.body),
@@ -1011,15 +1018,32 @@ describe('the row’s right-hand side holds one thing at a time', () => {
     expect(revealing.length).toBeGreaterThan(0);
     const tabArms = revealing
       .flatMap((r) => r.selectors)
-      .filter((sel) => sel.startsWith('.navtree-tab-row'));
+      .filter((sel) => sel.replace(KBD, '').startsWith('.navtree-tab-row'));
     // Hover still reveals…
     expect(tabArms).toContain('.navtree-tab-row:hover .navtree-close');
     // …and so does a keyboard focus…
-    expect(tabArms).toContain('.navtree-tab-row:has(:focus-visible) .navtree-close');
-    // …but a plain :focus-within arm is the bug, on any row kind.
+    expect(tabArms).toContain(`${KBD}.navtree-tab-row:focus-within .navtree-close`);
+    // …and workspace rows use the same modality-gated reveal…
+    expect(revealing.flatMap((r) => r.selectors)).toContain(
+      `${KBD}.navtree-ws-row:focus-within .navtree-close`,
+    );
+    // …but an ungated :focus-within arm is the bug, on any row kind.
     expect(
-      revealing.flatMap((r) => r.selectors).filter((s) => s.includes(':focus-within')),
+      revealing
+        .flatMap((r) => r.selectors)
+        .filter((s) => s.includes(':focus-within') && !s.startsWith(KBD)),
     ).toEqual([]);
+  });
+
+  it('never puts `:has(:focus-visible)` back in NavTree.css while keeping native :focus-visible rings', () => {
+    const all = rules(NAV_CSS).flatMap((r) => r.selectors);
+    expect(all.filter((s) => s.includes(':has(:focus'))).toEqual([]);
+    // All 9 former :has(:focus-visible) arms (7 tab-row + 2 ws-row) are now modality-gated.
+    expect(all.filter((s) => s.startsWith(`${KBD}.navtree-tab-row:focus-within`))).toHaveLength(7);
+    expect(all.filter((s) => s.startsWith(`${KBD}.navtree-ws-row:focus-within`))).toHaveLength(2);
+    // Plain :focus-visible rules stay native so keyboard focus rings work and mouse clicks stay ring-free.
+    expect(all).toContain('.navtree-search:focus-visible');
+    expect(all).toContain('.navtree-close:focus-visible');
   });
 
   it('steps the WHOLE schedule aside while the controls are out', () => {
@@ -1037,7 +1061,7 @@ describe('the row’s right-hand side holds one thing at a time', () => {
         (r) =>
           r.atRules.length === 0 &&
           r.selectors.includes(
-            '.navtree-tab-row:has(:focus-visible) > .navtree-tab-rail > .navtree-cron',
+            `${KBD}.navtree-tab-row:focus-within > .navtree-tab-rail > .navtree-cron`,
           ) &&
           /(?:^|;)\s*display:\s*none/.test(r.body),
       ),

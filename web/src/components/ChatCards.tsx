@@ -488,10 +488,18 @@ async function removeCard(tabId: string, name: string): Promise<CardWriter[]> {
 
 export const ChatCards = memo(function ChatCards({
   tabId,
+  live = true,
   onChangeRequest,
   onRemoved,
 }: {
   tabId: string | null | undefined;
+  /**
+   * Whether this chat is currently active and the document visible
+   * (lib/live-gate). While false, `cards.updated`, `subscribeResync`, and the
+   * 30s age clock pause so kept-alive hidden chats do not fire a wake-up burst
+   * of `/api/tabs/:id/cards` fetches; flipping back to true re-reads once.
+   */
+  live?: boolean;
   /** Fill the composer and let the person finish the sentence — see
    *  lib/card-actions. Absent in the previews and the unit tests. */
   onChangeRequest?: (text: string) => void;
@@ -526,10 +534,15 @@ export const ChatCards = memo(function ChatCards({
   }, [tabId]);
 
   useEffect(() => {
+    if (!live) return;
     load();
-  }, [load]);
+    // Refresh the age timestamp when returning to a hidden chat so a card that
+    // aged while hidden updates immediately instead of waiting up to 30s.
+    setNow(Date.now());
+  }, [load, live]);
 
   useEffect(() => {
+    if (!live) return;
     // The event is thin (tab_id only) on purpose — re-fetch rather than trust a
     // payload, so the content cannot drift from the store. See its schema.
     const off = subscribe((e) => {
@@ -540,13 +553,13 @@ export const ChatCards = memo(function ChatCards({
       off();
       offResync();
     };
-  }, [tabId, load]);
+  }, [tabId, load, live]);
 
   useEffect(() => {
-    if (cards.length === 0) return;
+    if (!live || cards.length === 0) return;
     const t = setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(t);
-  }, [cards.length]);
+  }, [cards.length, live]);
 
   // ── WHICH END GETS CUT WHEN THERE ARE TOO MANY ────────────────────────────
   // The stack is bounded, so past a few cards something has to go off screen.

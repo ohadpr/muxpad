@@ -3,6 +3,7 @@ import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { isPendingHarnessPick } from '../lib/agent-backend';
 import { type LivenessReason, isMixedContentUrl, probeUrlLive } from '../lib/face-switch';
 import { isSelfOriginUrl, setPaneFace, usePaneFace } from '../lib/pane-face';
+import { useKeepAliveHold } from '../lib/tab-keepalive';
 import { initialWebFaceHealth, stepWebFaceHealth, webDeadMessage } from '../lib/web-face-health';
 import { ChatPane } from './ChatPane';
 import { SlackApprovalAlert } from './SlackApprovalAlert';
@@ -57,6 +58,11 @@ export function ShellPaneBody({
   const { face, url } = usePaneFace(pane.id, pane.face, pane.face_url);
   const showWeb = face === 'web' && !!url;
   const showChat = face === 'chat';
+  // Mirror TabView's terminal hold off the live client face too: flipping a
+  // chat pane to terminal/web updates `usePaneFace` immediately, before
+  // `pane.updated` reconciles TabView's `tab.panes`. Holds are ref-counted per
+  // reason so holding in both places is safe.
+  useKeepAliveHold('terminal', face !== 'chat');
 
   // Lazily mount the chat face on first use, then keep it mounted-but-hidden
   // (same contract as the web face) so its /ws/chat stays open and flipping

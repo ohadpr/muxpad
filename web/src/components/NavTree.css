@@ -1125,13 +1125,13 @@
 
 /* Everything else keeps the gap only while the controls are actually out. */
 .navtree-tab-row:hover > .navtree-tab-rail > * + *,
-.navtree-tab-row:has(:focus-visible) > .navtree-tab-rail > * + * {
+:where(:root[data-kbd]) .navtree-tab-row:focus-within > .navtree-tab-rail > * + * {
   margin-left: var(--nt-ctl-gap);
 }
 .navtree-tab-row:hover > .navtree-tab-rail,
-.navtree-tab-row:has(:focus-visible) > .navtree-tab-rail,
+:where(:root[data-kbd]) .navtree-tab-row:focus-within > .navtree-tab-rail,
 .navtree-ws-row:hover > .navtree-tab-controls,
-.navtree-ws-row:has(:focus-visible) > .navtree-tab-controls {
+:where(:root[data-kbd]) .navtree-ws-row:focus-within > .navtree-tab-controls {
   margin-left: var(--nt-gutter);
 }
 
@@ -2226,8 +2226,8 @@
   opacity: 0.4;
 }
 /* ── WHEN THE BUTTONS COME OUT ──────────────────────────────────────────────
-   `:has(:focus-visible)`, not `:focus-within`, and that is the whole of one of
-   the three complaints about the right-hand side of a row.
+   A KEYBOARD focus, not any focus, and that is the whole of one of the three
+   complaints about the right-hand side of a row.
 
    Clicking a chat moves focus to its link and leaves it there for as long as
    you are in that chat — so `:focus-within` was true on the ACTIVE row
@@ -2235,14 +2235,20 @@
    and an archive button at all times, with its spinner or its schedule beside
    them. It read as a hover state that had got stuck, because it was one.
 
-   `:focus-visible` is the browser's own answer to "did they arrive here by
-   keyboard?", so tabbing to a row still reveals its controls — they must stay
-   reachable without a mouse — and clicking one no longer pins them open. */
+   Tab and workspace rows answer "did they arrive here by keyboard?" with
+   `data-kbd` on the root (lib/keyboard-modality: set on a key, cleared on
+   pointerdown) plus `:focus-within`, so tabbing to a row still reveals its
+   controls — they must stay reachable without a mouse — and clicking one no
+   longer pins them open. NOT `:has(:focus-visible)`: measured A-B-A-B in
+   HeadlessChrome 156 (299 nav rows), `:has(:focus-visible)` added ~1.8x
+   style-recalc overhead on 20-row sidebar status/name ticks (0.68 ms vs
+   0.38 ms). `:where()` keeps the flag out of specificity, so these arms weigh
+   the same as their `:hover` twins. */
 .navtree-wspick-row:hover .navtree-close,
 .navtree-ws-row:hover .navtree-close,
-.navtree-ws-row:has(:focus-visible) .navtree-close,
+:where(:root[data-kbd]) .navtree-ws-row:focus-within .navtree-close,
 .navtree-tab-row:hover .navtree-close,
-.navtree-tab-row:has(:focus-visible) .navtree-close,
+:where(:root[data-kbd]) .navtree-tab-row:focus-within .navtree-close,
 .navtree-close:active,
 .navtree-close:focus-visible {
   flex-basis: var(--nt-ctl);
@@ -2278,9 +2284,9 @@
    laid out entirely, so the cell shrinks to the glyph and the gutter accounting
    is the same one the rest of this grid does with `:empty`. */
 .navtree-tab-row:hover > .navtree-tab-rail > .navtree-cron,
-.navtree-tab-row:has(:focus-visible) > .navtree-tab-rail > .navtree-cron,
+:where(:root[data-kbd]) .navtree-tab-row:focus-within > .navtree-tab-rail > .navtree-cron,
 .navtree-tab-row:hover > .navtree-tab-rail > .navtree-tab-ws,
-.navtree-tab-row:has(:focus-visible) > .navtree-tab-rail > .navtree-tab-ws {
+:where(:root[data-kbd]) .navtree-tab-row:focus-within > .navtree-tab-rail > .navtree-tab-ws {
   display: none;
 }
 
@@ -2288,7 +2294,7 @@
    gone, or a scheduled row would hold a `--nt-col-meta` gap open for an 11px
    glyph and the controls would gain nothing. */
 .navtree-tab-row:hover > .navtree-tab-rail,
-.navtree-tab-row:has(:focus-visible) > .navtree-tab-rail {
+:where(:root[data-kbd]) .navtree-tab-row:focus-within > .navtree-tab-rail {
   min-width: 0;
 }
 
@@ -2339,7 +2345,7 @@
   color: var(--accent);
 }
 .navtree-tab-row:hover .navtree-pin.is-pinned,
-.navtree-tab-row:has(:focus-visible) .navtree-pin.is-pinned {
+:where(:root[data-kbd]) .navtree-tab-row:focus-within .navtree-pin.is-pinned {
   color: var(--accent);
 }
 

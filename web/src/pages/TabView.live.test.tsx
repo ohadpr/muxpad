@@ -367,3 +367,26 @@ it('seen still refreshes sidebar caches when clearing an unread or attention fla
     vi.useRealTimers();
   }
 });
+
+it('defers subscribeResync detail fetches for hidden tabs until they become active', async () => {
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+  mock.cached = [mock.tab];
+  mock.getTab.mockClear();
+  mock.getTab.mockResolvedValue(mock.tab);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<TabView wsSlug="work" tabSlug="chat" isActive={false} />));
+    expect(mock.getTab).toHaveBeenCalledTimes(1);
+    // Resync while hidden must NOT fire an immediate GET burst.
+    await act(async () => {
+      for (const fn of mock.resync) fn();
+    });
+    expect(mock.getTab).toHaveBeenCalledTimes(1);
+    // Becoming active drains the deferred resync once.
+    await act(async () => root.render(<TabView wsSlug="work" tabSlug="chat" isActive={true} />));
+    expect(mock.getTab).toHaveBeenCalledTimes(2);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});

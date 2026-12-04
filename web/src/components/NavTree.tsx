@@ -2910,8 +2910,9 @@ function TabRow({
           {/* ONE control, and it opens the menu that already had everything.
               See TabRowAffordances.menuButton for the measurement that
               collapsed the pin and the archive into it. Keyboard reaches it by
-              tab — the rail reveals on :has(:focus-visible) — and touch never
-              renders it, using long-press instead. */}
+              tab — the rail reveals via :where(:root[data-kbd]) :focus-within
+              (lib/keyboard-modality) — and touch never renders it, using
+              long-press instead. */}
           {affords.menuButton ? (
             <button
               type="button"

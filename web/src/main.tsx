@@ -25,6 +25,7 @@ import { refreshTabs } from './tabs';
 import { refreshWorkspaces, refreshWorkspacesSoon } from './workspaces';
 import './styles.css';
 import { installDemosceneFx } from './lib/demoscene-fx';
+import { installKeyboardModality } from './lib/keyboard-modality';
 
 // Latch `?embed=1` NOW, before the router mounts: the tab route rewrites the
 // search to `?pane=…` on its first navigation, and AppLayout's first read came
@@ -334,6 +335,7 @@ function PushSinkGate() {
 // MutationObserver and nothing else. See lib/demoscene-fx.ts for what it draws
 // and why it is painted OVER the text rather than applied to it.
 installDemosceneFx();
+installKeyboardModality();
 
 const root = createRoot(document.getElementById('root') as HTMLElement);
 if (selfEmbedded) {
