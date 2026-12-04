@@ -492,11 +492,34 @@ it('offers same-chat secure navigation for an HTTP origin error without signing 
     }),
   );
   await render();
+  await act(async () => {
+    const select = host.querySelector('select')!;
+    select.value = 'until-revoked';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
   await click('Approve');
-  expect(host.querySelector('a')?.getAttribute('href')).toBe(
-    'https://muxpad.test/w/work/t/chat?pane=p',
-  );
+  // Same chat — and the duration the owner picked rides along, keyed to
+  // this request, so the reload does not drop it back to "This request".
+  const href = new URL(host.querySelector('a')!.getAttribute('href')!);
+  expect(href.origin + href.pathname).toBe('https://muxpad.test/w/work/t/chat');
+  expect(href.searchParams.get('pane')).toBe('p');
+  expect(href.searchParams.get('muxpad-approve')).toBe(`${request.id}:until-revoked`);
   expect(vi.mocked(passkeyAPI).mock.calls.some(([path]) => path === 'decision')).toBe(false);
+});
+it('arriving at the secure address keeps the duration that was picked', async () => {
+  window.history.replaceState(null, '', `/chat?muxpad-approve=${request.id}:until-revoked`);
+  await render();
+  expect((host.querySelector('select') as HTMLSelectElement).value).toBe('until-revoked');
+  expect(host.textContent).toContain('Tap Approve to confirm with your passkey');
+  // Read once, then gone — a later request must not inherit it.
+  expect(window.location.search).not.toContain('muxpad-approve');
+  window.history.replaceState(null, '', '/');
+});
+it('a carried duration for a different request is ignored', async () => {
+  window.history.replaceState(null, '', '/chat?muxpad-approve=someone-else:until-revoked');
+  await render();
+  expect((host.querySelector('select') as HTMLSelectElement).value).toBe('once');
+  window.history.replaceState(null, '', '/');
 });
 it('Settings diagnostic uses its own pending scope and the same signed, auto-closing approval', async () => {
   const diagnosticID = '11111111-1111-4111-8111-111111111111';

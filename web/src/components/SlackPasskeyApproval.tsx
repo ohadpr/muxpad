@@ -112,6 +112,37 @@ const humanError = (e: unknown): string => {
   return message || 'Approval unavailable. No automatic retry.';
 };
 
+/**
+ * ── THE DURATION SURVIVES THE TRIP TO THE SECURE ADDRESS ─────────────────
+ * Approve on an http address navigates to muxpad's https one, where the
+ * passkey works. The page reloads there, and the browser needs a fresh tap
+ * before it will show a passkey prompt — so the dialog comes back. It came
+ * back on "This request", having dropped the owner's "Until I revoke it":
+ * "clicked forever then approve then it just refreshed the page and showed
+ * me the dialog again". The choice rides in the URL, keyed to the request.
+ */
+const CARRY = 'muxpad-approve';
+const DURATIONS = new Set(['once', '10m', '1h', '1d', 'until-revoked']);
+const withCarried = (url: string, requestID: string, duration: string): string => {
+  const u = new URL(url);
+  u.searchParams.set(CARRY, `${requestID}:${duration}`);
+  return u.href;
+};
+/** The duration carried for THIS request, if any — read once, then removed
+ *  from the address bar so a later request does not inherit it. */
+const takeCarried = (requestID: string): string | null => {
+  if (typeof window === 'undefined') return null;
+  const u = new URL(window.location.href);
+  const raw = u.searchParams.get(CARRY);
+  if (!raw) return null;
+  const cut = raw.lastIndexOf(':');
+  const [id, duration] = [raw.slice(0, cut), raw.slice(cut + 1)];
+  if (id !== requestID || !DURATIONS.has(duration)) return null;
+  u.searchParams.delete(CARRY);
+  window.history.replaceState(window.history.state, '', u.href);
+  return duration;
+};
+
 export function SlackPasskeyApproval({
   paneId,
   diagnosticID,
@@ -119,6 +150,10 @@ export function SlackPasskeyApproval({
   const titleID = useId();
   const [request, setRequest] = useState<RequestView | null>(null);
   const [duration, setDuration] = useState('once');
+  const [hint, setHint] = useState('');
+  // The catch below runs in a closure that may predate the last pick.
+  const durationRef = useRef(duration);
+  durationRef.current = duration;
   const [busy, setBusy] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   const [error, setError] = useState('');
@@ -214,8 +249,10 @@ export function SlackPasskeyApproval({
             } else if (!blocked.current && next && next.id !== current.current?.id) {
               current.current = next;
               setRequest(next);
-              setDuration('once');
+              const carried = takeCarried(next.id);
+              setDuration(carried ?? 'once');
               setError('');
+              setHint(carried ? 'Tap Approve to confirm with your passkey.' : '');
             } else if (current.current && current.current.expires <= Date.now()) {
               setError('This request expired. Nothing was approved.');
             }
@@ -426,8 +463,11 @@ export function SlackPasskeyApproval({
           // there — same chat, same request — and asks again on arrival.
           if (typeof target === 'string' && target.startsWith('https://')) {
             setError('Opening the secure muxpad address to approve…');
-            setSecureURL(target);
-            window.location.assign(target);
+            const go = current.current
+              ? withCarried(target, current.current.id, durationRef.current)
+              : target;
+            setSecureURL(go);
+            window.location.assign(go);
           }
           // A failure after signing closed the dialog; bring it back to say
           // so, since there is no bar above the composer any more.
@@ -649,6 +689,7 @@ export function SlackPasskeyApproval({
                 Settings.
               </p>
             )}
+            {hint && !error && <p className="slack-passkey-note">{hint}</p>}
             {error && <output className="slack-passkey-error">{error}</output>}
             {secureURL && (
               <p>
