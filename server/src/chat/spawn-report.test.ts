@@ -715,6 +715,46 @@ describe('maybeWriteSpawnReport — one attempt, and every failure is one', () =
       expect(out?.report).toBe('41 TODOs, 6 files.');
     });
 
+    /**
+     * …AND THE OPPOSITE MISTAKE, WHICH THE FIX ABOVE INTRODUCED.
+     *
+     * `said` was counted from the 64 KB tail that feeds the summary prompt,
+     * and then used to answer a question the tail cannot answer: not "what did
+     * this worker say recently" but "did this worker EVER say anything". A
+     * worker whose last 64 KB is one giant tool_result — a big Read, a long
+     * Bash log, a wide grep — was therefore accused of silence and its round
+     * stamped `failed`, over work it had done and reported.
+     *
+     * Seen twice on the owner's install, with the assistant message sitting in
+     * archive.sqlite under the right sid the whole time.
+     */
+    it('does not accuse a worker that spoke BEFORE 64 KB of tool output', async () => {
+      const { tabId, paneId } = makeWorker([
+        { kind: 'user', text: 'count the todos' },
+        { kind: 'assistant', text: 'Found 41 TODOs across 6 files; list in /tmp/todos.md.' },
+        // One tool result wider than the summary window, and a late nudge from
+        // the parent after it. The worker ANSWERED, but the window now holds
+        // one user turn and no assistant turn — which is exactly the shape
+        // that produced the card. turns clears its gate; said does not.
+        { kind: 'tool_result', text: 'x'.repeat(80 * 1024) },
+        { kind: 'user', text: 'status?' },
+      ]);
+      let asked = false;
+      const out = await maybeWriteSpawnReport(
+        db,
+        tabId,
+        paneId,
+        async () => {
+          asked = true;
+          return '41 TODOs, 6 files.';
+        },
+        { now: 4_000 },
+      );
+      expect(asked, 'refused to summarise a worker that had in fact answered').toBe(true);
+      expect(out?.state).toBe('ok');
+      expect(out?.report).not.toMatch(/no output/i);
+    });
+
     it('keeps a CRASH as the crash, which is the more certain fact', async () => {
       const { tabId, paneId } = makeWorker([{ kind: 'user', text: 'do the thing' }]);
       const out = await maybeWriteSpawnReport(db, tabId, paneId, async () => 'All done!', {

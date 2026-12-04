@@ -108,6 +108,31 @@ export const HEADLINE_MIN_TURNS = 2;
  *  a seek, not a full read. */
 const TAIL_BYTES = 64 * 1024;
 
+/**
+ * A BIGGER WINDOW, READ ONLY WHEN THE SMALL ONE FOUND NO CONVERSATION.
+ *
+ * `turns` and `said` answer questions the 64 KB tail cannot: not "what did
+ * this worker say recently" but "is there a conversation here at all" and "did
+ * this worker EVER say anything". The difference is not academic —
+ * `spawn-report.ts` turns `said === 0` into a red card reading "No output.
+ * This worker produced no assistant messages at all" and stamps the round
+ * `failed`.
+ *
+ * A worker whose last 64 KB is ONE giant tool_result — a big Read, a long Bash
+ * log, a wide grep — lands a window containing no user or assistant turn at
+ * all, and so gets called a failure for work it did do and did report.
+ * Observed twice on this install, with the assistant message sitting in
+ * `archive.sqlite` under the right sid the whole time.
+ *
+ * So the cheap window stays the cheap read for every ordinary chat, and the
+ * expensive one happens only where the cheap answer was "nothing here" — which
+ * is the one answer worth paying to check, because it is the one that accuses
+ * somebody. Four MiB is the budget the transcript readers in chat/summarize.ts
+ * and chat/rebase.ts settled on; a window with nothing in four megabytes of
+ * tail is reporting a real silence.
+ */
+const WIDE_TAIL_BYTES = 4 * 1024 * 1024;
+
 /** Characters of conversation handed to the model. */
 const MAX_PROMPT_CHARS = 4000;
 
@@ -1013,7 +1038,9 @@ const TIMEOUT_MS = 30_000;
  * Read a pane's transcript tail and return its user/assistant turns.
  *
  * Bounded twice — `readTailLines` caps the file read, and the join caps the
- * prompt — so this costs the same on a two-turn chat and a six-hour one.
+ * prompt — so this costs the same on a two-turn chat and a six-hour one. The
+ * one exception is a window that found no conversation at all, which is read
+ * again wider: see WIDE_TAIL_BYTES for why that case has to be paid for.
  */
 export function readRecentTurns(
   db: Database.Database,
@@ -1036,30 +1063,52 @@ export function readRecentTurns(
   const access = transcriptForPane(db, paneId, sid, sess.assistant);
   if (access.kind !== 'local') return { conversation: '', turns: 0, said: 0 };
   const path = access.path;
+  const normalize = sess.assistant === 'claude' ? normalizeTranscriptLine : identityNormalize;
+  const narrow = turnsInTail(path, normalize, TAIL_BYTES);
+  // THE WINDOW CANNOT ANSWER "DID IT EVER SPEAK". It can only say what is in
+  // it, and the caller treats a `said` of zero as an accusation — so when the
+  // cheap read is about to accuse, and only then, read wide enough to be sure.
+  const scan = narrow.said === 0 ? turnsInTail(path, normalize, WIDE_TAIL_BYTES) : narrow;
+  return {
+    conversation: scan.out.join('\n').slice(-MAX_PROMPT_CHARS),
+    turns: scan.turns,
+    said: scan.said,
+  };
+}
+
+/**
+ * The user/assistant turns in the last `maxBytes` of a transcript, with how
+ * many of them the worker SAID as opposed to was told. An unreadable file is
+ * an empty conversation, which every caller already handles.
+ *
+ * How many of those turns the WORKER said, as opposed to was told.
+ *
+ * `turns` counts user and assistant alike, which is right for "is there
+ * enough here to summarise" and catastrophically wrong for "did this worker
+ * do anything": a session holding only the prompt it was dispatched with
+ * counts 1, passes the gate, and hands the summariser a transcript that is
+ * purely an instruction. The summariser then writes the instruction back as
+ * an accomplishment — "wrote the critique to a markdown file and completed
+ * the task", naming a file that never existed.
+ *
+ * Reported three times in one session against a hung codex worker that
+ * produced no output at all. A fabricated success is worse than no report:
+ * a parent agent acts on it.
+ */
+
+function turnsInTail(
+  path: string,
+  normalize: (obj: unknown) => unknown,
+  maxBytes: number,
+): { out: string[]; turns: number; said: number } {
   let lines: string[];
   try {
-    lines = readTailLines(path, TAIL_BYTES);
+    lines = readTailLines(path, maxBytes);
   } catch {
-    return { conversation: '', turns: 0, said: 0 };
+    return { out: [], turns: 0, said: 0 };
   }
-  const normalize = sess.assistant === 'claude' ? normalizeTranscriptLine : identityNormalize;
   const out: string[] = [];
   let turns = 0;
-  /**
-   * How many of those turns the WORKER said, as opposed to was told.
-   *
-   * `turns` counts user and assistant alike, which is right for "is there
-   * enough here to summarise" and catastrophically wrong for "did this worker
-   * do anything": a session holding only the prompt it was dispatched with
-   * counts 1, passes the gate, and hands the summariser a transcript that is
-   * purely an instruction. The summariser then writes the instruction back as
-   * an accomplishment — "wrote the critique to a markdown file and completed
-   * the task", naming a file that never existed.
-   *
-   * Reported three times in one session against a hung codex worker that
-   * produced no output at all. A fabricated success is worse than no report:
-   * a parent agent acts on it.
-   */
   let said = 0;
   for (const line of lines) {
     let obj: unknown;
@@ -1075,7 +1124,7 @@ export function readRecentTurns(
       out.push(`${ev.kind}: ${ev.text}`);
     }
   }
-  return { conversation: out.join('\n').slice(-MAX_PROMPT_CHARS), turns, said };
+  return { out, turns, said };
 }
 
 /**

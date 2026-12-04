@@ -42,7 +42,11 @@ const runBackgroundHandback = async (opts: { stop: boolean }) => {
   const tab = new TabStore(db).create({ name: 'T', layout: '', workspace_id: workspace.id });
   const pane = new PaneStore(db).create({ tab_id: tab.id, startup_cmd: 'muxpad agent' });
   const events = new EventBus();
-  const turns: Array<{ phase: string; stopped?: boolean; background?: number }> = [];
+  const turns: Array<{
+    phase: string;
+    stopped: boolean | undefined;
+    background: number | undefined;
+  }> = [];
   events.subscribe((e) => {
     if (e.type === 'agent_turn' && e.pane_id === pane.id)
       turns.push({ phase: e.phase, stopped: e.stopped, background: e.background });
