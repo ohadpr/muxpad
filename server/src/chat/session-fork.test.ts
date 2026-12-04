@@ -148,6 +148,138 @@ describe('forkClaudeTranscript', () => {
     forkClaudeTranscript(src, { newSid: 'dup' });
     expect(() => forkClaudeTranscript(src, { newSid: 'dup' })).toThrow(/EEXIST/);
   });
+
+  it('ignores an unclosed tool_use on an abandoned branch instead of truncating the live chain', () => {
+    const dir = join(tmp, 'projects', '-work-branch');
+    mkdirSync(dir, { recursive: true });
+    const base = { sessionId: SRC, cwd: '/work/branch' };
+    const rows = [
+      { ...base, type: 'user', uuid: 'u1', parentUuid: null, message: { content: 'first' } },
+      // Abandoned branch (e.g. crashed mid-tool-call or rewound): never got a tool_result.
+      {
+        ...base,
+        type: 'assistant',
+        uuid: 'a_dead',
+        parentUuid: 'u1',
+        message: { content: [{ type: 'tool_use', id: 'tu_dead', name: 'Bash', input: {} }] },
+      },
+      // Live branch forked off u1 and ran cleanly.
+      {
+        ...base,
+        type: 'assistant',
+        uuid: 'a1',
+        parentUuid: 'u1',
+        message: { content: [{ type: 'text', text: 'retried answer' }] },
+      },
+      { ...base, type: 'user', uuid: 'u2', parentUuid: 'a1', message: { content: 'follow-up' } },
+      {
+        ...base,
+        type: 'assistant',
+        uuid: 'a2',
+        parentUuid: 'u2',
+        message: { content: [{ type: 'text', text: 'final answer' }] },
+      },
+    ];
+    const p = join(dir, `${SRC}.jsonl`);
+    writeFileSync(p, `${rows.map((r) => JSON.stringify(r)).join('\n')}\n`);
+
+    const r = forkClaudeTranscript(p, { newSid: 'branch-fork' });
+    const kept = read(r.path).map((o) => o.forkedFrom.messageUuid);
+    expect(kept).toEqual(['u1', 'a1', 'u2', 'a2']);
+  });
+
+  it('never slices a split multi-entry assistant message (thinking + pending tool_use) in half', () => {
+    const src = writeClaude([
+      { sessionId: SRC, type: 'user', uuid: 'u3', parentUuid: 'a3', message: { content: 'third' } },
+      {
+        sessionId: SRC,
+        type: 'assistant',
+        uuid: 'a4_think',
+        parentUuid: 'u3',
+        message: { id: 'msg_split', content: [{ type: 'thinking', thinking: 'hmm' }] },
+      },
+      {
+        sessionId: SRC,
+        type: 'assistant',
+        uuid: 'a4_tool',
+        parentUuid: 'a4_think',
+        message: {
+          id: 'msg_split',
+          content: [{ type: 'tool_use', id: 't_pending', name: 'Read', input: {} }],
+        },
+      },
+    ]);
+    const r = forkClaudeTranscript(src, { newSid: 'split-cut' });
+    const kept = read(r.path).map((o) => o.forkedFrom.messageUuid);
+    expect(kept.at(-1)).toBe('u3');
+    expect(kept).not.toContain('a4_think');
+    expect(kept).not.toContain('a4_tool');
+  });
+
+  it('cuts at the next human turn even when it opens with <muxpad-mode> or user HTML', () => {
+    const dir = join(tmp, 'projects', '-work-angle');
+    mkdirSync(dir, { recursive: true });
+    const base = { sessionId: SRC, cwd: '/work/angle' };
+    const rows = [
+      { ...base, type: 'user', uuid: 'u1', parentUuid: null, message: { content: 'turn one' } },
+      {
+        ...base,
+        type: 'assistant',
+        uuid: 'a1',
+        parentUuid: 'u1',
+        message: { content: [{ type: 'text', text: 'reply one' }] },
+      },
+      {
+        ...base,
+        type: 'user',
+        uuid: 'u2',
+        parentUuid: 'a1',
+        message: { content: '<muxpad-mode>chat</muxpad-mode>\nturn two' },
+      },
+      {
+        ...base,
+        type: 'assistant',
+        uuid: 'a2',
+        parentUuid: 'u2',
+        message: { content: [{ type: 'text', text: 'reply two' }] },
+      },
+      {
+        ...base,
+        type: 'user',
+        uuid: 'u3',
+        parentUuid: 'a2',
+        message: { content: '<div className="x">fix layout</div>' },
+      },
+      {
+        ...base,
+        type: 'assistant',
+        uuid: 'a3',
+        parentUuid: 'u3',
+        message: { content: [{ type: 'text', text: 'reply three' }] },
+      },
+    ];
+    const p = join(dir, `${SRC}.jsonl`);
+    writeFileSync(p, `${rows.map((r) => JSON.stringify(r)).join('\n')}\n`);
+
+    const cut1 = forkClaudeTranscript(p, { newSid: 'cut-mode', at: 'u1' });
+    expect(read(cut1.path).map((o) => o.forkedFrom.messageUuid)).toEqual(['u1', 'a1']);
+
+    const cut2 = forkClaudeTranscript(p, { newSid: 'cut-html', at: 'u2' });
+    expect(read(cut2.path).map((o) => o.forkedFrom.messageUuid)).toEqual(['u1', 'a1', 'u2', 'a2']);
+  });
+
+  it('preserves a valid linear chain across a fork of a fork', () => {
+    const src = writeClaude();
+    const f1 = forkClaudeTranscript(src, { newSid: 'fork-1' });
+    const f2 = forkClaudeTranscript(f1.path, { newSid: 'fork-2' });
+    const rows1 = read(f1.path);
+    const rows2 = read(f2.path);
+    expect(rows2).toHaveLength(rows1.length);
+    expect(rows2.every((o) => o.sessionId === 'fork-2')).toBe(true);
+    expect(rows2[0].parentUuid).toBeNull();
+    for (let i = 1; i < rows2.length; i++) expect(rows2[i].parentUuid).toBe(rows2[i - 1].uuid);
+    expect(rows2[0].forkedFrom).toEqual({ sessionId: 'fork-1', messageUuid: rows1[0].uuid });
+  });
 });
 
 describe('Codex', () => {

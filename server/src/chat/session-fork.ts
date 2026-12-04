@@ -35,7 +35,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import type { ChatEvent } from '@muxpad/shared';
+import { type ChatEvent, isPlumbingUserText } from '@muxpad/shared';
 import type Database from 'better-sqlite3';
 import { codexHome } from '../codex-models.js';
 import {
@@ -91,14 +91,89 @@ function contentBlocks(o: Obj): Array<Obj> {
   return Array.isArray(c) ? (c.filter((b) => b && typeof b === 'object') as Obj[]) : [];
 }
 
+/** Synthetic Claude Code XML wrappers that sit inside `user` entries but are
+ *  not turns a person typed. Narrower than `startsWith('<')` because muxpad's
+ *  own Chat-mode (`<muxpad-mode>`) and `@mention` (`<muxpad-mention>`) prompts
+ *  — as well as a user pasting HTML/JSX — legitimately start with `<`. */
+function isHarnessPlumbing(text: string): boolean {
+  const t = text.trimStart();
+  return (
+    isPlumbingUserText(t) ||
+    t.startsWith('<system-reminder>') ||
+    t.startsWith('<task-notification>')
+  );
+}
+
 /** A prompt a person typed (not a tool result, not harness plumbing). */
 function isHumanPrompt(o: Obj): boolean {
   if (o.type !== 'user' || o.isMeta === true || o.isSidechain === true) return false;
   const c = (o.message as { content?: unknown } | undefined)?.content;
-  if (typeof c === 'string') return !c.trim().startsWith('<');
-  return contentBlocks(o).some(
-    (b) => b.type === 'text' && typeof b.text === 'string' && !b.text.trim().startsWith('<'),
+  if (typeof c === 'string') return c.trim().length > 0 && !isHarnessPlumbing(c);
+  const blocks = contentBlocks(o);
+  if (blocks.some((b) => b.type === 'tool_result')) return false;
+  return blocks.some(
+    (b) =>
+      b.type === 'text' &&
+      typeof b.text === 'string' &&
+      b.text.trim().length > 0 &&
+      !isHarnessPlumbing(b.text),
   );
+}
+
+/** Claude Code writes one JSONL entry per content block of an assistant API
+ *  message (thinking, text, tool_use), all sharing `message.id`. */
+function assistantMessageId(o: Obj): string | null {
+  if (o.type !== 'assistant') return null;
+  const id = (o.message as { id?: unknown } | undefined)?.id;
+  return typeof id === 'string' && id ? id : null;
+}
+
+/**
+ * Walk the active linear conversation from its newest non-sidechain entry back
+ * along `parentUuid` (and `logicalParentUuid` across `compact_boundary`),
+ * stepping through non-chain bookkeeping entries (like `progress`) without
+ * carrying them.
+ *
+ * Walking the tree instead of scanning the file flatly drops abandoned/rewound
+ * branches and sidechains: without this, a single unclosed `tool_use` on an
+ * earlier crashed or rewound branch stays in the open-tool set forever and
+ * truncates every subsequent turn out of the fork.
+ */
+function activeChain(lines: Array<Obj | null>, targetUuid?: string | null): Obj[] {
+  const byUuid = new Map<string, Obj>();
+  let leaf: Obj | null = null;
+  for (const o of lines) {
+    if (!o || typeof o.uuid !== 'string') continue;
+    byUuid.set(o.uuid, o);
+    if (isChain(o) && o.isSidechain !== true) leaf = o;
+  }
+  if (!leaf) return [];
+  const walkFrom = (start: Obj): Obj[] => {
+    const rev: Obj[] = [];
+    const seen = new Set<string>();
+    let cur: Obj | undefined = start;
+    while (cur && typeof cur.uuid === 'string' && !seen.has(cur.uuid)) {
+      seen.add(cur.uuid);
+      if (isChain(cur) && cur.isSidechain !== true) rev.push(cur);
+      const nextId: string | null =
+        typeof cur.parentUuid === 'string'
+          ? cur.parentUuid
+          : typeof cur.logicalParentUuid === 'string'
+            ? cur.logicalParentUuid
+            : null;
+      cur = nextId ? byUuid.get(nextId) : undefined;
+    }
+    rev.reverse();
+    return rev;
+  };
+  const main = walkFrom(leaf);
+  if (targetUuid && !main.some((o) => o.uuid === targetUuid)) {
+    const target = byUuid.get(targetUuid);
+    if (target && isChain(target) && target.isSidechain !== true) {
+      return walkFrom(target);
+    }
+  }
+  return main;
 }
 
 export interface ClaudeForkResult {
@@ -129,14 +204,14 @@ export function forkClaudeTranscript(
 ): ClaudeForkResult {
   const newSid = opts.newSid ?? randomUUID();
   const lines = parseLines(readFileSync(srcPath, 'utf8'));
-  const chain = lines.filter((o): o is Obj => o !== null && isChain(o));
+  const atUuid = opts.at ? opts.at.split(':')[0] : null;
+  const chain = activeChain(lines, atUuid);
   if (chain.length === 0) throw new ForkError('empty', 'that session has no messages to fork');
   const oldSid = typeof chain[0]?.sessionId === 'string' ? (chain[0].sessionId as string) : null;
 
   // 1. The turn cut.
   let end = chain.length; // exclusive
-  if (opts.at) {
-    const atUuid = opts.at.split(':')[0];
+  if (atUuid) {
     const idx = chain.findIndex((o) => o.uuid === atUuid);
     if (idx === -1) throw new ForkError('not_found', 'that message is not in this session');
     end = chain.length;
@@ -149,19 +224,21 @@ export function forkClaudeTranscript(
   }
 
   // 2. The consistency cut: the last index (exclusive) at which no tool call
-  //    is waiting for its result.
+  //    is waiting for its result AND we are not mid-way through a multi-entry
+  //    assistant message sharing one `message.id` (e.g. a `thinking` entry
+  //    whose sibling `tool_use` entry is still awaiting its result).
   const open = new Set<string>();
   let consistent = 0;
   for (let i = 0; i < end; i++) {
     const o = chain[i] as Obj;
-    if (o.isSidechain !== true) {
-      for (const b of contentBlocks(o)) {
-        if (b.type === 'tool_use' && typeof b.id === 'string') open.add(b.id);
-        if (b.type === 'tool_result' && typeof b.tool_use_id === 'string')
-          open.delete(b.tool_use_id);
-      }
+    for (const b of contentBlocks(o)) {
+      if (b.type === 'tool_use' && typeof b.id === 'string') open.add(b.id);
+      if (b.type === 'tool_result' && typeof b.tool_use_id === 'string') open.delete(b.tool_use_id);
     }
-    if (open.size === 0) consistent = i + 1;
+    const mid = assistantMessageId(o);
+    const nextMid = i + 1 < end ? assistantMessageId(chain[i + 1] as Obj) : null;
+    const sameAssistantMsg = mid !== null && mid === nextMid;
+    if (open.size === 0 && !sameAssistantMsg) consistent = i + 1;
   }
   const kept = chain.slice(0, consistent);
   if (kept.length === 0)
