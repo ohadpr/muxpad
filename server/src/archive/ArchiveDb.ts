@@ -245,9 +245,26 @@ export class ArchiveDb {
   }
 
   listSessions(
-    opts: { cwd?: string | undefined; limit?: number | undefined } = {},
+    opts: {
+      cwd?: string | undefined;
+      limit?: number | undefined;
+      /** team-muxpad (review R2, F8): keep only rows the caller may read,
+       *  applied WHILE scanning, so hidden rows never crowd out visible ones. */
+      accept?: ((row: ArchiveSessionRow) => boolean) | undefined;
+    } = {},
   ): ArchiveSessionRow[] {
     const limit = Math.min(Math.max(opts.limit ?? 100, 1), 1000);
+    if (opts.accept) {
+      const stmt = opts.cwd
+        ? this.db.prepare(
+            'SELECT * FROM archive_sessions WHERE cwd LIKE ? ORDER BY last_ts DESC NULLS LAST',
+          )
+        : this.db.prepare('SELECT * FROM archive_sessions ORDER BY last_ts DESC NULLS LAST');
+      const rows = (
+        opts.cwd ? stmt.iterate(`%${opts.cwd}%`) : stmt.iterate()
+      ) as IterableIterator<ArchiveSessionRow>;
+      return takeAccepted(rows, opts.accept, limit);
+    }
     if (opts.cwd) {
       return this.db
         .prepare(
@@ -301,7 +318,13 @@ export class ArchiveDb {
    */
   search(
     q: string,
-    opts: { sid?: string | undefined; role?: string | undefined; limit?: number | undefined } = {},
+    opts: {
+      sid?: string | undefined;
+      role?: string | undefined;
+      limit?: number | undefined;
+      /** team-muxpad (review R2, F8): the caller's scope, applied while scanning. */
+      accept?: ((sid: string) => boolean) | undefined;
+    } = {},
   ): SearchResult {
     if (Buffer.byteLength(q, 'utf8') > MAX_SEARCH_QUERY_BYTES) {
       throw new RangeError(`search query exceeds ${MAX_SEARCH_QUERY_BYTES} bytes`);
@@ -321,9 +344,16 @@ export class ArchiveDb {
       SELECT sid, ts, role, snippet(messages, 0, '«', '»', '…', 16) AS snippet
       FROM messages
       WHERE messages MATCH ? ${filters.join(' ')}
-      ORDER BY rank LIMIT ?`;
+      ORDER BY rank${opts.accept ? '' : ' LIMIT ?'}`;
+    const accept = opts.accept;
     const run = (match: string): SearchHit[] =>
-      this.db.prepare(sql).all(match, ...params, limit) as SearchHit[];
+      accept
+        ? takeAccepted(
+            this.db.prepare(sql).iterate(match, ...params) as IterableIterator<SearchHit>,
+            (h) => accept(h.sid),
+            limit,
+          )
+        : (this.db.prepare(sql).all(match, ...params, limit) as SearchHit[]);
     try {
       return { hits: run(q), fallback: false };
     } catch (err) {
@@ -351,4 +381,22 @@ function isQueryError(err: unknown): boolean {
   return /fts5|syntax error|unterminated string|unknown special query|no such column|unindexed/i.test(
     msg,
   );
+}
+
+/**
+ * The first `limit` rows `accept` keeps, scanning at most SCOPED_SCAN_MAX —
+ * a bound on the work one request can do, far past any real page.
+ */
+const SCOPED_SCAN_MAX = 100_000;
+function takeAccepted<T>(rows: IterableIterator<T>, accept: (r: T) => boolean, limit: number): T[] {
+  const out: T[] = [];
+  let seen = 0;
+  for (const r of rows) {
+    if (accept(r)) out.push(r);
+    if (out.length >= limit || ++seen >= SCOPED_SCAN_MAX) {
+      rows.return?.();
+      break;
+    }
+  }
+  return out;
 }

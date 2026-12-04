@@ -112,16 +112,27 @@ export function searchRoutes(deps: {
     // may read and counts say nothing about the rest.
     const mayRead = sessionAccessFilter(deps.db, principalOf(c));
     const scoped = teamAuthConfig().mode === 'proxy';
+    // One metadata lookup per distinct sid, joined onto each hit.
+    const metas = new Map<string, Record<string, unknown>>();
+    const meta = (s: string) => {
+      let m = metas.get(s);
+      if (!m) {
+        m = sessionMeta(deps.db, deps.archive, s);
+        metas.set(s, m);
+      }
+      return m;
+    };
+    // Review R2 (F8): the scope is applied inside the scan, so hits the
+    // caller may not read never take a place in the page.
     const { hits: raw, fallback } = deps.archive.search(q, {
       sid,
       role,
-      limit: scoped ? 200 : limit,
+      limit,
+      ...(scoped
+        ? { accept: (s: string) => mayRead(meta(s).pane_id as string | null | undefined) }
+        : {}),
     });
-    // One metadata lookup per distinct sid, joined onto each hit.
-    const metas = new Map<string, Record<string, unknown>>();
-    for (const h of raw) {
-      if (!metas.has(h.sid)) metas.set(h.sid, sessionMeta(deps.db, deps.archive, h.sid));
-    }
+    for (const h of raw) meta(h.sid);
     const hits = raw
       .filter((h) => mayRead(metas.get(h.sid)?.pane_id as string | null | undefined))
       .slice(0, limit);
@@ -253,7 +264,15 @@ export function archiveRoutes(deps: { db: Database.Database; archive: ArchiveDb 
     const cwd = c.req.query('cwd');
     const mayRead = sessionAccessFilter(deps.db, principalOf(c));
     const scoped = teamAuthConfig().mode === 'proxy';
-    const listed = deps.archive.listSessions({ cwd, limit: scoped ? 1000 : limit });
+    // Review R2 (F8): scoped while scanning, so private rows cannot crowd
+    // the visible ones out of the page.
+    const paneOf = (s: ArchiveSessionRow) =>
+      s.pane_id ?? historyFor(deps.db, s.sid)?.pane_id ?? null;
+    const listed = deps.archive.listSessions({
+      cwd,
+      limit,
+      ...(scoped ? { accept: (s: ArchiveSessionRow) => mayRead(paneOf(s)) } : {}),
+    });
     const sessions = listed.map((s: ArchiveSessionRow) => {
       const hist = historyFor(deps.db, s.sid);
       return {
