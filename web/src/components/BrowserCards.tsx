@@ -7,6 +7,7 @@ import {
   browserOpenIntent,
   browserViewerPath,
 } from '../lib/browser-card';
+import { sameJson } from '../lib/same-json';
 import { BrowserCard } from './BrowserCard';
 import { BrowserModal } from './BrowserModal';
 
@@ -70,7 +71,11 @@ export function useBrowsers({
       const res = await doFetch('/api/browsers');
       if (!res.ok) return;
       const body = (await res.json()) as { browsers?: BrowserCardData[] };
-      setBrowsers(body.browsers ?? []);
+      // The previous array when nothing changed — `moments` below is memoized
+      // on it, and a fresh identity every poll rebuilt every chat's
+      // transcript every 4 s. See lib/same-json.
+      const next = body.browsers ?? [];
+      setBrowsers((prev) => sameJson(prev, next));
     } catch {
       // A failed poll leaves the last known state on screen. Blanking the cards
       // on one dropped request would make a brief hiccup look like "the browser
