@@ -838,7 +838,20 @@ export function decoratePane(
    */
   db?: Database.Database,
 ): PaneSpec {
-  const status = cache.getStatus(pane.id, pane.unread === true);
+  const liveChildren = db ? tabLiveChildCount(db, pane.tab_id, Date.now()) : 0;
+  const own = cache.getStatus(pane.id, pane.unread === true);
+  // ── AND THE CHAT'S OWN STATUS BAR SAYS IT TOO ──────────────────────────
+  //
+  // Same rule as the tab row and the workspace rollup: a sub-chat that has not
+  // reported is outstanding work, whatever this pane's process is doing right
+  // now. Without it the one surface INSIDE the chat that could have said so
+  // was the only one that didn't — you would see `idle` in the chat you were
+  // standing in while its own drawer listed five workers mid-brief.
+  //
+  // Only `idle` is lifted. A pane that is already working, blocked, ready or
+  // dead is saying something more specific about ITSELF, and rollupStatus's
+  // precedence is not this function's to re-decide.
+  const status: PaneStatus = own === 'idle' && liveChildren > 0 ? 'working' : own;
   return {
     ...pane,
     // WHOSE MACHINE, in words, and only when it is not this one. See
@@ -862,8 +875,7 @@ export function decoratePane(
     // field across a tab's panes (the tab and workspace rollups both go to the
     // cache and the clock index directly), so attributing them here cannot
     // double-count.
-    agents:
-      cache.getSubagentCount(pane.id) + (db ? tabLiveChildCount(db, pane.tab_id, Date.now()) : 0),
+    agents: cache.getSubagentCount(pane.id) + liveChildren,
     app_urls: cache.getAppUrls(pane.id),
     // Why this pane has no pty, when something refused to make one. Decorated
     // HERE, with every other runtime field, precisely because clients coalesce
@@ -1007,6 +1019,32 @@ export function decorateTab(
       else if (s === 'dead') childWork.push('blocked');
     }
   }
+  // ── A CHILD THAT HAS NOT REPORTED IS OUTSTANDING WORK, WHATEVER ITS ────
+  //    PANE HAPPENS TO BE DOING THIS SECOND.
+  //
+  // Everything above reads the child's CURRENT pane state, and that is a
+  // sample of a thing that blinks. A spawn-per-turn backend — antigravity
+  // runs `agy -p` once per turn and exits — is `idle` in every gap between
+  // turns, so a parent with five of them running read `idle` on the rail, in
+  // the workspace rollup, in the tab strip and in the browser tab, while five
+  // workers were mid-brief. Claude and Codex hold a session and hid the same
+  // bug behind luck.
+  //
+  // The owner's rule, verbatim: "a chat is considered and should indicate
+  // (everywhere) busy when it itself is busy OR when any of its sub-chats have
+  // not returned yet."
+  //
+  // `liveChildTabs` is already exactly that set — a child drops out of it the
+  // moment its clock says `done`, which is delivery or retirement — so the
+  // floor is one line and costs nothing: the children were resolved above.
+  // `blocked` still outranks it, so a child that crashed or is waiting on you
+  // keeps saying so.
+  const ownStatus = rollupStatus([
+    ...tabPanes.map((p) => cache.getStatus(p.id, p.unread === true)),
+    ...(manualUnread ? (['ready'] as const) : []),
+    ...childWork,
+  ]);
+  if (childTabs.length) childWork.push('working');
   const status = rollupStatus([
     ...tabPanes.map((p) => cache.getStatus(p.id, p.unread === true)),
     ...(manualUnread ? (['ready'] as const) : []),
@@ -1038,7 +1076,17 @@ export function decorateTab(
   // folding those into "older chats" hides the one row that needed looking at.
   // The status rollup above has already answered this for these panes, so the
   // override costs nothing extra.
-  const heldLive = () => status === 'working' || status === 'blocked' || unread;
+  // ── …BUT A ZOMBIE WORKER MUST NOT PIN A CHAT TO THE SIDEBAR FOREVER ────
+  //
+  // This reads `ownStatus` — the rollup WITHOUT the "a live child makes me
+  // busy" floor — on purpose. That floor is about what the chat INDICATES,
+  // which is what was asked for; letting it also hold the decay clock open
+  // would mean one sub-chat that never retires (parked, wedged, a runner that
+  // died before its report) keeps its parent out of "older chats" for good,
+  // with no surface that can clear it. A child that is genuinely working or
+  // blocked still holds the parent live, because `childWork` already carries
+  // those two before the floor is added.
+  const heldLive = () => ownStatus === 'working' || ownStatus === 'blocked' || unread;
   const lifecycle = clocks
     ? resolveTabClock(clocks.index, tab.id, clocks.now, { heldLive })
     : // No pre-read (a single-row emit): resolve from at most two targeted row
@@ -1195,7 +1243,14 @@ export function decorateWorkspace(
     }
     // A collapsed workspace has nothing mounted to observe its tabs, so the
     // children spawned under them are exactly the work it cannot otherwise see.
-    agents += liveChildCount(clocks.index, t.id, clocks.now, clocks.childrenOf);
+    const live = liveChildCount(clocks.index, t.id, clocks.now, clocks.childrenOf);
+    agents += live;
+    // …AND THEY MAKE IT BUSY, same rule as the tab row one function up: a
+    // sub-chat that has not reported is outstanding work. Counting them while
+    // publishing `idle` is the bug in two halves — the rail showed a number
+    // beside a workspace that claimed nothing was happening. The count is
+    // already in hand, so the status costs nothing.
+    if (live > 0) statuses.push('working');
   }
   for (const p of paneRows) {
     if (cache.getAttention(p.id)) attention = true;

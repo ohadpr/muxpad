@@ -226,6 +226,14 @@ describe('living sidebar — tab ordering + pinning', () => {
            VALUES (?, ?, 1, 2, ?)`,
         )
         .run(`r-${childId}-${opts.delivered ? 'd' : 'u'}`, childId, opts.delivered ? 3 : null);
+    /** THE WORKER HAS RETURNED. Retirement is what the clock reads, and since
+     *  the owner's rule — "busy … when any of its sub-chats have not returned
+     *  yet" — a scenario that says a child is finished has to say it the way
+     *  the server decides it, not by poking a pane flag. */
+    const returned = (childId: string) =>
+      db
+        .prepare("UPDATE tabs SET retired_at = ?, retired_reason = 'delivered' WHERE id = ?")
+        .run(Date.now(), childId);
     const rowFor = async (name: string) =>
       (await list()).find((t) => t.name === name) as Tab & { status?: string; agents?: number };
 
@@ -235,12 +243,17 @@ describe('living sidebar — tab ordering + pinning', () => {
       await paneOf(parent.id);
       const cp = await paneOf(child.id);
       spawn(child.id, parent.id);
-      expect((await rowFor('P')).status).toBe('idle');
+      // A child that has not returned is already enough — see ptyd-cache. The
+      // pane state only ever raises it further.
+      expect((await rowFor('P')).status).toBe('working');
 
       test.cache.setAgentBusy(cp, true);
       expect(await rowFor('P')).toMatchObject({ status: 'working', agents: 1 });
       // …and the parent's own pane never started a turn.
       test.cache.setAgentBusy(cp, false);
+      expect((await rowFor('P')).status).toBe('working');
+      // It stops when the WORKER stops, which is when it reports.
+      returned(child.id);
       expect((await rowFor('P')).status).toBe('idle');
     });
 
@@ -266,6 +279,7 @@ describe('living sidebar — tab ordering + pinning', () => {
       const cp = await paneOf(child.id);
       spawn(child.id, parent.id);
       db.prepare('UPDATE panes SET unread = 1 WHERE id = ?').run(cp);
+      returned(child.id);
       expect((await rowFor('P')).status).toBe('idle');
     });
 
@@ -278,14 +292,16 @@ describe('living sidebar — tab ordering + pinning', () => {
       await paneOf(parent.id);
       await paneOf(child.id);
       spawn(child.id, parent.id);
-      expect((await rowFor('P')).status).toBe('idle');
       db.prepare("UPDATE tabs SET spawn_report_state = 'awaiting' WHERE id = ?").run(child.id);
       // UNDELIVERED: nobody has been told, so the question is still owed to a
-      // person and the parent's row says so.
+      // person and the parent's row says so. `blocked` OUTRANKS the plain
+      // "a child is live" floor, which is the distinction being pinned here.
       round(child.id, { delivered: false });
       expect((await rowFor('P')).status).toBe('blocked');
-      // A worker that reported normally says nothing.
+      // A worker that reported normally says nothing of its own…
       db.prepare("UPDATE tabs SET spawn_report_state = 'ok' WHERE id = ?").run(child.id);
+      expect((await rowFor('P')).status).toBe('working'); // …but it is still live
+      returned(child.id);
       expect((await rowFor('P')).status).toBe('idle');
     });
 
@@ -306,6 +322,7 @@ describe('living sidebar — tab ordering + pinning', () => {
       spawn(child.id, parent.id);
       db.prepare("UPDATE tabs SET spawn_report_state = 'awaiting' WHERE id = ?").run(child.id);
       round(child.id, { delivered: true });
+      returned(child.id);
       expect((await rowFor('P')).status).toBe('idle');
     });
 
@@ -320,7 +337,13 @@ describe('living sidebar — tab ordering + pinning', () => {
       spawn(child.id, parent.id);
       db.prepare("UPDATE tabs SET spawn_report_state = 'awaiting' WHERE id = ?").run(child.id);
       round(child.id, { delivered: true });
+      returned(child.id);
       expect((await rowFor('P')).status).toBe('idle');
+      // Sent back: a new round nobody has been told about, on a worker that is
+      // live again. The ASK is what this pins, not the liveness.
+      db.prepare('UPDATE tabs SET retired_at = NULL, retired_reason = NULL WHERE id = ?').run(
+        child.id,
+      );
       round(child.id, { delivered: false });
       expect((await rowFor('P')).status).toBe('blocked');
     });
@@ -344,7 +367,9 @@ describe('living sidebar — tab ordering + pinning', () => {
       await paneOf(parent.id);
       const cp = await paneOf(child.id);
       spawn(child.id, parent.id);
-      expect((await rowFor('P')).status).toBe('idle');
+      // Live but quiet: the floor already says working. What this pins is the
+      // ESCALATION to blocked when that worker dies.
+      expect((await rowFor('P')).status).toBe('working');
 
       test.cache.setDead(cp, true);
       // BLOCKED, not `dead`: the parent's own agent is fine, and `dead` on its

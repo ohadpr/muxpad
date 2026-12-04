@@ -468,19 +468,25 @@ export function TabView({ wsSlug, tabSlug, isActive }: TabViewProps) {
   // brand.
   const liveName = allTabs.find((t) => t.slug === tabSlug)?.name ?? tab?.name;
   const liveWorkspaceName = workspace?.name;
+  // THE CHAT FIRST, THE WORKSPACE IN BRACKETS AFTER IT. Asked for directly:
+  // «move the workspace name after the chat name so e.g. "msgvault
+  // (Personal)"». A browser tab is cut from the right, and it was cutting off
+  // the only half that identifies the tab — twelve tabs all reading
+  // "Personal ⋅ …". The workspace is the disambiguator, so it goes where a
+  // disambiguator goes: last, and in brackets.
   const documentTitle = workspace?.hidden
     ? 'muxpad'
-    : liveWorkspaceName && liveName
-      ? `${liveWorkspaceName} ⋅ ${liveName}`
+    : liveName && liveWorkspaceName
+      ? `${liveName} (${liveWorkspaceName})`
       : (liveName ?? liveWorkspaceName ?? 'muxpad');
 
-  // The braille document-title spinner is gone, deliberately. It duplicated a
-  // signal you can already see — the status rail says "working" in the
-  // navigator, in the tab strip and in the mobile switcher — and it rode the
-  // exact same broken input: `tab.panes[].busy`, which a PATCH-route
-  // pane.updated blanked on every face switch (D1). A duplicate indicator that
-  // is wrong in the same cases as the original buys nothing and costs a
-  // 120ms interval rewriting document.title for the lifetime of every turn.
+  // THE SPINNER IS NOT HERE. It was removed from this file once, correctly:
+  // it rode `tab.panes[].busy`, which a PATCH-route `pane.updated` blanked on
+  // every face switch, so it was wrong in the same cases as the rail beside
+  // it. It is back, in use-window-attention.ts, off a different input — the
+  // server's own status rollup — and for a different reason: the browser TAB
+  // STRIP is the one surface the rail cannot reach, because you are looking at
+  // another application. This effect still only sets the words.
   useEffect(() => {
     if (!isActive) return;
     const previous = document.title;

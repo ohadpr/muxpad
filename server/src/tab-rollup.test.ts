@@ -158,6 +158,63 @@ describe('the tab row’s rollups', () => {
       expect(detail.panes[0]?.agents).toBe(1);
     });
 
+    /**
+     * …AND THE COUNT IS NOT THE ONLY THING THAT MUST SAY SO.
+     *
+     * `agents` counted the children correctly while `status` still read
+     * `idle`, because the status rollup sampled each child's PANE — a thing
+     * that blinks. antigravity runs `agy -p` once per turn and exits, so it is
+     * genuinely idle in every gap between turns: a parent with five of them
+     * mid-brief published `idle` to the rail, the workspace, the tab strip and
+     * the browser tab.
+     *
+     * The owner's rule: a chat is busy when it itself is busy OR when any of
+     * its sub-chats have not returned yet.
+     */
+    describe('a child that has not reported makes the parent busy', () => {
+      it('says working while a child is live, even with no pane working', async () => {
+        const parent = await newChat('parent');
+        await newChat('kid', { spawned_by: parent.id });
+        expect((await row(parent.id)).status).toBe('working');
+      });
+
+      it('stops the moment that child DELIVERS', async () => {
+        const parent = await newChat('parent');
+        const kid = await newChat('kid', { spawned_by: parent.id });
+        expect((await row(parent.id)).status).toBe('working');
+        tabs.retire(kid.id, 'delivered');
+        expect((await row(parent.id)).status).not.toBe('working');
+      });
+
+      it('rolls all the way up, so a collapsed workspace says so too', async () => {
+        const parent = await newChat('parent');
+        await newChat('kid', { spawned_by: parent.id });
+        expect((await workspaceRow()).status).toBe('working');
+      });
+
+      it('does not make a chat with no children busy', async () => {
+        const lonely = await newChat('lonely');
+        expect((await row(lonely.id)).status).not.toBe('working');
+      });
+
+      it('says so on the chat’s own pane row, the one surface inside the chat', async () => {
+        const parent = await newChat('parent');
+        await newChat('kid', { spawned_by: parent.id });
+        const detail = (await (await test.app.request(`/api/tabs/${parent.id}`)).json()) as {
+          panes: { status?: string }[];
+        };
+        expect(detail.panes[0]?.status).toBe('working');
+      });
+
+      it('leaves a GRANDCHILD out — the rail answers "what did I start"', async () => {
+        const parent = await newChat('parent');
+        const kid = await newChat('kid', { spawned_by: parent.id });
+        tabs.retire(kid.id, 'delivered');
+        await newChat('grandkid', { spawned_by: kid.id });
+        expect((await row(parent.id)).status).not.toBe('working');
+      });
+    });
+
     it('keeps counting a child of an ARCHIVED parent for nobody — the parent is gone', async () => {
       // Guard against a count that outlives what it describes: a retired parent
       // publishes its children the same way (it is still a row), but a DELETED
