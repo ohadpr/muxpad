@@ -259,7 +259,7 @@ export function tabsRoutes(deps: {
             200,
           );
       }
-      const refusal = !body.force && fanoutRefusal(deps.db, spawned_by);
+      const refusal = !body.force && fanoutRefusal(deps.db, spawned_by, Date.now(), deps.cache);
       if (refusal) return c.json({ error: { code: 'fanout_cap', message: refusal } }, 429);
     }
     const created = await bootstrapTab(deps, {
