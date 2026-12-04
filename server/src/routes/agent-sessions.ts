@@ -13,6 +13,7 @@ import { InboundMessageStore } from '../store/InboundMessageStore.js';
 import { LOCAL_NODE_ID, NodeStore } from '../store/NodeStore.js';
 import { PaneStore } from '../store/PaneStore.js';
 import { canActOnPane } from '../team/access.js';
+import { recordAuthor, stampSend } from '../team/authorship.js';
 import { isAdmin, principalOf, teamAuthConfig } from '../team/identity.js';
 import { sessionAccessFilter, sessionClaimRefused } from '../team/session-access.js';
 
@@ -95,16 +96,28 @@ export function agentSessionsRoutes(deps: {
       })
       .parse(await c.req.json().catch(() => ({})));
     const paneId = c.req.param('paneId');
-    const res = deps.agentBridge?.send(paneId, body.text) ?? {
+    // Identity batch: the sender is the request's VERIFIED identity. A person
+    // not owning the chat is tagged for the agent; an agent's `from_pane` is
+    // its own pane key, not the body's claim (team mode).
+    const sender = principalOf(c);
+    const text = stampSend(deps.db, sender, paneId, body.text);
+    const fromPane =
+      teamAuthConfig().mode !== 'off' && sender?.kind === 'pane'
+        ? sender.paneId
+        : teamAuthConfig().mode !== 'off' && sender?.kind === 'user'
+          ? undefined
+          : body.from_pane;
+    const res = deps.agentBridge?.send(paneId, text) ?? {
       ok: false as const,
       reason: 'agent relay unavailable',
     };
+    if (res.ok) recordAuthor(deps.db, sender, paneId, text);
     // ONLY ON ACCEPTANCE, and only when somebody claimed to be a pane.
     // Provenance for a message that was refused would put a card on a bubble
     // that never appears. A QUEUED message is accepted — it arrives when the
     // current turn ends, which is exactly the delayed delivery the text-keyed
     // join exists to survive.
-    if (res.ok && body.from_pane) recordInbound(paneId, body.from_pane, body.text);
+    if (res.ok && fromPane) recordInbound(paneId, fromPane, text);
     return c.json(res, res.ok ? 202 : 409);
   });
 

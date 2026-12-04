@@ -375,6 +375,33 @@ visibility; an admin can hand rows to someone else with
 never deleted (the database refuses it): a delete would leave their rows
 unowned. **Enable** gives the access back; apps stay off until started.
 
+## Who is who (no setup)
+
+A team server shows who is who everywhere:
+
+- **Branding.** The server serves the page as **muxpad team**, with a green
+  mark and favicon and a "Trayo team" pill by the logo, so nobody mistakes it
+  for a personal muxpad. Set `MUXPAD_TEAM_NAME` to change the name on the
+  pill (default `Trayo`). Only the page changes: the code, the CLI and the
+  env vars keep their names.
+- **You.** The foot of the sidebar names the signed-in person, with an
+  initials chip. Clicking it opens Settings → General. Sign out is next to it.
+- **Rows.** Every sidebar row carries its owner's initials chip. A private row
+  also shows a lock. Team-shared rows with no owner show no chip.
+- **Messages.** Every human message in a chat names its author. The author is
+  the signed-in identity at send time, recorded by the server; anything the
+  browser claims is ignored. Names show on every message, the owner's too,
+  so a viewer can tell who said what. An admin sending into someone else's
+  chat is named the same way. A schedule's fire shows as `⏱ <schedule>`, and
+  another chat's message as a card naming that chat. Neither looks like a
+  person. Authors also appear on archive search hits.
+- **What the agent sees.** When someone other than the chat's owner sends a
+  message, the agent gets it as `[from alice] …`. The owner's own messages
+  arrive unprefixed. Text that starts like a tag (`[from …]`) or a muxpad
+  machine marker (`<muxpad-cron …>`) always gets the real sender's tag in
+  front, so nobody, owner included, can pass words off as someone else's or
+  as a schedule.
+
 ## 8. Cost caps (one shared model account)
 
 Every agent bills the one Trayo model account. Caps are in USD over a

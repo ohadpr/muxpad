@@ -88,6 +88,7 @@ import { tabLifecycle } from './tab-clock.js';
 import { canActOnPane, canSeePane } from './team/access.js';
 import { runAs } from './team/actor.js';
 import { recordAudit } from './team/audit.js';
+import { recordAuthor, stampSend } from './team/authorship.js';
 import { browserAccess } from './team/browser-access.js';
 import { capBreachForPane, onSpend, recordUsage, turnLimitBreach } from './team/costs.js';
 import { queuedCronRefused } from './team/cron-access.js';
@@ -4159,7 +4160,13 @@ export function attachWsServer(deps: {
           // reconnecting agent enqueues instead of dropping, and the server
           // drains it later even with no browser open. (TUI sessions are
           // terminal-driven; chat is a read-only view and submitSend rejects.)
-          const outcome = submitSend(chatPaneId, msg.text);
+          // Identity batch: the author is the socket's VERIFIED identity, read
+          // fresh now — never a field of the frame (a client-sent `author` is
+          // ignored). A non-owner's words reach the agent tagged.
+          const sender = freshPrincipal(deps.db, upgradePrincipal);
+          const delivered = stampSend(deps.db, sender, chatPaneId, msg.text);
+          const outcome = submitSend(chatPaneId, delivered);
+          if (outcome.status !== 'rejected') recordAuthor(deps.db, sender, chatPaneId, delivered);
           // team-muxpad M6: a person typing into a chat is an act on record
           // (hash + size only — the transcript already holds the words).
           // Recorded once the OUTCOME is known (review R1, A10: a cap-refused

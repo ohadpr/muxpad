@@ -5,6 +5,7 @@ import { buildIdFromHtml } from '@muxpad/shared';
 import type { Context, Hono } from 'hono';
 import { COOKIE_NAME, apiCredential } from './api-auth.js';
 import { markBrowserIssued } from './api-auth.js';
+import { teamBrandOn, teamManifest, teamShell } from './team/brand.js';
 import { teamAuthConfig } from './team/identity.js';
 
 /**
@@ -188,13 +189,15 @@ export function mountStaticWeb(app: Hono, webRoot: string): void {
     // take. (It also means an already-open tab gets its credential on the
     // next reload rather than needing anything cleared.)
     setBrowserCredential(c);
+    // team-muxpad (identity batch): the team shell is a different document.
+    if (v && teamBrandOn()) v.etag = v.etag.replace(/"$/, '-team"');
     if (v) {
       c.header('ETag', v.etag);
       c.header('Last-Modified', v.lastModified);
       if (ifNoneMatchSatisfied(c.req.header('if-none-match'), v.etag)) return c.body(null, 304);
     }
     try {
-      return c.html(readFileSync(file, 'utf-8'));
+      return c.html(teamShell(readFileSync(file, 'utf-8')));
     } catch {
       return c.text('not found', 404);
     }
@@ -254,7 +257,7 @@ export function mountStaticWeb(app: Hono, webRoot: string): void {
       // installed muxpad could be treated as a different app from the one
       // already on the home screen. Found by review; not install-tested, but
       // the spec is unambiguous and a stable id costs nothing.
-      return c.body(JSON.stringify({ ...rest, id: '/', start_url: `/?b=${stamp}` }));
+      return c.body(JSON.stringify(teamManifest({ ...rest, id: '/', start_url: `/?b=${stamp}` })));
     } catch {
       return c.text('not found', 404);
     }

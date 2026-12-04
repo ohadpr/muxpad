@@ -122,6 +122,12 @@ import { canAutoPageHistory, showLoadEarlier } from '../lib/history-budget';
 import { NO_SENDERS, loadInboundSenders, matchInboundSenders } from '../lib/inbound-senders';
 import { checkFrame, linkRoute, sheetLinkFor } from '../lib/link-sheet';
 import { displayName, mayUseTerminal, useMe } from '../lib/me';
+import {
+  type MessageAuthor,
+  NO_AUTHORS,
+  loadMessageAuthors,
+  matchMessageAuthors,
+} from '../lib/message-authors';
 import { showFolderChip } from '../lib/nav-row-affordances';
 import { type WorkspaceTabs, paneIndex } from '../lib/nav-search';
 import { type SendGuard, freshGuard, isDoubleFire } from '../lib/one-send';
@@ -145,6 +151,7 @@ import { NO_ROUNDS, loadSpawnRounds } from '../lib/spawn-rounds';
 import { subChatIsOpen, subChatsOf } from '../lib/sub-chats';
 import { decideApproval, usePendingApprovals, useTabAccess } from '../lib/tab-access';
 import { mergeTabGroups, rankLiveThenHistory, useTabLookup } from '../lib/tab-lookup';
+import { isTeamShell } from '../lib/team';
 import { onlyReferenced, transcriptRefs } from '../lib/transcript-mentions';
 import { uploadError } from '../lib/upload-error';
 import {
@@ -1739,6 +1746,28 @@ export const ChatPane = memo(function ChatPane({
     () => matchInboundSenders(events, inboundSenders),
     [events, inboundSenders],
   );
+  // team-muxpad (identity batch): who typed each human message. Same trigger
+  // as the senders above — a new user bubble is the only thing that stales it.
+  const team = isTeamShell();
+  const [messageAuthors, setMessageAuthors] = useState<MessageAuthor[]>(NO_AUTHORS);
+  const askedForAuthors = useRef<{ tab: string; id: string } | null>(null);
+  useEffect(() => {
+    if (!team || !myTabId || !newestUserId) return;
+    const prev = askedForAuthors.current;
+    const arrived = prev !== null && prev.tab === myTabId && prev.id !== newestUserId;
+    askedForAuthors.current = { tab: myTabId, id: newestUserId };
+    let live = true;
+    void loadMessageAuthors(myTabId, arrived).then((a) => {
+      if (live) setMessageAuthors(a);
+    });
+    return () => {
+      live = false;
+    };
+  }, [team, myTabId, newestUserId]);
+  const authorsByEvent = useMemo(
+    () => matchMessageAuthors(events, messageAuthors),
+    [events, messageAuthors],
+  );
   /**
    * A FOURTH kind of card wants the corpus, and no amount of scanning the text
    * can find it: a message another chat sent here carries no marker at all.
@@ -1841,8 +1870,14 @@ export const ChatPane = memo(function ChatPane({
     [transcriptCorpus, corpus, corpusById],
   );
   const mentionContext = useMemo(
-    () => ({ corpus: transcriptCorpus, open: openChat, inbound: inboundByEvent }),
-    [transcriptCorpus, openChat, inboundByEvent],
+    () => ({
+      corpus: transcriptCorpus,
+      open: openChat,
+      inbound: inboundByEvent,
+      authors: authorsByEvent,
+      team,
+    }),
+    [transcriptCorpus, openChat, inboundByEvent, authorsByEvent, team],
   );
   const spawnedLive = useMemo(
     () =>

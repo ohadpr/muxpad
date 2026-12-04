@@ -261,6 +261,22 @@ export const TEAM_MIGRATIONS: TeamMigration[] = [
          WHERE budget_root IS NULL AND tab_id IS NOT NULL`);
     },
   },
+  {
+    version: 11,
+    // Identity batch (item 2): who typed each human message, from the
+    // verified identity at send time. No text — a key, a time, a person.
+    // See team/authorship.ts.
+    apply: (db) => {
+      db.exec(`CREATE TABLE IF NOT EXISTS message_authors (
+        id TEXT PRIMARY KEY,
+        tab_id TEXT NOT NULL REFERENCES tabs(id) ON DELETE CASCADE,
+        at INTEGER NOT NULL,
+        text_key TEXT NOT NULL,
+        user_id TEXT NOT NULL
+      )`);
+      db.exec('CREATE INDEX IF NOT EXISTS message_authors_tab ON message_authors(tab_id, at)');
+    },
+  },
 ];
 
 export function runTeamMigrations(db: Database.Database): void {

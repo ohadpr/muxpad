@@ -173,3 +173,9 @@
 .navsearch-row[data-cursor="true"] .navsearch-row-origin {
   color: var(--accent-fg);
 }
+
+/* team-muxpad (identity batch): who typed a matched message. */
+.navsearch-row-author {
+  font-weight: 600;
+  color: var(--team-accent, inherit);
+}

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from '../api';
+import { OPEN_SETTINGS_EVENT } from '../lib/team';
 import { AccountSection } from './AccountSection';
 import { TeamSection, useIsTeamAdmin } from './TeamSection';
 
@@ -40,6 +41,17 @@ export function SettingsMenu() {
     'general',
   );
   const teamAdmin = useIsTeamAdmin();
+  // team-muxpad (identity batch): the sidebar's "who you are" opens General.
+  useEffect(() => {
+    const onOpen = (e: Event) => {
+      const want = (e as CustomEvent<{ section?: string }>).detail?.section;
+      if (want === 'general') setSection('general');
+      setOpenedOnce(true);
+      setOpen(true);
+    };
+    window.addEventListener(OPEN_SETTINGS_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_SETTINGS_EVENT, onOpen);
+  }, []);
   useEffect(() => {
     if (!open) return;
     const el = dialog.current;

@@ -263,6 +263,22 @@
   justify-content: flex-end;
 }
 
+/* team-muxpad (identity batch): a person's name over their message, so a
+   viewer of a shared chat can tell who said what. The row stacks name over
+   bubble, both on the right. */
+.chat-turn-user:has(> .chat-author) {
+  flex-direction: column;
+  align-items: flex-end;
+}
+.chat-author {
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.2;
+  margin: 0 6px 2px 0;
+  color: var(--team-accent, var(--muted, inherit));
+  opacity: 0.9;
+}
+
 /* Assistant message: full width, no bubble — text on the page. */
 .chat-msg {
   flex: 1 1 auto;

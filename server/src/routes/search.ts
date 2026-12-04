@@ -6,6 +6,7 @@ import {
   MAX_SEARCH_QUERY_BYTES,
 } from '../archive/ArchiveDb.js';
 import { LOCAL_NODE_ID } from '../store/NodeStore.js';
+import { authorForArchived } from '../team/authorship.js';
 import { principalOf, teamAuthConfig } from '../team/identity.js';
 import { hiddenPaneIds, sessionAccessFilter } from '../team/session-access.js';
 
@@ -84,6 +85,24 @@ export function searchRoutes(deps: {
     Array<{ nodeId: string; name: string; hits: unknown[]; fallback: boolean; error?: string }>
   >;
 }): Hono {
+  const archivedAuthor = (
+    h: { sid: string; ts: number | null },
+    paneId: unknown,
+  ): string | null => {
+    if (teamAuthConfig().mode === 'off' || typeof paneId !== 'string') return null;
+    try {
+      const tab = deps.db.prepare('SELECT tab_id FROM panes WHERE id = ?').get(paneId) as
+        | { tab_id: string }
+        | undefined;
+      if (!tab) return null;
+      const row = deps.archive.db
+        .prepare("SELECT text FROM messages WHERE sid = ? AND ts IS ? AND role = 'user' LIMIT 1")
+        .get(h.sid, h.ts) as { text: string } | undefined;
+      return row ? authorForArchived(deps.db, tab.tab_id, row.text, h.ts) : null;
+    } catch {
+      return null;
+    }
+  };
   const app = new Hono();
   app.get('/', async (c) => {
     const q = c.req.query('q')?.trim();
@@ -141,7 +160,12 @@ export function searchRoutes(deps: {
     const hits = raw
       .filter((h) => mayRead(metas.get(h.sid)?.pane_id as string | null | undefined))
       .slice(0, limit);
-    const local = hits.map((h) => ({ ...h, session: metas.get(h.sid) }));
+    // Identity batch: a person's message names its author (team mode).
+    const local = hits.map((h) => {
+      const session = metas.get(h.sid);
+      const author = h.role === 'user' ? archivedAuthor(h, session?.pane_id) : null;
+      return { ...h, session, ...(author ? { author } : {}) };
+    });
     // `sid` filters to ONE conversation, which belongs to one machine — so a
     // fan-out there is work no result can come of. (And `sid` is how the
     // transcript viewer pages a single chat.)

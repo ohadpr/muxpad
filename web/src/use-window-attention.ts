@@ -1,5 +1,6 @@
 import type { Workspace } from '@muxpad/shared';
 import { useEffect } from 'react';
+import { isTeamShell } from './lib/team';
 
 const FAVICON = '/favicon.svg';
 const FAVICON_ATTENTION = '/favicon-attention.svg';
@@ -17,6 +18,15 @@ export function useWindowAttention(workspaces: Workspace[]): void {
 
   useEffect(() => {
     const link = document.querySelector('link[rel="icon"]') as HTMLLinkElement | null;
-    if (link) link.href = anyAttention ? FAVICON_ATTENTION : FAVICON;
+    // team-muxpad: a team server keeps its own (green) favicon pair.
+    const team = isTeamShell();
+    if (link)
+      link.href = anyAttention
+        ? team
+          ? '/favicon-team-attention.svg'
+          : FAVICON_ATTENTION
+        : team
+          ? '/favicon-team.svg'
+          : FAVICON;
   }, [anyAttention]);
 }

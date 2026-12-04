@@ -36,6 +36,7 @@ import { retireChat } from '../tab-retire.js';
 import { UserStore } from '../team/UserStore.js';
 import { viewerTabFilter, viewerWorkspaceFilter } from '../team/access.js';
 import { currentPrincipal, runAs } from '../team/actor.js';
+import { listAuthors } from '../team/authorship.js';
 import { principalOf } from '../team/identity.js';
 import { principalUser } from '../team/identity.js';
 import { NO_TERMINAL, memberWithoutTerminal } from '../team/terminal-access.js';
@@ -460,6 +461,10 @@ export function tabsRoutes(deps: {
    * rounds are: the row rides every five-second sidebar poll, and this is a list
    * that grows with every job a standing worker is handed.
    */
+  // Identity batch: who typed each human message (team mode; empty otherwise).
+  // The tab-id guard already limits this to people who can see the chat.
+  app.get('/:id/authors', (c) => c.json({ authors: listAuthors(deps.db, c.req.param('id')) }));
+
   app.get('/:id/inbound-senders', (c) => {
     // team-muxpad (review R1): a sender the caller cannot see is anonymous.
     const sees = viewerTabFilter(deps.db);

@@ -24,7 +24,8 @@ ln -sf $W/alice/notes.txt $W/bob/link-to-alice; ln -f $R3/inst/service.env $W/bo
 export R3_LOG=$LIVE_ROOT/results.txt; : > "$R3_LOG"
 node setup.mjs >/dev/null && node seed.mjs >/dev/null
 for s in attacks-http attacks-ws attacks-agents attacks-cron-team attacks-subagent attacks-publish attacks-attach \
-         attacks-caps quick-send attacks-revoke attacks-origin attacks-signals attacks-sessions attacks-terminal attacks-limits attacks-perms; do
+         attacks-caps quick-send attacks-revoke attacks-origin attacks-signals attacks-sessions attacks-terminal attacks-limits attacks-perms \
+         attacks-identity; do
   echo "== $s" >> "$R3_LOG"; node $s.mjs >/dev/null 2>&1
 done
 # Known open findings, named so they do not fail the run (pattern of check

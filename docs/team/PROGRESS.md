@@ -694,3 +694,33 @@ SETUP.md.
 terminal) failed on the old code. Web tests `me.terminal` and
 `ChatStart.terminal` were added. Live harness: **268 PASS, 0 FAIL**, including
 TM0–TM6 and CAP8.
+
+## Identity batch: who is who
+
+1. **Sidebar identity.** The signed-in person's chip and name sit at the
+   sidebar's foot (desktop and phone sheet). Clicking them opens
+   Settings → General, with Sign out beside them.
+2. **Message authorship.** `team/authorship.ts`: the chat socket and
+   `POST /agent-sessions/:id/send` stamp the VERIFIED identity
+   (`message_authors`, team migration v11), which `GET /api/tabs/:id/authors`
+   serves. The transcript names the author on every human message. Archive
+   search hits carry `author`.
+3. **Agent prefix.** Non-owners reach the agent as `[from <name>]`. Forged
+   tags and markers get the real sender's tag. The decision is recorded in
+   DECISIONS.md.
+4. **Rows.** Each sidebar row has an owner initials chip, and private rows
+   have a lock (the M4 leftover).
+5. **Branding.** The shell (title, favicon, manifest, `data-team`) is
+   rewritten server-side in team mode (`team/brand.ts`). The UI adds the
+   pill, the green mark, the sidebar strip and "muxpad team" in titles.
+
+**Tests.**
+- Server `authorship` (9), which covers client-author spoofing on HTTP and
+  the socket, the agent prefix, and forged tags and markers. 4 of these fail
+  with the routes stashed.
+- Server `brand` (3).
+- Web `message-authors`, `ChatTranscript.authors` (viewer rendering),
+  `NavTree.identity` and `team`.
+- Live harness `attacks-identity.mjs` (ID1–ID11): the agent text over a fake
+  runner, the recorded authors seen by a viewer, the HTTP spoof, a private
+  chat's authors refused, and the branded shell.

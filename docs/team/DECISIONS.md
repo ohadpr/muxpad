@@ -27,3 +27,12 @@ General-purpose, not coding-only. Reference jobs: (A) 5-min prod log anomaly wat
 6. Audit log; publish attribution on Trayo domain
 7. Per-agent/per-user cost caps
 8. Agent instructions rewritten for team context
+
+## Identity batch (2026-12-04): everyone always knows who is who
+
+| Topic | Decision |
+|---|---|
+| Message author | Stamped server-side from the verified identity at send time (`message_authors`: tab, time, text key, user id; no text). Client-supplied author fields are ignored. Shown on every human message in team mode, the owner's included. |
+| What the agent sees | A non-owner's message arrives as `[from <name>] …` (name = display name, else the email local part). **The owner's messages stay unprefixed**, because every prompt in the agent's own chat would otherwise carry noise. That makes the tag forgeable, so any text that STARTS like a tag or a muxpad machine marker always gets the real sender's tag in front, owner included. An agent's (pane-key) message that starts like a tag gets `[from agent: <chat>]`. The tag goes after a leading `@` direction block, so its card still renders. |
+| Non-human labels | Schedules keep their `⏱ <name>` notice and chat-to-chat sends their "from <chat>" card. In team mode the sending chat comes from the caller's pane key, not from the request's `from_pane`. |
+| Branding | Team mode serves the shell as "muxpad team", with a green favicon and mark and a "<MUXPAD_TEAM_NAME, default Trayo> team" pill. The accent is a brand colour layered over the themes (mark, pill, sidebar strip, people chips), not a replacement for the eleven themes' `--accent`. No code, CLI or env renames. |
