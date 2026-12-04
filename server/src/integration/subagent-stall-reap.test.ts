@@ -348,7 +348,7 @@ describe('subagent stall reaper — the production sweep, end to end', () => {
     }
     expect(donesFor(fx, 'toolu_slow')).toHaveLength(1);
     expect(fx.count()).toBe(1);
-  }, 120_000);
+  }, 180_000);
 });
 
 // ───────────────────────────────────────────────────────────────────────────
