@@ -864,7 +864,9 @@ export function decoratePane(
     // cache and the clock index directly), so attributing them here cannot
     // double-count.
     agents:
-      cache.getSubagentCount(pane.id) + (db ? tabLiveChildCount(db, pane.tab_id, Date.now()) : 0),
+      cache.getSubagentCount(pane.id) +
+      // team-muxpad (review R1, V15): only the sub-chats this viewer can see.
+      (db ? tabLiveChildTabs(db, pane.tab_id, Date.now()).filter(viewerTabFilter(db)).length : 0),
     app_urls: cache.getAppUrls(pane.id),
     // Why this pane has no pty, when something refused to make one. Decorated
     // HERE, with every other runtime field, precisely because clients coalesce
@@ -942,9 +944,13 @@ export function decorateTab(
    * what makes that map sufficient; the single-row path falls back to the
    * same two indexed reads `agents` already does.
    */
-  const childTabs = clocks
-    ? liveChildTabs(clocks.index, tab.id, clocks.now, clocks.childrenOf)
-    : tabLiveChildTabs(db, tab.id, Date.now());
+  // team-muxpad (review R1, V15): a teammate's private sub-chat must not
+  // light this row's status or agent count for someone who cannot see it.
+  const childTabs = (
+    clocks
+      ? liveChildTabs(clocks.index, tab.id, clocks.now, clocks.childrenOf)
+      : tabLiveChildTabs(db, tab.id, Date.now())
+  ).filter(viewerTabFilter(db));
   const childWork: PaneStatus[] = [];
   // ONE query for every child, or none at all — not `listByTab` per child.
   // See PaneStore.byTabs: the list path has the workspace map already, and
@@ -1201,7 +1207,9 @@ export function decorateWorkspace(
     }
     // A collapsed workspace has nothing mounted to observe its tabs, so the
     // children spawned under them are exactly the work it cannot otherwise see.
-    agents += liveChildCount(clocks.index, t.id, clocks.now, clocks.childrenOf);
+    agents += liveChildTabs(clocks.index, t.id, clocks.now, clocks.childrenOf).filter(
+      viewerSees,
+    ).length;
     for (const p of panesByTab.get(t.id) ?? []) {
       if (cache.getAttention(p.id)) attention = true;
       if (p.unread) unread = true;

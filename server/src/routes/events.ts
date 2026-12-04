@@ -3,7 +3,7 @@ import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import type { EventBus } from '../events.js';
 import type { PtydCache } from '../ptyd-cache.js';
-import { filterEventFor } from '../team/event-filter.js';
+import { filterEventFor, subscriberView } from '../team/event-filter.js';
 import { principalOf } from '../team/identity.js';
 
 /**
@@ -44,11 +44,12 @@ export function eventsRoutes(deps: {
         )
       : null;
     const who = principalOf(c);
+    const view = deps.db ? subscriberView(deps.db, who) : undefined;
     return streamSSE(c, async (stream) => {
       const unsub = deps.events.subscribe((e) => {
         if (types && !types.has(e.type)) return;
         // team-muxpad: same per-subscriber visibility as /ws/events.
-        const out = deps.db ? filterEventFor(deps.db, who, e, deps.cache) : e;
+        const out = deps.db ? filterEventFor(deps.db, who, e, deps.cache, view) : e;
         if (out) void stream.writeSSE({ data: JSON.stringify(out) });
       });
       const hb = setInterval(() => {

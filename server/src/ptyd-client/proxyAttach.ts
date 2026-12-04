@@ -45,7 +45,7 @@ export interface ProxyAttachOptions {
    * send reaches the pty — not keystrokes, not resizes that would reshape the
    * owner's terminal.
    */
-  readOnly?: boolean;
+  readOnly?: boolean | (() => boolean);
   /**
    * A REMOTE node's pty endpoint — `ws://host:7797/pty/<paneId>`.
    *
@@ -149,7 +149,7 @@ export function proxyAttach(opts: ProxyAttachOptions): ProxyAttachHandle {
   });
 
   browser.on('message', (data: WebSocket.RawData) => {
-    if (opts.readOnly) return;
+    if (typeof opts.readOnly === 'function' ? opts.readOnly() : opts.readOnly) return;
     // Coerce once; both inspections below read the same Buffer.
     const buf = toBuffer(data);
     // Backstop: never forward a degenerate resize to the PTY (see

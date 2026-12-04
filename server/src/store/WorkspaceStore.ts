@@ -1,6 +1,7 @@
 import type { Workspace } from '@muxpad/shared';
 import type Database from 'better-sqlite3';
 import { monotonicFactory } from 'ulid';
+import { viewerTabFilter } from '../team/access.js';
 import { ownerFields, readOwnerFields, stampNewRow } from '../team/ownership.js';
 import { generateShortId } from './TabStore.js';
 
@@ -166,6 +167,14 @@ export class WorkspaceStore {
     })();
   }
 
+  private visibleTabCount(workspaceId: string): number {
+    const sees = viewerTabFilter(this.db);
+    const ids = this.db.prepare('SELECT id FROM tabs WHERE workspace_id = ?').all(workspaceId) as {
+      id: string;
+    }[];
+    return ids.filter((r) => sees(r.id)).length;
+  }
+
   /** Number of tabs that belong to a workspace. Used by the auto-close-empty UX. */
   tabCount(workspaceId: string): number {
     const r = this.db
@@ -184,7 +193,8 @@ export class WorkspaceStore {
       hidden: !!r.hidden,
       created_at: r.created_at,
       updated_at: r.updated_at,
-      tab_count: this.tabCount(r.id),
+      // team-muxpad (review R1, V15): the chats THIS viewer can see.
+      tab_count: this.visibleTabCount(r.id),
       default_node_id: r.default_node_id ?? null,
     };
   }

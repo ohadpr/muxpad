@@ -165,6 +165,11 @@ export function setPaneUserResolver(
   paneUserResolver = fn;
 }
 
+/** A pane's CURRENT owner (for re-deciding access on a live socket). */
+export function currentPaneUser(db: Database.Database, paneId: string): UserRow | null {
+  return paneUserResolver?.(db, paneId) ?? null;
+}
+
 /**
  * Work out who this is. Returns null when nobody is (only possible in
  * `proxy` mode — `off` always answers, so upstream single-user behaviour is

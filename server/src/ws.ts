@@ -90,8 +90,9 @@ import { runAs } from './team/actor.js';
 import { recordAudit } from './team/audit.js';
 import { browserAccess } from './team/browser-access.js';
 import { capBreachForPane, onSpend, recordUsage } from './team/costs.js';
-import { filterEventFor } from './team/event-filter.js';
+import { filterEventFor, subscriberView } from './team/event-filter.js';
 import { type Principal, principalForNodeHeaders, teamAuthConfig } from './team/identity.js';
+import { mayAct, recheckLiveSockets, trackLiveSocket } from './team/live-access.js';
 
 export interface WsServerHandle {
   close(): Promise<void>;
@@ -406,6 +407,17 @@ export function evictOverflowEntries(subagents: Map<string, unknown>): string[] 
  * would be a far better attack than the one we are closing. Hence the no-op
  * listener before the write, and the try/catch around both calls.
  */
+/** Events after which an open socket's access must be decided again. */
+const ACCESS_EVENTS = new Set<string>([
+  'tab.updated',
+  'tab.removed',
+  'workspace.updated',
+  'workspace.removed',
+  'pane.updated',
+  'pane.removed',
+  'pane.added',
+]);
+
 /**
  * May this caller open `/ws/agent-runner/:paneId`? The runner socket is
  * newest-wins control of a live chat, so: never a signed-in PERSON, and a
@@ -640,6 +652,17 @@ export function attachWsServer(deps: {
     deps.allowedOrigins ?? parseAllowedOrigins(process.env.MUXPAD_ALLOWED_ORIGINS);
   const logRefusal = makeRefusalLogger(deps.logRefusal ?? ((line: string) => console.warn(line)));
   const panes = new PaneStore(deps.db);
+  // Review R1 (I3/V3): anything that can change who sees a pane re-decides
+  // every open chat/terminal socket. Coalesced: a burst of events is one pass.
+  let recheckQueued = false;
+  const unsubAccess = deps.events.subscribe((e) => {
+    if (!ACCESS_EVENTS.has(e.type) || recheckQueued) return;
+    recheckQueued = true;
+    queueMicrotask(() => {
+      recheckQueued = false;
+      recheckLiveSockets();
+    });
+  });
   // Which machine owns a pane. One resolver, so no two call sites can
   // disagree about where a chat actually lives.
   const nodes = new NodeStore(deps.db);
@@ -2220,9 +2243,10 @@ export function attachWsServer(deps: {
         // Mark this socket alive on attach + pong so it doesn't get
         // terminated as a ghost on the next round.
         keepAlive(ws);
+        const view = subscriberView(deps.db, upgradePrincipal);
         const unsub = deps.events.subscribe((e) => {
           // team-muxpad: private rows never reach a socket that may not see them.
-          const out = filterEventFor(deps.db, upgradePrincipal, e, deps.cache);
+          const out = filterEventFor(deps.db, upgradePrincipal, e, deps.cache, view);
           if (out && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(out));
         });
         ws.on('close', unsub);
@@ -3421,6 +3445,17 @@ export function attachWsServer(deps: {
         };
         ws.on('close', unregister);
         ws.on('error', unregister);
+        // Review R1 (I3/V3): re-decided whenever access changes.
+        const untrackChat = trackLiveSocket({
+          db: deps.db,
+          principal: upgradePrincipal,
+          paneId: chatPaneId,
+          close: () => {
+            unregister();
+            ws.close(4403, 'access revoked');
+          },
+        });
+        ws.on('close', untrackChat);
         const bcast = (obj: unknown) => bcastToPane(chatPaneId, obj);
         // Session + tail lifecycle. The session row (and its current_sid) can
         // change AFTER this socket connects: `muxpad claude` launches later, a
@@ -3841,8 +3876,9 @@ export function attachWsServer(deps: {
             send({ t: 'pong' });
             return;
           }
-          // A watcher's socket is a window, not a keyboard.
-          if (chatReadOnly) {
+          // A watcher's socket is a window, not a keyboard — decided NOW, not
+          // at upgrade (review R1): a chat moved or a person demoted since.
+          if (chatReadOnly || !mayAct(deps.db, upgradePrincipal, chatPaneId)) {
             send({
               t: 'error',
               message: 'read-only: only the owner (or an admin) can drive this chat',
@@ -4056,6 +4092,15 @@ export function attachWsServer(deps: {
       return;
     }
     wss.handleUpgrade(req, socket, head, (ws) => {
+      // Review R1 (I3/V3): a terminal viewer who loses sight of the pane is
+      // disconnected, not left reading its output.
+      const untrackPty = trackLiveSocket({
+        db: deps.db,
+        principal: upgradePrincipal,
+        paneId,
+        close: () => ws.close(4403, 'access revoked'),
+      });
+      ws.on('close', untrackPty);
       // Liveness on anything this socket sends, not only on pongs — a
       // terminal that is pouring output is alive. See keepAlive.
       keepAlive(ws);
@@ -4106,7 +4151,8 @@ export function attachWsServer(deps: {
             paneId: pane.id,
             browser: ws,
             replay,
-            readOnly: paneReadOnly,
+            // Per frame, against current access (review R1, I3/V3).
+            readOnly: () => paneReadOnly || !mayAct(deps.db, upgradePrincipal, pane.id),
             // Discount the echo the user's own typing produces from busy
             // detection (see PtydCache.noteInput / markBusy).
             onInput: () => {
@@ -4140,6 +4186,7 @@ export function attachWsServer(deps: {
     submitSend,
     close: () =>
       new Promise<void>((resolve) => {
+        unsubAccess();
         clearInterval(heartbeat);
         clearInterval(respawnSweep);
         clearInterval(parkSweep);

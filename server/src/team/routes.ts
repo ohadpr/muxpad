@@ -17,6 +17,7 @@ import {
   principalUser,
   teamAuthConfig,
 } from './identity.js';
+import { recheckLiveSockets } from './live-access.js';
 import { isVisibility } from './ownership.js';
 
 /**
@@ -142,7 +143,11 @@ export function teamUserRoutes(deps: {
         409,
       );
     }
-    if (role !== undefined) users.setRole(id, role);
+    if (role !== undefined) {
+      users.setRole(id, role);
+      // A demoted admin's open sockets lose what only an admin could see.
+      recheckLiveSockets();
+    }
     if (cap !== undefined) users.setDailyCap(id, cap as number | null);
     return c.json(users.get(id));
   });

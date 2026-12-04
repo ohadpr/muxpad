@@ -66,7 +66,7 @@ import { auditMutations } from './team/audit-hooks.js';
 import { githubRoutes } from './team/connectors/github-app.js';
 import { slackBotRoutes } from './team/connectors/slack-bot.js';
 import { teamGuard } from './team/guard.js';
-import { teamAuth, teamAuthConfig } from './team/identity.js';
+import { principalOf, principalUser, teamAuth, teamAuthConfig } from './team/identity.js';
 import { teamListFilter } from './team/list-filter.js';
 import { publishAttribution } from './team/publish-attribution.js';
 import { teamUserRoutes } from './team/routes.js';
@@ -368,7 +368,8 @@ export function createApp(deps: AppDeps): Hono {
   // Active-device heartbeat: the web app POSTs this while foregrounded and
   // interacted-with, so push notifications hold off while you're at a device.
   app.post('/api/presence', (c) => {
-    resolved.presence?.mark();
+    // team-muxpad (review R1, V16): presence is per person.
+    resolved.presence?.mark(principalUser(principalOf(c))?.id ?? null);
     return c.body(null, 204);
   });
   // ── LIFECYCLE ROUTES GET THE ROUTER ──────────────────────────────────

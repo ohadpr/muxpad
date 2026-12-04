@@ -9,7 +9,12 @@ import { PaneStore } from './store/PaneStore.js';
 import { TabStore } from './store/TabStore.js';
 import { WorkspaceStore } from './store/WorkspaceStore.js';
 import { clockIndex, isSubChat } from './tab-clock.js';
-import { forgetPushOwner, pushRecipients, recordPushOwner } from './team/push-scope.js';
+import {
+  forgetPushOwner,
+  pushPresenceUser,
+  pushRecipients,
+  recordPushOwner,
+} from './team/push-scope.js';
 
 /**
  * Web Push for the installed PWA (iOS home-screen app included). VAPID
@@ -101,6 +106,11 @@ export class PushService {
     );
   }
 
+  /** team-muxpad: the route layer scopes subscriptions per person. */
+  get database(): Database.Database {
+    return this.db;
+  }
+
   get publicKey(): string {
     return this.keys.publicKey;
   }
@@ -139,12 +149,13 @@ export class PushService {
    * never recover — the client re-subscribes with the current key on its
    * next enable/boot check).
    */
-  async send(payload: PushPayload): Promise<void> {
+  async send(payload: PushPayload, only?: (endpoint: string) => boolean): Promise<void> {
     const all = this.db
       .prepare('SELECT endpoint, subscription FROM push_subscriptions')
       .all() as SubscriptionRow[];
     // team-muxpad: only the devices of the person this is about.
-    const forWhom = pushRecipients(this.db, payload);
+    const scoped = pushRecipients(this.db, payload);
+    const forWhom = only ? (e: string) => only(e) && scoped(e) : scoped;
     const rows = all.filter((r) => forWhom(r.endpoint));
     const body = JSON.stringify(payload);
     const topic = topicFor(payload.tag);
@@ -347,13 +358,20 @@ export function paneDeepLink(input: {
  */
 export class Presence {
   private lastActiveAt = 0;
+  /** team-muxpad (review R1, V16): per PERSON, so a teammate at their desk
+   *  does not hold back the push meant for someone who is away. */
+  private byUser = new Map<string, number>();
   /** Default window: a heartbeat within this long ago counts as "active". */
   constructor(private readonly windowMs = 75_000) {}
-  mark(): void {
-    this.lastActiveAt = Date.now();
+  mark(userId?: string | null): void {
+    const now = Date.now();
+    this.lastActiveAt = now;
+    if (userId) this.byUser.set(userId, now);
   }
-  isActive(): boolean {
-    return Date.now() - this.lastActiveAt < this.windowMs;
+  /** With a user: is THAT person at a device. Without: anyone (solo mode). */
+  isActive(userId?: string | null): boolean {
+    const at = userId ? (this.byUser.get(userId) ?? 0) : this.lastActiveAt;
+    return Date.now() - at < this.windowMs;
   }
 }
 
@@ -387,7 +405,8 @@ export function createPaneNotifier(
       if (pane && isSubChat(clockIndex(db), pane.tab_id)) return 'held-subchat';
     }
     // Hold the push while the user is active on any device — they can see it.
-    if (presence?.isActive()) return 'held-active';
+    // In team mode, "the user" is the chat's owner (push-scope.ts).
+    if (presence?.isActive(pushPresenceUser(db, paneId))) return 'held-active';
     // No subscription anywhere: `send` would already be a no-op (it iterates an
     // empty table), so this early return changes nothing about DELIVERY. It
     // exists to make the no-op SAYABLE — the `notify` tool reports it to the
