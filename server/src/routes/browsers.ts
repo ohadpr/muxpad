@@ -227,11 +227,24 @@ export function browserProxyRoutes(deps: {
     // The row's url IS the viewer's loopback origin. Nothing else is trusted
     // here — the profile came off a URL and is only ever used as a lookup key.
     const target = `${state.viewerUrl}${parsed.rest}${new URL(c.req.url).search}`;
+    // team-muxpad (review R2): the host's INTERNAL endpoints (cookie export,
+    // handback/handoff, quiesce, the agent's CDP) are server-to-host only —
+    // never reachable through the person-facing proxy, by GET or otherwise.
+    // And the only write a viewer page makes through here is an upload.
+    if (teamAuthConfig().mode !== 'off') {
+      const hostPath = parsed.rest.split('?')[0] ?? '';
+      if (/^\/(storage-state|handback|handoff|agent-quiesce|agent-cdp)\b/.test(hostPath))
+        return c.text('not found', 404);
+      if (!(c.req.method === 'GET' || c.req.method === 'HEAD') && hostPath !== '/upload')
+        return c.text('method not allowed', 405);
+    }
 
     const pass = async () =>
       doFetch(target, {
         method: c.req.method,
-        headers: c.req.raw.headers,
+        headers: viewerRequestHeaders(c.req.raw.headers),
+        // A redirect from the host is relayed as-is, never followed here.
+        redirect: 'manual',
         ...(c.req.method === 'GET' || c.req.method === 'HEAD'
           ? {}
           : { body: c.req.raw.body, duplex: 'half' }),
@@ -241,7 +254,7 @@ export function browserProxyRoutes(deps: {
       const upstream = await pass();
       return new Response(upstream.body, {
         status: upstream.status,
-        headers: upstream.headers,
+        headers: viewerResponseHeaders(upstream.headers),
       });
     } catch {
       // Not up. ASK FOR IT rather than reporting a dead end: wanting to look at
@@ -254,7 +267,7 @@ export function browserProxyRoutes(deps: {
             const upstream = await pass();
             return new Response(upstream.body, {
               status: upstream.status,
-              headers: upstream.headers,
+              headers: viewerResponseHeaders(upstream.headers),
             });
           }
         } catch {
@@ -1095,4 +1108,50 @@ export function browsersRoutes(deps: {
   });
 
   return app;
+}
+
+/**
+ * team-muxpad (review R2, critical): what crosses the viewer proxy. A signed-in
+ * request carries the oauth2-proxy's proof, the session cookie and identity
+ * headers; none of them is the browser host's business. Only content
+ * negotiation, ranges/caching and the upload's own headers go upstream; only
+ * the content's own headers come back (never a cookie).
+ */
+const VIEWER_REQUEST_HEADERS = [
+  'accept',
+  'accept-language',
+  'content-type',
+  'content-length',
+  'range',
+  'if-none-match',
+  'if-modified-since',
+  'x-filename',
+  'user-agent',
+];
+const VIEWER_RESPONSE_HEADERS = [
+  'content-type',
+  'content-range',
+  'accept-ranges',
+  'cache-control',
+  'etag',
+  'last-modified',
+  'location',
+];
+export function viewerRequestHeaders(h: Headers): Headers {
+  const out = new Headers();
+  for (const k of VIEWER_REQUEST_HEADERS) {
+    const v = h.get(k);
+    if (v !== null) out.set(k, v);
+  }
+  return out;
+}
+export function viewerResponseHeaders(h: Headers): Headers {
+  const out = new Headers();
+  for (const k of VIEWER_RESPONSE_HEADERS) {
+    const v = h.get(k);
+    if (v !== null) out.set(k, v);
+  }
+  // The host's pages run on the cockpit's origin: they may not script it.
+  out.set('x-content-type-options', 'nosniff');
+  return out;
 }

@@ -92,7 +92,7 @@ import { browserAccess } from './team/browser-access.js';
 import { capBreachForPane, onSpend, recordUsage } from './team/costs.js';
 import { filterEventFor, subscriberView } from './team/event-filter.js';
 import { type Principal, principalForNodeHeaders, teamAuthConfig } from './team/identity.js';
-import { mayAct, recheckLiveSockets, trackLiveSocket } from './team/live-access.js';
+import { freshPrincipal, mayAct, recheckLiveSockets, trackLiveSocket } from './team/live-access.js';
 
 export interface WsServerHandle {
   close(): Promise<void>;
@@ -2217,7 +2217,14 @@ export function attachWsServer(deps: {
         refuseUpgrade(socket, 'no such browser');
         return;
       }
-      const viewerDrives = viewerVerdict === 'ok';
+      // team-muxpad (review R2): decided AGAIN, not once — input is checked on
+      // every frame against the CURRENT principal, and the socket registers
+      // for revocation so it closes when the chat turns private, the binding
+      // goes, or the person is demoted.
+      const viewerMay = (write: boolean) =>
+        !!viewerProfile &&
+        browserAccess(deps.db, freshPrincipal(deps.db, upgradePrincipal), viewerProfile, write) ===
+          'ok';
       wss.handleUpgrade(req, socket, head, (ws) => {
         // A plain byte pipe in both directions. Nothing here inspects frames:
         // the host already validates every input message, and a second opinion
@@ -2232,15 +2239,27 @@ export function attachWsServer(deps: {
             upstream.close();
           } catch {}
         };
+        const untrack = trackLiveSocket({
+          db: deps.db,
+          principal: upgradePrincipal,
+          paneId: '',
+          close: closeBoth,
+          check: () => viewerMay(false),
+        });
         upstream.on('open', () => {
-          ws.on('message', (d) => viewerDrives && upstream.readyState === 1 && upstream.send(d));
+          // Revoked during the handshake: never start relaying.
+          if (!viewerMay(false)) return closeBoth();
+          ws.on('message', (d) => viewerMay(true) && upstream.readyState === 1 && upstream.send(d));
         });
         upstream.on('message', (d, isBinary) => {
           if (ws.readyState === 1) ws.send(d, { binary: isBinary });
         });
         upstream.on('close', closeBoth);
         upstream.on('error', closeBoth);
-        ws.on('close', closeBoth);
+        ws.on('close', () => {
+          untrack();
+          closeBoth();
+        });
         ws.on('error', closeBoth);
       });
       return;

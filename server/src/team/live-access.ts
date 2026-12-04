@@ -21,6 +21,8 @@ interface Live {
   principal: Principal | null;
   paneId: string;
   close: () => void;
+  /** A socket that is not a pane's (the browser viewer) brings its own test. */
+  check?: () => boolean;
 }
 
 const live = new Set<Live>();
@@ -60,7 +62,7 @@ export function recheckLiveSockets(): number {
   for (const e of [...live]) {
     let ok = true;
     try {
-      ok = maySee(e.db, e.principal, e.paneId);
+      ok = e.check ? e.check() : maySee(e.db, e.principal, e.paneId);
     } catch {
       ok = false;
     }

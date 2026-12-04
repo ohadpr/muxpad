@@ -29,6 +29,9 @@ export function browserAccess(
   if (!p) return 'hidden';
   if (p.kind === 'system' || isAdmin(p)) return 'ok';
   const tab = new BrowserOwner(db).get(profile);
+  // A binding whose chat is GONE is revoked, not "no owner" (review R2): the
+  // deleted chat may have been private, and its browser still holds its state.
+  if (tab && !db.prepare('SELECT 1 FROM tabs WHERE id = ?').get(tab)) return 'hidden';
   if (tab && !canSeeTab(db, p, tab)) return 'hidden';
   if (!write) return 'ok';
   let slug: string;

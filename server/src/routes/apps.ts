@@ -6,6 +6,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppRegistry } from '../apps/AppRegistry.js';
 import type { AppStatusProbe } from '../apps/AppStatus.js';
+import { profileFromAppSlug } from '../browser/BrowserProfile.js';
 import { AppStore } from '../store/AppStore.js';
 import { viewerTabFilter } from '../team/access.js';
 import { classifyUrlHost } from '../url-health.js';
@@ -148,6 +149,10 @@ export function appsRoutes(deps: {
         409,
       );
     const slug = body.slug ?? apps.uniqueSlug(base);
+    // team-muxpad (review R2): browser slugs belong to the browser registry
+    // (ensureBrowserApp), never to a generic app write.
+    if (profileFromAppSlug(slug))
+      return c.json(bad('that slug is reserved for muxpad browsers — pick another'), 400);
 
     const shouldStart = body.start ?? true;
     const created = apps.create({
@@ -176,6 +181,8 @@ export function appsRoutes(deps: {
     if (!deps.registry) return c.json(bad('app registry unavailable'), 503);
     const row = apps.resolve(c.req.param('ref'));
     if (!row) return c.json(notFound(`no such app: ${c.req.param('ref')}`), 404);
+    if (profileFromAppSlug(row.slug))
+      return c.json(bad('a muxpad browser is configured by muxpad, not edited'), 400);
     const parsed = z
       .object({
         name: z.string().trim().min(1).max(64).optional(),
