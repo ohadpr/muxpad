@@ -231,12 +231,18 @@ export function browserProxyRoutes(deps: {
     // handback/handoff, quiesce, the agent's CDP) are server-to-host only —
     // never reachable through the person-facing proxy, by GET or otherwise.
     // And the only write a viewer page makes through here is an upload.
+    //
+    // Review R3 (F8): an EXACT allowlist, not a deny list. The host used to
+    // dispatch on the last path segment, so `/x/storage-state` slipped past a
+    // prefix deny. A person's viewer needs the page and its upload, nothing
+    // else (WebSockets go through ws.ts).
     if (teamAuthConfig().mode !== 'off') {
       const hostPath = parsed.rest.split('?')[0] ?? '';
-      if (/^\/(storage-state|handback|handoff|agent-quiesce|agent-cdp)\b/.test(hostPath))
-        return c.text('not found', 404);
-      if (!(c.req.method === 'GET' || c.req.method === 'HEAD') && hostPath !== '/upload')
-        return c.text('method not allowed', 405);
+      const read = c.req.method === 'GET' || c.req.method === 'HEAD';
+      const allowed =
+        (read && (hostPath === '/' || hostPath === '/index.html')) ||
+        (c.req.method === 'POST' && hostPath === '/upload');
+      if (!allowed) return c.text('not found', 404);
     }
 
     const pass = async () =>
@@ -292,7 +298,7 @@ export function browserProxyRoutes(deps: {
  * handoff that appears to hang.
  */
 async function harvestJar(localUrl: string, fetchImpl: typeof fetch = fetch): Promise<void> {
-  await fetchImpl(`${localUrl}/storage-state`).catch(() => undefined);
+  await fetchImpl(`${localUrl}/storage-state`, { method: 'POST' }).catch(() => undefined);
 }
 
 export function browsersRoutes(deps: {

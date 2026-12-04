@@ -179,7 +179,7 @@ describe('W6: the host’s internal endpoints are not on the person-facing proxy
       method: 'POST',
       headers: signedIn('ana@trayo.ai'),
     });
-    expect(post.status).toBe(405);
+    expect(post.status).toBe(404); // R3 (F8): exact allowlist; anything else names nothing;
     expect(seen).toEqual([]);
   });
 });
