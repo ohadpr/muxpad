@@ -176,7 +176,7 @@ export interface AppDeps {
   onNodesChanged?: () => void;
   searchHosts?: (
     q: string,
-    opts: { limit: number; role?: string },
+    opts: { limit: number; role?: string; scope?: { hidePanes: string[] } },
   ) => Promise<
     Array<{ nodeId: string; name: string; hits: unknown[]; fallback: boolean; error?: string }>
   >;

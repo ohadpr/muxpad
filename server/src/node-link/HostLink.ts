@@ -492,7 +492,7 @@ export class HostLink {
 
   search(
     q: string,
-    opts: { limit: number; role?: string },
+    opts: { limit: number; role?: string; scope?: { hidePanes: string[] } },
     timeoutMs = 4_000,
   ): Promise<{ hits: unknown[]; fallback: boolean } | { error: string }> {
     if (this.ws?.readyState !== WebSocket.OPEN) return Promise.resolve({ error: 'not connected' });
@@ -514,6 +514,7 @@ export class HostLink {
         q,
         limit: opts.limit,
         ...(opts.role ? { role: opts.role } : {}),
+        ...(opts.scope ? { scope: opts.scope } : {}),
       });
     });
   }

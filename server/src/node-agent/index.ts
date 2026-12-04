@@ -297,8 +297,18 @@ export async function startNodeAgent(opts: NodeAgentOptions): Promise<{ close: (
            * own `archive_sessions` row through is what turns a cross-host hit
            * into a row you can click and land in the chat.
            */
-          search: (q: string, o: { limit: number; role?: string }) => {
-            const { hits, fallback } = archive.search(q, o);
+          search: (
+            q: string,
+            o: { limit: number; role?: string; scope?: { hidePanes: string[] } },
+          ) => {
+            // Review R3 (F7): with the caller's scope, hidden panes AND
+            // sessions with no pane (whose provenance only the server could
+            // resolve) are dropped here, in SQL, before the limit.
+            const { scope, ...rest } = o;
+            const { hits, fallback } = archive.search(q, {
+              ...rest,
+              ...(scope ? { scope: { hidePanes: scope.hidePanes, requirePane: true } } : {}),
+            });
             const metas = new Map<string, unknown>();
             for (const h of hits)
               if (!metas.has(h.sid)) metas.set(h.sid, archive.getSession(h.sid) ?? null);

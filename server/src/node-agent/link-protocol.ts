@@ -96,7 +96,16 @@ export type LinkDown =
   /** The server is ready to adopt this pane's runner; the host may attach it. */
   | { ch: 'runner'; op: 'adopt'; paneId: string }
   /** Search this host's own archive. `q` is a raw FTS5 expression. */
-  | { ch: 'search'; op: 'query'; id: string; q: string; limit: number; role?: string }
+  | {
+      ch: 'search';
+      op: 'query';
+      id: string;
+      q: string;
+      limit: number;
+      role?: string;
+      /** Review R3 (F7): the caller's scope — panes whose sessions to drop. */
+      scope?: { hidePanes: string[] };
+    }
   /** Send me this path's contents. See the `files` channel note. */
   | { ch: 'files'; op: 'fetch'; id: string; path: string }
   /**

@@ -251,17 +251,24 @@ export class ArchiveDb {
       /** team-muxpad (review R2, F8): keep only rows the caller may read,
        *  applied WHILE scanning, so hidden rows never crowd out visible ones. */
       accept?: ((row: ArchiveSessionRow) => boolean) | undefined;
+      /** Review R3 (F7): panes whose rows are dropped IN SQL, before the scan
+       *  budget counts them. */
+      hidePanes?: readonly string[] | undefined;
     } = {},
   ): ArchiveSessionRow[] {
     const limit = Math.min(Math.max(opts.limit ?? 100, 1), 1000);
     if (opts.accept) {
+      const hide = JSON.stringify(opts.hidePanes ?? []);
+      const notHidden = '(pane_id IS NULL OR pane_id NOT IN (SELECT value FROM json_each(?)))';
       const stmt = opts.cwd
         ? this.db.prepare(
-            'SELECT * FROM archive_sessions WHERE cwd LIKE ? ORDER BY last_ts DESC NULLS LAST',
+            `SELECT * FROM archive_sessions WHERE cwd LIKE ? AND ${notHidden} ORDER BY last_ts DESC NULLS LAST`,
           )
-        : this.db.prepare('SELECT * FROM archive_sessions ORDER BY last_ts DESC NULLS LAST');
+        : this.db.prepare(
+            `SELECT * FROM archive_sessions WHERE ${notHidden} ORDER BY last_ts DESC NULLS LAST`,
+          );
       const rows = (
-        opts.cwd ? stmt.iterate(`%${opts.cwd}%`) : stmt.iterate()
+        opts.cwd ? stmt.iterate(`%${opts.cwd}%`, hide) : stmt.iterate(hide)
       ) as IterableIterator<ArchiveSessionRow>;
       return takeAccepted(rows, opts.accept, limit);
     }
@@ -324,6 +331,10 @@ export class ArchiveDb {
       limit?: number | undefined;
       /** team-muxpad (review R2, F8): the caller's scope, applied while scanning. */
       accept?: ((sid: string) => boolean) | undefined;
+      /** Review R3 (F7): drop these panes' sessions IN SQL; with `requirePane`
+       *  (a remote node, which cannot resolve provenance) also every session
+       *  with no pane. */
+      scope?: { hidePanes: readonly string[]; requirePane?: boolean } | undefined;
     } = {},
   ): SearchResult {
     if (Buffer.byteLength(q, 'utf8') > MAX_SEARCH_QUERY_BYTES) {
@@ -339,6 +350,16 @@ export class ArchiveDb {
     if (opts.role) {
       filters.push('AND role = ?');
       params.push(opts.role);
+    }
+    if (opts.scope) {
+      filters.push(
+        opts.scope.requirePane
+          ? `AND sid IN (SELECT sid FROM archive_sessions WHERE pane_id IS NOT NULL
+               AND pane_id NOT IN (SELECT value FROM json_each(?)))`
+          : `AND sid NOT IN (SELECT sid FROM archive_sessions
+               WHERE pane_id IN (SELECT value FROM json_each(?)))`,
+      );
+      params.push(JSON.stringify(opts.scope.hidePanes));
     }
     const sql = `
       SELECT sid, ts, role, snippet(messages, 0, '«', '»', '…', 16) AS snippet

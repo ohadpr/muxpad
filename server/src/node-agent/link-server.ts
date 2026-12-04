@@ -110,7 +110,7 @@ export interface LinkServerDeps {
    */
   search?: (
     q: string,
-    opts: { limit: number; role?: string },
+    opts: { limit: number; role?: string; scope?: { hidePanes: string[] } },
   ) => {
     hits: unknown[];
     fallback: boolean;
@@ -266,7 +266,7 @@ export class LinkServer {
       return;
     }
     if (m.ch === 'search') {
-      if (m.op === 'query') this.answerSearch(m.id, m.q, m.limit, m.role);
+      if (m.op === 'query') this.answerSearch(m.id, m.q, m.limit, m.role, m.scope);
       return;
     }
     if (m.ch === 'api') {
@@ -373,14 +373,33 @@ export class LinkServer {
    * query failed" are said out loud rather than becoming a silent gap that
    * reads as "nothing here".
    */
-  private answerSearch(id: string, q: string, limit: number, role?: string): void {
+  private answerSearch(
+    id: string,
+    q: string,
+    limit: number,
+    role?: string,
+    scope?: { hidePanes?: unknown },
+  ): void {
     const search = this.deps.search;
     if (!search) {
       this.up({ ch: 'search', op: 'error', id, reason: 'no archive on this machine' });
       return;
     }
     try {
-      const { hits, fallback } = search(q, { limit, ...(role ? { role } : {}) });
+      // Review R3 (F7): the server's caller scope, checked for shape (it is
+      // off the wire). Malformed → refuse rather than search unscoped.
+      let scoped: { hidePanes: string[] } | undefined;
+      if (scope !== undefined) {
+        const h = scope?.hidePanes;
+        if (!Array.isArray(h) || h.length > 100_000 || !h.every((x) => typeof x === 'string'))
+          throw new Error('malformed search scope');
+        scoped = { hidePanes: h };
+      }
+      const { hits, fallback } = search(q, {
+        limit,
+        ...(role ? { role } : {}),
+        ...(scoped ? { scope: scoped } : {}),
+      });
       this.up({ ch: 'search', op: 'hits', id, hits, fallback });
     } catch (e) {
       this.up({ ch: 'search', op: 'error', id, reason: (e as Error).message });

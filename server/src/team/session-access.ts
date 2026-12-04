@@ -44,6 +44,26 @@ export function sessionAccessFilter(
 }
 
 /**
+ * Review R3 (F7): the panes whose conversations this caller may NOT read, so
+ * the archive can drop them IN SQL — before its scan budget and page
+ * boundaries, and on a remote node that cannot see this server's tables.
+ * Empty when nothing is hidden (solo mode, the install, admins).
+ */
+export function hiddenPaneIds(db: Database.Database, p: Principal | null): string[] {
+  if (teamAuthConfig().mode === 'off') return [];
+  if (p && (p.kind === 'system' || isAdmin(p))) return [];
+  const may = sessionAccessFilter(db, p);
+  const out: string[] = [];
+  for (const { id } of db.prepare('SELECT id FROM panes').all() as { id: string }[])
+    if (!may(id)) out.push(id);
+  for (const { pane_id } of db.prepare('SELECT pane_id FROM pane_access_tombstones').all() as {
+    pane_id: string;
+  }[])
+    if (!may(pane_id)) out.push(pane_id);
+  return out;
+}
+
+/**
  * MAY THIS CALLER BIND `sid` TO `paneId` (review R2, F4)?
  *
  * Reading a conversation is not owning it. A session id already recorded

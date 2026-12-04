@@ -7,7 +7,7 @@ import {
 } from '../archive/ArchiveDb.js';
 import { LOCAL_NODE_ID } from '../store/NodeStore.js';
 import { principalOf, teamAuthConfig } from '../team/identity.js';
-import { sessionAccessFilter } from '../team/session-access.js';
+import { hiddenPaneIds, sessionAccessFilter } from '../team/session-access.js';
 
 /**
  * Archive search + browse (docs/plans/2026-08-28-session-archive.md §3).
@@ -79,7 +79,7 @@ export function searchRoutes(deps: {
    *  install, which makes the flag a no-op rather than an error. */
   searchHosts?: (
     q: string,
-    opts: { limit: number; role?: string },
+    opts: { limit: number; role?: string; scope?: { hidePanes: string[] } },
   ) => Promise<
     Array<{ nodeId: string; name: string; hits: unknown[]; fallback: boolean; error?: string }>
   >;
@@ -112,6 +112,8 @@ export function searchRoutes(deps: {
     // may read and counts say nothing about the rest.
     const mayRead = sessionAccessFilter(deps.db, principalOf(c));
     const scoped = teamAuthConfig().mode === 'proxy';
+    // Review R3 (F7): hidden panes go to SQL (here and on every node).
+    const hidePanes = scoped ? hiddenPaneIds(deps.db, principalOf(c)) : [];
     // One metadata lookup per distinct sid, joined onto each hit.
     const metas = new Map<string, Record<string, unknown>>();
     const meta = (s: string) => {
@@ -129,7 +131,10 @@ export function searchRoutes(deps: {
       role,
       limit,
       ...(scoped
-        ? { accept: (s: string) => mayRead(meta(s).pane_id as string | null | undefined) }
+        ? {
+            accept: (s: string) => mayRead(meta(s).pane_id as string | null | undefined),
+            scope: { hidePanes },
+          }
         : {}),
     });
     for (const h of raw) meta(h.sid);
@@ -146,6 +151,9 @@ export function searchRoutes(deps: {
     const remote = await (deps.searchHosts as NonNullable<typeof deps.searchHosts>)(q, {
       limit,
       ...(role ? { role } : {}),
+      // A node filters by the caller's scope in its own SQL, so its page is
+      // the caller's page (an older node ignores this; the filter below stays).
+      ...(scoped ? { scope: { hidePanes } } : {}),
     });
     /**
      * MERGED BY TIMESTAMP, not by rank.
@@ -265,13 +273,19 @@ export function archiveRoutes(deps: { db: Database.Database; archive: ArchiveDb 
     const mayRead = sessionAccessFilter(deps.db, principalOf(c));
     const scoped = teamAuthConfig().mode === 'proxy';
     // Review R2 (F8): scoped while scanning, so private rows cannot crowd
-    // the visible ones out of the page.
+    // the visible ones out of the page. R3 (F7): and hidden panes are dropped
+    // in SQL, so they cannot use up the scan budget either.
     const paneOf = (s: ArchiveSessionRow) =>
       s.pane_id ?? historyFor(deps.db, s.sid)?.pane_id ?? null;
     const listed = deps.archive.listSessions({
       cwd,
       limit,
-      ...(scoped ? { accept: (s: ArchiveSessionRow) => mayRead(paneOf(s)) } : {}),
+      ...(scoped
+        ? {
+            accept: (s: ArchiveSessionRow) => mayRead(paneOf(s)),
+            hidePanes: hiddenPaneIds(deps.db, principalOf(c)),
+          }
+        : {}),
     });
     const sessions = listed.map((s: ArchiveSessionRow) => {
       const hist = historyFor(deps.db, s.sid);
