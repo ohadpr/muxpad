@@ -1,9 +1,17 @@
 import { useNavigate, useRouterState } from '@tanstack/react-router';
-import { useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { api } from '../api';
 import { HOUSE_CHAT_CREATE } from '../lib/agent-backend';
 import { getLastTabSlug } from '../lib/last-visited';
 import { tabUrlIsDead } from '../lib/stale-tab-url';
+import {
+  KeepAliveTabContext,
+  forgetTab,
+  holdTab,
+  registerTab,
+  touchTab,
+  useKeptTabs,
+} from '../lib/tab-keepalive';
 import { TabView } from '../pages/TabView';
 import { freshTabs, refreshTabs, useTabs } from '../tabs';
 import { refreshWorkspaces, useWorkspaces } from '../workspaces';
@@ -36,18 +44,11 @@ export function WorkspaceShell({ wsSlug, isActive }: WorkspaceShellProps) {
     if (urlTabSlug) setLastTabSlug(urlTabSlug);
   }, [urlTabSlug]);
 
-  const [visitedTabSlugs, setVisitedTabSlugs] = useState<Set<string>>(() =>
-    urlTabSlug ? new Set([urlTabSlug]) : new Set(),
-  );
-  useEffect(() => {
-    if (!urlTabSlug) return;
-    setVisitedTabSlugs((prev) => {
-      if (prev.has(urlTabSlug)) return prev;
-      const next = new Set(prev);
-      next.add(urlTabSlug);
-      return next;
-    });
-  }, [urlTabSlug]);
+  // Which visited tabs stay mounted behind the active one: every terminal /
+  // held tab, plus the most recently active chats globally (lib/tab-keepalive).
+  // Replaces the unbounded `visitedTabSlugs` Set that kept every visited chat's
+  // DOM and `/ws/chat` socket alive for the life of the page.
+  const keptTabIds = useKeptTabs();
 
   // Recovery for a URL that points INSIDE a hidden system container.
   //
@@ -184,19 +185,50 @@ export function WorkspaceShell({ wsSlug, isActive }: WorkspaceShellProps) {
   return (
     <div className="workspace-tabs-host">
       {tabs.map((t) => {
-        if (!visitedTabSlugs.has(t.slug) && t.slug !== urlTabSlug) return null;
         const tabActive = isActive && t.slug === shownTabSlug;
+        // Render the active tab synchronously on THIS commit, before
+        // KeptTabSlot's passive effect records it in the keep-alive LRU —
+        // preserving the zero-blank-frame mount on first visit and tab switch.
+        if (!tabActive && !keptTabIds.has(t.id)) return null;
         return (
-          <div
-            key={t.id}
-            className="workspace-tab-slot"
-            hidden={!tabActive}
-            aria-hidden={!tabActive}
-          >
+          <KeptTabSlot key={t.id} tabId={t.id} active={tabActive} blocked={t.status === 'blocked'}>
             <TabView wsSlug={wsSlug} tabSlug={t.slug} isActive={tabActive} />
-          </div>
+          </KeptTabSlot>
         );
       })}
+    </div>
+  );
+}
+
+/**
+ * One mounted tab slot. Registers the tab with the global keep-alive LRU for
+ * its lifetime, promotes it to most-recent whenever it becomes active, and
+ * holds it mounted while its status rollup is `blocked` (approval, question,
+ * BEL, or a crashed app waiting on the user). Unmounting — eviction or
+ * deletion — forgets it.
+ */
+function KeptTabSlot({
+  tabId,
+  active,
+  blocked,
+  children,
+}: {
+  tabId: string;
+  active: boolean;
+  blocked: boolean;
+  children: ReactNode;
+}) {
+  useEffect(() => {
+    registerTab(tabId);
+    return () => forgetTab(tabId);
+  }, [tabId]);
+  useEffect(() => {
+    if (active) touchTab(tabId);
+  }, [active, tabId]);
+  useEffect(() => (blocked ? holdTab(tabId, 'blocked') : undefined), [blocked, tabId]);
+  return (
+    <div className="workspace-tab-slot" hidden={!active} aria-hidden={!active}>
+      <KeepAliveTabContext.Provider value={tabId}>{children}</KeepAliveTabContext.Provider>
     </div>
   );
 }

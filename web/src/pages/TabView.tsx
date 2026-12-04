@@ -18,6 +18,7 @@ import { consumePushFocusPane } from '../lib/push-focus';
 import { documentVisible, seenAckTarget, useDocumentVisible } from '../lib/seen-ack';
 import { applyTabUpdated, fetchUnsuperseded, mergePaneUpdated } from '../lib/tab-detail-events';
 import { takePrimedTabDetail } from '../lib/tab-detail-prime';
+import { useKeepAliveHold } from '../lib/tab-keepalive';
 import { cachedTabsFor, freshTabs, refreshTabs, useTabs } from '../tabs';
 import { useMediaQuery } from '../use-media-query';
 import { refreshWorkspaces, useWorkspaces } from '../workspaces';
@@ -122,6 +123,11 @@ export function TabView({ wsSlug, tabSlug, isActive }: TabViewProps) {
 
   const [tab, setTab] = useState<TabWithPanes | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Only chat-faced shell panes are evicted by the keep-alive LRU
+  // (lib/tab-keepalive). Anything else — a terminal, a web face, a url pane —
+  // keeps the old forever-mounted behaviour so xterm scrollback, live pty
+  // attachments, and embedded iframes are never torn down behind the user.
+  useKeepAliveHold('terminal', !!tab?.panes.some((p) => p.kind !== 'shell' || p.face !== 'chat'));
   // Bumping this re-runs the load effect. Used to retry a failed load
   // when the tab is (re)activated — without it, one transient failure
   // (server blip, stale-cache race) left a kept-alive instance on a
@@ -874,6 +880,17 @@ export function TabView({ wsSlug, tabSlug, isActive }: TabViewProps) {
     });
   }, [tab?.id, navigate, wsSlug]);
 
+  // A resync (reconnect or document-visible) that fires while this tab is
+  // hidden marks the tab stale instead of fetching immediately, avoiding an
+  // N-tab burst of `/api/tabs/:id` on every wake; becoming active drains it.
+  const resyncStale = useRef(false);
+  const resyncNow = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (!isActive || !resyncStale.current) return;
+    resyncStale.current = false;
+    resyncNow.current?.();
+  }, [isActive]);
+
   // Re-fetch the active tab's detail whenever the events socket
   // (re)connects AND when the document becomes visible. Any
   // pane.added/removed/updated emitted during a disconnect window was
@@ -884,7 +901,7 @@ export function TabView({ wsSlug, tabSlug, isActive }: TabViewProps) {
   useEffect(() => {
     if (!tab) return;
     const tabId = tab.id;
-    return subscribeResync(() => {
+    const refetch = () => {
       // Superseded answers are thrown away, not merged: a GET that left before
       // another client's pane.added(Q) + tab.updated(P|Q) reached us answers
       // with P alone, and installing it removed Q from state AND the mosaic —
@@ -914,7 +931,19 @@ export function TabView({ wsSlug, tabSlug, isActive }: TabViewProps) {
           // subscribe() effect's tab.removed handler is the safety net for
           // that path. Swallow here.
         });
+    };
+    resyncNow.current = refetch;
+    const off = subscribeResync(() => {
+      if (!isActiveRef.current) {
+        resyncStale.current = true;
+        return;
+      }
+      refetch();
     });
+    return () => {
+      off();
+      if (resyncNow.current === refetch) resyncNow.current = null;
+    };
   }, [tab?.id]);
 
   if (error && isActive)
