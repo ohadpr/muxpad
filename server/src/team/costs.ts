@@ -62,7 +62,9 @@ export function recordUsage(
   // The baseline and the ledger row commit TOGETHER (review R1, A8): a failure
   // between them used to save the new total with no event, so a retry of the
   // same report computed a zero delta and the spend was gone.
-  return db.transaction(() => recordUsageTx(db, input))();
+  const delta = db.transaction(() => recordUsageTx(db, input))();
+  maybePruneUsage(db);
+  return delta;
 }
 
 function recordUsageTx(
@@ -332,7 +334,8 @@ export function usageSummary(
   const allAgents = db
     .prepare(
       `SELECT e.tab_id, t.name, u.email AS owner, SUM(e.cost_usd) AS spent
-       FROM usage_events e LEFT JOIN tabs t ON t.id = e.tab_id LEFT JOIN users u ON u.id = e.owner_id
+       FROM usage_events e INDEXED BY usage_at
+       LEFT JOIN tabs t ON t.id = e.tab_id LEFT JOIN users u ON u.id = e.owner_id
        WHERE e.at > ? GROUP BY e.tab_id ORDER BY spent DESC`,
     )
     .all(since) as { tab_id: string; name: string | null; owner: string | null; spent: number }[];
@@ -381,4 +384,34 @@ export function turnLimitBreach(
   return n >= limit
     ? `this person already has ${n} turns running at once (MUXPAD_MAX_ACTIVE_TURNS_PER_USER=${limit}); it starts when one finishes`
     : null;
+}
+
+/**
+ * Review R2 (D8): usage older than the retention window is deleted (default
+ * 90 days, MUXPAD_USAGE_RETENTION_DAYS). Caps and the dashboard read 24h; the
+ * audit log, not this ledger, is the permanent record. Session baselines
+ * (usage_sessions) are kept, so a resumed session is not charged twice.
+ * Returns how many rows went.
+ */
+export function pruneUsage(
+  db: Database.Database,
+  opts: { keepDays?: number; now?: number } = {},
+): number {
+  if (!hasUsage(db)) return 0;
+  const env = Number(process.env.MUXPAD_USAGE_RETENTION_DAYS);
+  const days = opts.keepDays ?? (Number.isFinite(env) && env > 0 ? env : 90);
+  const cutoff = (opts.now ?? Date.now()) - Math.max(days, 2) * 86_400_000;
+  return db.prepare('DELETE FROM usage_events WHERE at < ?').run(cutoff).changes;
+}
+
+let lastPrune = 0;
+/** At most once an hour, from the spend path. */
+export function maybePruneUsage(db: Database.Database, now = Date.now()): void {
+  if (now - lastPrune < 3_600_000) return;
+  lastPrune = now;
+  try {
+    pruneUsage(db, { now });
+  } catch {
+    /* housekeeping never blocks a spend record */
+  }
 }

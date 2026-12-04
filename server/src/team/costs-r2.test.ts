@@ -97,3 +97,51 @@ describe('B4: turns running at once, per person', () => {
     expect(turnLimitBreach(db, panes[0] as string, panes.slice(1))).not.toBeNull();
   });
 });
+
+describe('D8: cap and dashboard queries seek by time, not scan the ledger', () => {
+  const plan = (db: ReturnType<typeof openDb>, sql: string, ...args: unknown[]) =>
+    (db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...args) as { detail: string }[]).map(
+      (r) => r.detail,
+    );
+  const ledgerScans = (lines: string[]) => lines.filter((l) => /^SCAN (usage_events|e)\b/.test(l));
+
+  it('the per-chat cap query, the tree query and the dashboard', async () => {
+    const { db, ana, chat } = world();
+    const { spentByTab, spentByTree, usageSummary } = await import('./costs.js');
+    const c = chat(ana);
+    // Capture the SQL the real functions run, then ask SQLite how it runs it.
+    const seen: string[] = [];
+    const prepare = db.prepare.bind(db);
+    (db as { prepare: unknown }).prepare = (sql: string) => {
+      if (/usage_events/.test(sql)) seen.push(sql);
+      return prepare(sql);
+    };
+    spentByTab(db, c.tab.id);
+    spentByTree(db, c.tab.id);
+    usageSummary(db);
+    (db as { prepare: unknown }).prepare = prepare;
+    const queries = seen.filter((q) => /SELECT/.test(q) && /\?/.test(q));
+    expect(queries.length).toBeGreaterThanOrEqual(4);
+    for (const q of queries) {
+      const n = (q.match(/\?/g) ?? []).length;
+      expect(ledgerScans(plan(db, q, ...Array.from({ length: n }, () => 'x'))), q).toEqual([]);
+    }
+  });
+
+  it('old usage is pruned; resumable session baselines are kept', async () => {
+    const { db, ana, chat } = world();
+    const { pruneUsage } = await import('./costs.js');
+    const c = chat(ana);
+    const DAY = 86_400_000;
+    recordUsage(db, { paneId: c.pane.id, session: 's', totalUsd: 1, now: Date.now() - 200 * DAY });
+    recordUsage(db, { paneId: c.pane.id, session: 's', totalUsd: 2 });
+    expect(pruneUsage(db, { keepDays: 90 })).toBe(1);
+    const n = (db.prepare('SELECT COUNT(*) AS n FROM usage_events').get() as { n: number }).n;
+    expect(n).toBe(1);
+    expect(
+      db.prepare('SELECT last_total FROM usage_sessions WHERE session_id = ?').get('s'),
+    ).toEqual({
+      last_total: 2,
+    });
+  });
+});

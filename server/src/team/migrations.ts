@@ -218,6 +218,16 @@ export const TEAM_MIGRATIONS: TeamMigration[] = [
         BEGIN SELECT RAISE(ABORT, 'people are disabled, never deleted (PATCH /api/users/:id {disabled:true})'); END`);
     },
   },
+  {
+    version: 9,
+    // Review R2 (D8): the cap checks and the dashboard read the last 24h;
+    // give them a seek by time (and by pane, for a chat's moved panes)
+    // instead of a walk of the whole ledger.
+    apply: (db) => {
+      db.exec('CREATE INDEX IF NOT EXISTS usage_at ON usage_events(at)');
+      db.exec('CREATE INDEX IF NOT EXISTS usage_pane_at ON usage_events(pane_id, at)');
+    },
+  },
 ];
 
 export function runTeamMigrations(db: Database.Database): void {
