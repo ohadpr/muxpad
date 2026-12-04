@@ -41,6 +41,7 @@ import { capBreach } from '../team/costs.js';
 import {
   cronMayDrivePane,
   cronOwner,
+  cronSuspended,
   cronTargetRefusal,
   tabIsPrivate,
 } from '../team/cron-access.js';
@@ -563,7 +564,7 @@ export class CronScheduler {
     // team-muxpad (review R1, V9): the OWNER must still be allowed to drive
     // this chat — it may have changed hands or turned private since the
     // schedule was made. Refused before anything is sent, compacted or read.
-    if (!cronMayDrivePane(this.deps.db, cron.owner_id, paneId))
+    if (!cronMayDrivePane(this.deps.db, cron.owner_id, paneId, cron.visibility))
       return {
         outcome: 'error',
         detail: 'the schedule’s owner may not drive that chat',
@@ -698,6 +699,8 @@ export class CronScheduler {
   ): Promise<CronFireResult> {
     const workspaceId = workspaceOverride ?? cron.workspace_id;
     if (!workspaceId) return { outcome: 'error', detail: 'no target workspace' };
+    if (cronSuspended(cron))
+      return { outcome: 'error', detail: 'unowned schedule — an admin must assign it an owner' };
     if (
       cronTargetRefusal(this.deps.db, cronOwner(this.deps.db, cron.owner_id), {
         workspace_id: workspaceId,

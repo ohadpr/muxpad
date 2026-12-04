@@ -259,7 +259,10 @@ describe('V10: a private schedule is its owner’s', () => {
 
   it('a visibility change on a name touches exactly the row it resolved to', async () => {
     const { db, app, ana, bo, chat, cron } = world();
-    const first = cron(ana, { name: 'dup', target_pane: chat(ana).pane.id });
+    const anaChat = chat(ana);
+    // (R2, F6: a private schedule must run in a private chat.)
+    db.prepare("UPDATE tabs SET visibility = 'private' WHERE id = ?").run(anaChat.tab.id);
+    const first = cron(ana, { name: 'dup', target_pane: anaChat.pane.id });
     const second = cron(bo, { name: 'dup', target_pane: chat(bo).pane.id });
     const r = await app.request('/api/crons/dup/visibility', {
       method: 'PUT',

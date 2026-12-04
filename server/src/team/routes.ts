@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import { Hono } from 'hono';
+import { emitCronTabUpdate } from '../cron/CronScheduler.js';
 import type { EventBus } from '../events.js';
 import { type PtydCache, decorateTab, decorateWorkspace } from '../ptyd-cache.js';
 import { TabStore } from '../store/TabStore.js';
@@ -10,6 +11,7 @@ import { resolveCronId, viewerTabFilter } from './access.js';
 import { actorUserId } from './actor.js';
 import { listAudit } from './audit.js';
 import { usageSummary } from './costs.js';
+import { cronTargetRefusal, tabIsPrivate } from './cron-access.js';
 import {
   isAdmin,
   isConfiguredAdmin,
@@ -234,8 +236,88 @@ export function teamUserRoutes(deps: {
     // Exactly the row the guard authorized — never every same-named one (V10).
     const id = resolveCronId(deps.db, ref);
     if (!id) return c.json(missing, 404);
+    // A private schedule's prompt lands in its chat: that chat must be
+    // private too (review R2, F6). The fire path refuses it as well.
+    if (v === 'private') {
+      const row = deps.db
+        .prepare('SELECT p.tab_id FROM crons c JOIN panes p ON p.id = c.target_pane WHERE c.id = ?')
+        .get(id) as { tab_id: string } | undefined;
+      if (row && !tabIsPrivate(deps.db, row.tab_id))
+        return c.json(
+          {
+            error: {
+              code: 'conflict',
+              message: 'this schedule runs in a team-visible chat — make that chat private first',
+            },
+          },
+          409,
+        );
+    }
     deps.db.prepare('UPDATE crons SET visibility = ? WHERE id = ?').run(v, id);
+    recheckLiveSockets();
+    if (deps.events && deps.cache)
+      emitCronTabUpdate({ db: deps.db, cache: deps.cache, events: deps.events }, cronTarget(id));
     return c.json({ ref, id, visibility: v });
+  });
+
+  /**
+   * ADOPTING A ROW (review R2, D2/D3). An unowned row — imported from a solo
+   * install, or orphaned when its owner's account went — is an admin's until
+   * one is assigned. Admin-only, and audited by the mutation hooks.
+   */
+  const readOwner = async (c: { req: { json: () => Promise<unknown> } }) => {
+    const body = (await c.req.json().catch(() => null)) as { email?: unknown } | null;
+    return typeof body?.email === 'string'
+      ? new UserStore(deps.db).byEmail(body.email.trim().toLowerCase())
+      : null;
+  };
+  const notAdmin = { error: { code: 'forbidden', message: 'only an admin can assign an owner' } };
+  const noUser = {
+    error: { code: 'not_found', message: 'no such person (they must sign in once)' },
+  };
+  const cronTarget = (id: string) =>
+    (
+      deps.db.prepare('SELECT target_pane FROM crons WHERE id = ?').get(id) as
+        | { target_pane: string | null }
+        | undefined
+    )?.target_pane ?? null;
+
+  for (const [table, lookup] of [
+    ['tabs', 'SELECT id FROM tabs WHERE id = ? OR slug = ?'],
+    ['workspaces', 'SELECT id FROM workspaces WHERE id = ? OR slug = ?'],
+    ['apps', 'SELECT id FROM apps WHERE id = ? OR slug = ?'],
+  ] as const) {
+    app.put(`/${table}/:id/owner`, async (c) => {
+      if (!isSignedInAdmin(principalOf(c))) return c.json(notAdmin, 403);
+      const user = await readOwner(c);
+      if (!user) return c.json(noUser, 404);
+      const ref = c.req.param('id');
+      const row = deps.db.prepare(lookup).get(ref, ref) as { id: string } | undefined;
+      if (!row) return c.json(missing, 404);
+      deps.db.prepare(`UPDATE ${table} SET owner_id = ? WHERE id = ?`).run(user.id, row.id);
+      recheckLiveSockets();
+      return c.json({ id: row.id, owner: user.email });
+    });
+  }
+
+  app.put('/crons/:ref/owner', async (c) => {
+    if (!isSignedInAdmin(principalOf(c))) return c.json(notAdmin, 403);
+    const user = await readOwner(c);
+    if (!user) return c.json(noUser, 404);
+    const id = resolveCronId(deps.db, c.req.param('ref'));
+    if (!id) return c.json(missing, 404);
+    const cron = deps.db
+      .prepare('SELECT target_pane, workspace_id, result_tab FROM crons WHERE id = ?')
+      .get(id) as {
+      target_pane: string | null;
+      workspace_id: string | null;
+      result_tab: string | null;
+    };
+    // The new owner must be able to drive everything the schedule names.
+    const why = cronTargetRefusal(deps.db, { kind: 'user', user }, cron);
+    if (why) return c.json({ error: { code: 'conflict', message: why } }, 409);
+    deps.db.prepare('UPDATE crons SET owner_id = ? WHERE id = ?').run(user.id, id);
+    return c.json({ id, owner: user.email });
   });
 
   return app;

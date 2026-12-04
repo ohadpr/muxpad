@@ -57,10 +57,19 @@ function seeOwned(p: Principal | null, row: Owned, extraPrivate = false): boolea
   return !!row.owner_id && row.owner_id === uid(p);
 }
 
+/**
+ * Acting on a row. A row with NO owner — imported from a solo install, or
+ * left behind when its owner's account was removed (owner FKs null out) —
+ * is an ADMIN's to act on in team mode (review R2, D2/D3), not "anyone's":
+ * otherwise the first member to touch an imported chat or schedule decides
+ * for everyone. An admin assigns it an owner (PUT …/owner). The one
+ * exception is an agent acting on its OWN chat (canActOnTab), so a legacy
+ * chat's agent keeps working until it is adopted.
+ */
 function actOwned(p: Principal | null, row: Owned): boolean {
   if (!p) return false;
   if (p.kind === 'system' || isAdmin(p)) return true;
-  if (!row.owner_id) return true;
+  if (!row.owner_id) return false;
   return row.owner_id === uid(p);
 }
 
@@ -73,6 +82,8 @@ export function canSeeTab(db: Database.Database, p: Principal | null, tabId: str
 export function canActOnTab(db: Database.Database, p: Principal | null, tabId: string): boolean {
   const t = accessReader(db).tab(tabId);
   if (!t) return true;
+  if (p?.kind === 'pane' && !t.owner_id && accessReader(db).paneTab(p.paneId) === tabId)
+    return true;
   return canSeeTab(db, p, tabId) && actOwned(p, t);
 }
 

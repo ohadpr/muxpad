@@ -47,13 +47,35 @@ export function cronTargetRefusal(
   return null;
 }
 
+/** Team mode, no owner: the schedule does not run until an admin adopts it. */
+export function cronSuspended(cron: { owner_id?: string | null | undefined }): boolean {
+  return !off() && !cron.owner_id;
+}
+
 /** At fire time: may this cron's owner still drive its chat? */
 export function cronMayDrivePane(
   db: Database.Database,
   ownerId: string | null | undefined,
   paneId: string,
+  visibility?: string | null,
 ): boolean {
-  return off() || canActOnPane(db, cronOwner(db, ownerId), paneId);
+  if (off()) return true;
+  // An UNOWNED schedule (imported from solo, or whose owner was removed) is
+  // suspended until an admin assigns it one (review R2, D2): it used to run
+  // with the install's authority — into chats that have since been claimed
+  // and made private.
+  if (!ownerId) return false;
+  if (!canActOnPane(db, cronOwner(db, ownerId), paneId)) return false;
+  // A PRIVATE schedule's prompt does not go into a team-visible chat (F6).
+  if (visibility === 'private') {
+    const tab = (
+      db.prepare('SELECT tab_id FROM panes WHERE id = ?').get(paneId) as
+        | { tab_id: string }
+        | undefined
+    )?.tab_id;
+    if (!tab || !tabIsPrivate(db, tab)) return false;
+  }
+  return true;
 }
 
 /**
@@ -66,6 +88,7 @@ export function cronMayDeliver(
   tabId: string,
 ): boolean {
   if (off()) return true;
+  if (!cron.owner_id) return false; // suspended until adopted (R2, D2)
   if (!canActOnTab(db, cronOwner(db, cron.owner_id), tabId)) return false;
   return cron.visibility !== 'private' || tabIsPrivate(db, tabId);
 }
