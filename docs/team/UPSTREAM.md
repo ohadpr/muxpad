@@ -40,8 +40,16 @@ git merge --no-ff --no-commit upstream/main
 ### 3. Check, then commit
 
 ```sh
-# Leftover sweep on what the merge brings in:
-git diff --cached HEAD | grep '^+' | grep -i -E 'msgvault|passkey|slack-broker|ohadpr|connectors/' 
+# MANDATORY gate (review R1, L4): the whole STAGED tree, not just conflicts —
+# retired paths (broker/, msgvault, passkey UI), retired CLI verbs, and
+# personal-identity text in anything agents read. Must print "clean".
+node scripts/team-policy-check.mjs
+
+# Then READ every surface the merge adds or changes, conflicted or not —
+# a clean merge is not a reviewed one:
+git diff --cached --name-status HEAD -- server/src/routes server/src/team \
+  server/src/agent-instructions.ts server/src/agent-files.ts scripts/muxpad \
+  shared/src/events.ts web/src/lib
 
 pnpm -s typecheck
 pnpm --filter @muxpad/shared test
