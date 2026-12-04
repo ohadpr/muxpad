@@ -202,6 +202,100 @@ async function reorderRefused(
   );
 }
 
+/** A chat's EFFECTIVE privacy: its own flag or its workspace's. */
+function effectivelyPrivate(db: Database.Database, tabId: string): boolean {
+  return !!db
+    .prepare(
+      `SELECT 1 FROM tabs t LEFT JOIN workspaces w ON w.id = t.workspace_id
+        WHERE t.id = ? AND (t.visibility = 'private' OR w.visibility = 'private')`,
+    )
+    .get(tabId);
+}
+function tabOwner(db: Database.Database, tabId: string): string | null {
+  return (
+    (
+      db.prepare('SELECT owner_id FROM tabs WHERE id = ?').get(tabId) as
+        | { owner_id: string | null }
+        | undefined
+    )?.owner_id ?? null
+  );
+}
+
+/**
+ * Writes whose OTHER subject is in the body (review R1, V6/V7/V8). The URL
+ * guard authorizes the source; these authorize the destination too, before
+ * anything is written. Returns why, or null.
+ */
+async function bodyRefusal(
+  db: Database.Database,
+  p: Principal,
+  method: string,
+  path: string,
+  req: { json: () => Promise<unknown> },
+): Promise<string | null> {
+  const parts = path.split('/').filter(Boolean); // api, area, id, action
+  const body = async () =>
+    ((await req.json().catch(() => null)) as Record<string, unknown> | null) ?? {};
+  const str = (v: unknown) => (typeof v === 'string' && v ? v : null);
+  // Into a chat: it must be yours to change, owned by the same person as the
+  // chat it came from, and moving must not make private text team-visible.
+  const intoTab = (src: string, dest: string): string | null => {
+    if (!canActOnTab(db, p, dest)) return 'the destination chat is not yours';
+    if (tabOwner(db, src) !== tabOwner(db, dest))
+      return 'the destination chat belongs to someone else';
+    if (effectivelyPrivate(db, src) && !effectivelyPrivate(db, dest))
+      return 'that would make a private chat team-visible — make the destination private first';
+    return null;
+  };
+  if (method === 'POST' && path === '/api/tabs') {
+    const b = await body();
+    const parentPane = str(b.spawned_by_pane);
+    const parent =
+      str(b.spawned_by) ?? (parentPane ? (accessParentTab(db, parentPane) ?? null) : null);
+    if (parent) return canActOnTab(db, p, parent) ? null : 'that parent chat is not yours';
+    const ws = str(b.workspace_id);
+    return ws && !canSeeWorkspace(db, p, ws) ? 'no such workspace' : null;
+  }
+  if (method === 'POST' && parts[1] === 'tabs' && parts[3] === 'move' && parts[2]) {
+    const ws = str((await body()).workspace_id);
+    return ws && !canSeeWorkspace(db, p, ws) ? 'no such workspace' : null;
+  }
+  if (method === 'POST' && parts[1] === 'tabs' && parts[3] === 'merge' && parts[2]) {
+    const dest = str((await body()).into_tab_id);
+    return dest ? intoTab(parts[2], dest) : null;
+  }
+  if (method === 'POST' && parts[1] === 'panes' && parts[3] === 'move' && parts[2]) {
+    const b = await body();
+    const src = accessParentTab(db, parts[2]);
+    const dest = str(b.to_tab_id);
+    if (dest && src) return intoTab(src, dest);
+    const ws = str(b.to_workspace_id);
+    return ws && !canSeeWorkspace(db, p, ws) ? 'no such workspace' : null;
+  }
+  if (method === 'DELETE' && parts[1] === 'workspaces' && parts[2] && parts.length === 3) {
+    // Deleting a workspace deletes every chat in it: each must be yours.
+    const ids = db
+      .prepare(
+        'SELECT t.id FROM tabs t JOIN workspaces w ON w.id = t.workspace_id WHERE w.id = ? OR w.slug = ?',
+      )
+      .all(parts[2], parts[2]) as { id: string }[];
+    return ids.some((r) => !canActOnTab(db, p, r.id))
+      ? 'this workspace holds chats owned by someone else — they must move or delete them first'
+      : null;
+  }
+  return null;
+}
+
+function accessParentTab(db: Database.Database, paneId: string): string | null {
+  return (
+    (
+      db.prepare('SELECT tab_id FROM panes WHERE id = ?').get(paneId) as
+        | { tab_id: string }
+        | undefined
+    )?.tab_id ?? null
+  );
+}
+
 /** `POST /api/open/external` pops a toast in the browsers watching the named
  *  chat: in team mode it must name one, and it must be the caller's. */
 async function openRefused(
@@ -243,6 +337,10 @@ export function teamGuard(deps: { db: Database.Database }): MiddlewareHandler {
     }
     if (policy === 'admin' && !isAdmin(p)) {
       return c.json({ error: { code: 'forbidden', message: 'admins only' } }, 403);
+    }
+    if ((method === 'POST' || method === 'DELETE') && !isAdmin(p)) {
+      const why = await bodyRefusal(deps.db, p, method, path, c.req);
+      if (why) return c.json({ error: { code: 'forbidden', message: why } }, 403);
     }
     if (method === 'POST' && !isAdmin(p)) {
       if (

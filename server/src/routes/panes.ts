@@ -1670,6 +1670,20 @@ export function panesScopedRoutes(deps: {
           layout: id,
           workspace_id: destWorkspaceId,
         });
+      if (!resolvedDest) {
+        // team-muxpad (review R1, V6): the chat moves with its owner and its
+        // privacy — a fresh tab must not reset either to the mover's defaults.
+        deps.db
+          .prepare(
+            `UPDATE tabs SET owner_id = (SELECT owner_id FROM tabs WHERE id = @src),
+               visibility = CASE WHEN EXISTS (
+                 SELECT 1 FROM tabs t LEFT JOIN workspaces w ON w.id = t.workspace_id
+                  WHERE t.id = @src AND (t.visibility = 'private' OR w.visibility = 'private'))
+               THEN 'private' ELSE visibility END
+             WHERE id = @dest`,
+          )
+          .run({ src: sourceTab.id, dest: dest.id });
+      }
       panes.setTab(id, dest.id);
       const finalDest = createdNewTab
         ? dest

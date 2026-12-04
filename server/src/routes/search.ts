@@ -202,7 +202,14 @@ export function searchRoutes(deps: {
           .map((h) => ({ ...h, __node: r.nodeId }))
           .filter(hitIsSane)
           .filter((h) =>
-            mayRead((h.session as { pane_id?: string | null } | null | undefined)?.pane_id ?? null),
+            mayRead(
+              (
+                (h as Record<string, unknown>).session as
+                  | { pane_id?: string | null }
+                  | null
+                  | undefined
+              )?.pane_id ?? null,
+            ),
           )
           .map(({ __node, ...h }) => ({
             // `session` ARRIVES WITH THE HIT, from that host's own archive —

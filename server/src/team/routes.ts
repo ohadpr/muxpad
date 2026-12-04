@@ -187,8 +187,18 @@ export function teamUserRoutes(deps: {
     deps.db
       .prepare('UPDATE tabs SET visibility = ?, owner_id = COALESCE(owner_id, ?) WHERE id = ?')
       .run(v, actorUserId(), tab.id);
-    // Sub-chats follow their parent: a private chat's workers are private.
-    deps.db.prepare('UPDATE tabs SET visibility = ? WHERE spawned_by = ?').run(v, tab.id);
+    // Sub-chats follow their parent INTO privacy, at every depth (review R1,
+    // V8: only direct children used to). Sharing a parent shares only the
+    // parent: a sub-chat its owner made private on purpose stays private.
+    if (v === 'private')
+      deps.db
+        .prepare(
+          `WITH RECURSIVE sub(id) AS (
+             SELECT id FROM tabs WHERE spawned_by = ?
+             UNION SELECT t.id FROM tabs t JOIN sub ON t.spawned_by = sub.id)
+           UPDATE tabs SET visibility = 'private' WHERE id IN (SELECT id FROM sub)`,
+        )
+        .run(tab.id);
     const fresh = tabs.getById(tab.id);
     if (fresh && deps.events && deps.cache) {
       deps.events.emit({ type: 'tab.updated', tab: decorateTab(deps.cache, deps.db, fresh) });

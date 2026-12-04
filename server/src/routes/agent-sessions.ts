@@ -1,6 +1,6 @@
 import { BASELINE_AGENT_MODE, type ChatEvent, normalizeTranscriptLine } from '@muxpad/shared';
 import type Database from 'better-sqlite3';
-import { Hono } from 'hono';
+import { type Context, Hono } from 'hono';
 import { z } from 'zod';
 import type { AgentBridge } from '../agent-bridge.js';
 import { findTranscript, identityNormalize, muxpadLocate } from '../chat/TranscriptReader.js';
@@ -12,6 +12,9 @@ import { AgentSessionStore } from '../store/AgentSessionStore.js';
 import { InboundMessageStore } from '../store/InboundMessageStore.js';
 import { LOCAL_NODE_ID, NodeStore } from '../store/NodeStore.js';
 import { PaneStore } from '../store/PaneStore.js';
+import { canActOnPane } from '../team/access.js';
+import { isAdmin, principalOf, teamAuthConfig } from '../team/identity.js';
+import { sessionAccessFilter } from '../team/session-access.js';
 
 // How much of a transcript's tail to read when serving /transcript. Bounds
 // the read on multi-GB transcripts; comfortably holds the max `tail` events
@@ -160,8 +163,37 @@ export function agentSessionsRoutes(deps: {
     }
   }
 
+  /**
+   * team-muxpad (review R1, V2): registration and the SessionStart hook name
+   * their pane in the BODY, which the URL guard cannot see. They are writes
+   * bound to that pane: an agent may write only its own, a person only one
+   * they may act on — and a session id already tied to a chat the caller
+   * cannot read is not theirs to rebind (that would point this chat's
+   * transcript at another chat's history).
+   */
+  const sessionWriteRefused = (c: Context, paneId: string, sid?: string): boolean => {
+    if (teamAuthConfig().mode === 'off') return false;
+    const p = principalOf(c);
+    if (p?.kind === 'system' || isAdmin(p)) return false;
+    if (!p) return true;
+    if (p.kind === 'pane' && p.paneId !== paneId) return true;
+    if (!canActOnPane(deps.db, p, paneId)) return true;
+    if (sid) {
+      const prev = (
+        deps.db.prepare('SELECT pane_id FROM session_history WHERE sid = ?').get(sid) as
+          | { pane_id: string | null }
+          | undefined
+      )?.pane_id;
+      if (prev && prev !== paneId && !sessionAccessFilter(deps.db, p)(prev)) return true;
+    }
+    return false;
+  };
+  const refusedWrite = (c: Context) =>
+    c.json({ error: { code: 'forbidden', message: 'not your session to register' } }, 403);
+
   app.post('/register', async (c) => {
     const body = RegisterSchema.parse(await c.req.json().catch(() => ({})));
+    if (sessionWriteRefused(c, body.pane_id, body.session_id)) return refusedWrite(c);
     const session = store.register(body);
     emitChange(body.pane_id);
     return c.json(session, 201);
@@ -169,6 +201,7 @@ export function agentSessionsRoutes(deps: {
 
   app.post('/hook', async (c) => {
     const body = HookSchema.parse(await c.req.json().catch(() => ({})));
+    if (sessionWriteRefused(c, body.pane_id, body.session_id)) return refusedWrite(c);
     const session = store.recordSessionId(body.pane_id, body.session_id);
     // Unknown pane = a session muxpad didn't launch. Out of scope; ack softly
     // so the hook (which runs inside Claude) never surfaces an error.
