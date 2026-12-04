@@ -1021,6 +1021,11 @@ export function attachWsServer(deps: {
      *  gone from the queue by the time its turn starts, so if that turn dies
      *  at once there is nothing left anywhere that says what it was. */
     lastSendWasQueued: boolean;
+    /** Full disconnect cleanup (registry, DB writer/status, cache, parked turn).
+     *  Exposed so non-OPEN zombie drops (sweep, drainQueue) run the exact same
+     *  teardown path as a socket close rather than deleting the map entry and
+     *  muting the late close handler. */
+    teardown: () => void;
   }
   /**
    * The question a chat client should be showing: the oldest unanswered one,
@@ -1469,7 +1474,12 @@ export function attachWsServer(deps: {
             console.warn(
               `[agent] pane ${pane.id}: ${waiting} message(s) queued behind a runner registration whose socket is ${registered.ws.readyState} — dropping it`,
             );
-            agentRunners.delete(pane.id);
+            registered.teardown();
+            try {
+              registered.ws.terminate();
+            } catch {
+              // already gone
+            }
           } else {
             if (waiting > 0 && registered.turnActive) {
               console.warn(
@@ -1822,7 +1832,12 @@ export function attachWsServer(deps: {
       console.warn(
         `[agent] pane ${paneId}: dropping a runner registration whose socket is ${stale.ws.readyState} — ${queue.count(paneId)} message(s) queued`,
       );
-      agentRunners.delete(paneId);
+      stale.teardown();
+      try {
+        stale.ws.terminate();
+      } catch {
+        // already gone
+      }
       void sweepDeadRunners();
     }
   };
@@ -2302,6 +2317,7 @@ export function attachWsServer(deps: {
           lastExplicitNotifyAt: 0,
           pendingSendText: null,
           lastSendWasQueued: false,
+          teardown: () => {},
         };
         agentRunners.set(paneId, conn);
         // THIS runner owns the pane's per-connection state from this instant,
@@ -2942,6 +2958,11 @@ export function attachWsServer(deps: {
               background:
                 typeof frame.background === 'number' ? frame.background : conn.backgroundLive,
             });
+            // Consume the stop flag now that this turn's voice gate, bus event,
+            // and task-continue decision have all read it. Leaving it set until
+            // `lastSendAt > stoppedAt` poisoned any subsequent AUTONOMOUS turn
+            // (which never advances `lastSendAt`) with `stopped: true`.
+            conn.stoppedThisTurn = false;
             // Turn finished → feed the next queued message. This is the loop
             // that drains a batch with no browser open: turn-done → drain →
             // turn-start → … until the queue empties.
@@ -3286,6 +3307,7 @@ export function attachWsServer(deps: {
           }
           emitChange();
         };
+        conn.teardown = teardown;
         ws.on('close', teardown);
         ws.on('error', teardown);
       });
@@ -4032,6 +4054,8 @@ export function attachWsServer(deps: {
         clearInterval(parkSweep);
         clearInterval(stallSweep);
         for (const paneId of [...probation.keys()]) clearProbation(paneId);
+        for (const parked of partedTurns.values()) clearTimeout(parked.timer);
+        partedTurns.clear();
         for (const client of wss.clients) {
           try {
             client.terminate();

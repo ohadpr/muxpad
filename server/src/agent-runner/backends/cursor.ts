@@ -359,8 +359,20 @@ export function createCursorBackend(
     // Claim the slot before the checkAuth() await so a second send in that
     // window can't spawn a second child for the same session (see codex).
     turnActive = true;
+    interrupted = false;
+    turnLog = [];
+    turnCommitted = false;
+    startedToolIds.clear();
     if (!authOk) {
       authOk = await checkAuth();
+      if (closed) {
+        turnActive = false;
+        return;
+      }
+      if (interrupted) {
+        finishTurn(true);
+        return;
+      }
       if (!authOk) {
         turnActive = false;
         queue.shift();
@@ -375,11 +387,11 @@ export function createCursorBackend(
         return;
       }
     }
-    const prompt = queue.shift() as string;
-    interrupted = false;
-    turnLog = [];
-    turnCommitted = false;
-    startedToolIds.clear();
+    const prompt = queue.shift();
+    if (prompt === undefined) {
+      finishTurn(true);
+      return;
+    }
     emit({ t: 'turn-start' });
     armStallWatch();
     log(`${bold('▸ user')} ${prompt.length > 200 ? `${prompt.slice(0, 200)}…` : prompt}`);
@@ -488,6 +500,7 @@ export function createCursorBackend(
     log(`${bold('muxpad agent')} — cursor backend · session ${liveSid}`);
     log(dim(`pane ${host.paneId} · ${process.cwd()}`));
     authOk = await checkAuth();
+    if (closed) return;
     if (!authOk)
       log(
         dim(
@@ -496,11 +509,13 @@ export function createCursorBackend(
       );
     try {
       const { models, defaultModel } = await listModels();
+      if (closed) return;
       modelList = models;
       if (!model && defaultModel) model = defaultModel;
     } catch {
       // best-effort
     }
+    if (closed) return;
     emitStatus();
     await new Promise<void>((r) => {
       resolveDone = r;
@@ -517,11 +532,13 @@ export function createCursorBackend(
     slash: () => log(dim('cursor: /compact and /clear are not supported')),
     stop: () => {
       queue.length = 0;
-      if (turnActive && child) {
+      if (turnActive) {
         interrupted = true;
-        log(dim('⏹ interrupt — killing cursor-agent'));
-        if (child.pid) killDescendants(child.pid); // take down any dev server it started
-        child.kill('SIGTERM');
+        if (child) {
+          log(dim('⏹ interrupt — killing cursor-agent'));
+          if (child.pid) killDescendants(child.pid); // take down any dev server it started
+          child.kill('SIGTERM');
+        }
       }
     },
     setModel: (m: string) => {

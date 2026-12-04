@@ -514,8 +514,21 @@ export function createAntigravityBackend(
   async function runTurn(): Promise<void> {
     if (turnActive || queue.length === 0 || closed) return;
     turnActive = true;
+    interrupted = false;
+    turnLog = [];
+    turnCommitted = false;
+    startedToolIds.clear();
+    streamed = '';
     if (!binOk) {
       binOk = await checkBin();
+      if (closed) {
+        turnActive = false;
+        return;
+      }
+      if (interrupted) {
+        finishTurn(true);
+        return;
+      }
       if (!binOk) {
         turnActive = false;
         queue.shift();
@@ -530,12 +543,11 @@ export function createAntigravityBackend(
         return;
       }
     }
-    const prompt = queue.shift() as string;
-    interrupted = false;
-    turnLog = [];
-    turnCommitted = false;
-    startedToolIds.clear();
-    streamed = '';
+    const prompt = queue.shift();
+    if (prompt === undefined) {
+      finishTurn(true);
+      return;
+    }
     emit({ t: 'turn-start' });
     armStallWatch();
     log(`${bold('▸ user')} ${prompt.length > 200 ? `${prompt.slice(0, 200)}…` : prompt}`);
@@ -690,6 +702,7 @@ export function createAntigravityBackend(
     log(`${bold('muxpad agent')} — antigravity backend · conversation ${liveSid}`);
     log(dim(`pane ${host.paneId} · ${process.cwd()}`));
     binOk = await checkBin();
+    if (closed) return;
     if (!binOk)
       log(
         dim(
@@ -698,11 +711,13 @@ export function createAntigravityBackend(
       );
     try {
       const { models, defaultModel } = await listModels();
+      if (closed) return;
       modelList = models;
       if (!model && defaultModel) model = defaultModel;
     } catch {
       // best-effort
     }
+    if (closed) return;
     emitStatus();
     await new Promise<void>((r) => {
       resolveDone = r;
@@ -719,11 +734,13 @@ export function createAntigravityBackend(
     slash: () => log(dim('antigravity: /compact and /clear are not supported')),
     stop: () => {
       queue.length = 0;
-      if (turnActive && child) {
+      if (turnActive) {
         interrupted = true;
-        log(dim('⏹ interrupt — killing agy'));
-        if (child.pid) killDescendants(child.pid);
-        child.kill('SIGTERM');
+        if (child) {
+          log(dim('⏹ interrupt — killing agy'));
+          if (child.pid) killDescendants(child.pid);
+          child.kill('SIGTERM');
+        }
       }
     },
     setModel: (m: string) => {

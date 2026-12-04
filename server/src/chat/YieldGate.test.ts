@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { isMachineMessage } from '@muxpad/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EventBus } from '../events.js';
+import { AgentQueueStore } from '../store/AgentQueueStore.js';
 import { PaneStore } from '../store/PaneStore.js';
 import { TabStore } from '../store/TabStore.js';
 import { WorkspaceStore } from '../store/WorkspaceStore.js';
@@ -349,5 +350,75 @@ describe('the anti-yield gate on the turn bus', () => {
     await turnDone(make());
     expect(sent).toEqual([]);
     expect(prompts).toEqual([]);
+  });
+
+  it('does not call the model or prod when messages are already queued', async () => {
+    new AgentQueueStore(db).enqueue(paneId, 'already waiting in line');
+    await turnDone(make());
+    expect(prompts).toEqual([]);
+    expect(sent).toEqual([]);
+    expect(new TaskStore(db).openFor(tabId)).toBeNull();
+  });
+
+  it('does not create an autopilot task or prod if a message queues while decide() is awaiting', async () => {
+    const queue = new AgentQueueStore(db);
+    const gate = make({
+      decide: async (prompt) => {
+        prompts.push(prompt);
+        queue.enqueue(paneId, 'user typed while gate was thinking');
+        return decided;
+      },
+    });
+    await turnDone(gate);
+    expect(prompts).toHaveLength(1);
+    expect(sent).toEqual([]);
+    expect(new TaskStore(db).openFor(tabId)).toBeNull();
+  });
+
+  it('does not prod if a new turn started while decide() was awaiting', async () => {
+    const gate = make({
+      decide: async (prompt) => {
+        prompts.push(prompt);
+        // Simulate a fast-path user send starting a new turn while decide() is parked.
+        bus.emit({
+          type: 'agent_turn',
+          pane_id: paneId,
+          phase: 'start',
+          sid: 's1',
+          backend: 'claude',
+        });
+        return decided;
+      },
+    });
+    await turnDone(gate);
+    expect(prompts).toHaveLength(1);
+    expect(sent).toEqual([]);
+    expect(new TaskStore(db).openFor(tabId)).toBeNull();
+  });
+
+  it('does not call the model when drainQueue starts the next turn synchronously after done', async () => {
+    const gate = make();
+    gate.start();
+    bus.emit({
+      type: 'agent_turn',
+      pane_id: paneId,
+      phase: 'done',
+      sid: 's1',
+      backend: 'claude',
+    });
+    // ws.ts calls drainQueue() synchronously right after emitTurn('done'), which
+    // pops the single queued item and emits phase: 'start' before microtasks run.
+    bus.emit({
+      type: 'agent_turn',
+      pane_id: paneId,
+      phase: 'start',
+      sid: 's1',
+      backend: 'claude',
+    });
+    await gate.idle();
+    gate.stop();
+    expect(prompts).toEqual([]);
+    expect(sent).toEqual([]);
+    expect(new TaskStore(db).openFor(tabId)).toBeNull();
   });
 });

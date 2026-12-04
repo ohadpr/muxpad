@@ -2746,6 +2746,7 @@ export function createClaudeBackend(host: RunnerHost, opts: BackendOptions): Age
               accountPool?.clearPending(host.paneId);
             }
           }
+          const turnText = currentTurnText;
           currentTurnText = null;
           // …and a turn the CLI actually ran has written the transcript a
           // future respawn will look for. Record that it exists, once.
@@ -2882,11 +2883,11 @@ export function createClaudeBackend(host: RunnerHost, opts: BackendOptions): Age
             // off.
             const heal = contextHeal({
               error,
-              pending: currentTurnText,
-              alreadyTried: contextHealed !== null && contextHealed === (currentTurnText ?? ''),
+              pending: turnText,
+              alreadyTried: contextHealed !== null && contextHealed === (turnText ?? ''),
             });
             if (heal.act === 'compact') {
-              contextHealed = currentTurnText ?? '';
+              contextHealed = turnText ?? '';
               log(`✗ turn failed: ${error} — compacting and retrying`);
               emit({ t: 'turn-done', ok: false, error: heal.notice, ...backgroundField() });
               slash('compact', RECOVERY_COMPACT_INSTRUCTIONS);

@@ -130,15 +130,16 @@ export class PaneManager {
     const results = await Promise.allSettled(
       entries.map(async ([id, runtime]) => {
         const cmd = await runtime.getForegroundCommand();
-        return { id, cmd };
+        return { id, runtime, cmd };
       }),
     );
     for (const r of results) {
       if (r.status !== 'fulfilled') continue;
-      const { id, cmd } = r.value;
-      // Don't clear stale values on null — we'd rather show the previous
-      // command than nothing while ps blips.
-      if (cmd) this.foregroundCmd.set(id, cmd);
+      const { id, runtime, cmd } = r.value;
+      // Only write if this exact runtime is still registered — a pane that
+      // exited or was replaced while `ps` was in flight must not have its dead
+      // command resurrected in the cache.
+      if (cmd && this.runtimes.get(id) === runtime) this.foregroundCmd.set(id, cmd);
     }
     // The fg cache was just refreshed; this is also the cheapest moment to
     // sweep title + attention diffs, because the cmdPoll cadence (default
@@ -315,12 +316,7 @@ export class PaneManager {
       if (this.runtimes.get(spec.id) !== r) return;
       // Keep it referenced so post-exit consumers can still query snapshot/exitCode,
       // but unhook from the live map so a new spec for the same id can take over.
-      this.runtimes.delete(spec.id);
-      this.lastCwd.delete(spec.id);
-      this.foregroundCmd.delete(spec.id);
-      this.lastTitle.delete(spec.id);
-      this.lastFg.delete(spec.id);
-      this.lastAttention.delete(spec.id);
+      this.evictState(spec.id);
       // Fire the manager-level exit hook AFTER local cleanup so callbacks
       // observing the manager's state see it consistent with the exit.
       const onPaneExit = this.opts.onPaneExit;
@@ -345,11 +341,20 @@ export class PaneManager {
     return this.runtimes.get(id);
   }
 
+  private evictState(id: string): void {
+    this.runtimes.delete(id);
+    this.lastCwd.delete(id);
+    this.foregroundCmd.delete(id);
+    this.lastTitle.delete(id);
+    this.lastFg.delete(id);
+    this.lastAttention.delete(id);
+  }
+
   async kill(id: string, signal: NodeJS.Signals = 'SIGHUP'): Promise<void> {
     const r = this.runtimes.get(id);
     if (!r) return;
     if (r.isExited()) {
-      this.runtimes.delete(id);
+      this.evictState(id);
       return;
     }
     await new Promise<void>((resolve) => {
@@ -367,7 +372,7 @@ export class PaneManager {
         // re-ensure), and deleting that would orphan a live shell.
         if (this.runtimes.get(id) === r) {
           r.kill('SIGKILL');
-          this.runtimes.delete(id);
+          this.evictState(id);
         }
         finish();
       }, 2000);

@@ -502,13 +502,24 @@ export function createCodexBackend(
     // spawns a second child for the same session (leaking the first, wiping its
     // transcript buffer).
     turnActive = true;
+    interrupted = false;
     lastError = null;
     // Per TURN, not per process: the separator rule below is "every message
     // after the first one of this turn".
     streamedTextThisTurn = false;
     lastAnswer = '';
+    turnLog = [];
+    turnCommitted = false;
     if (!authOk) {
       authOk = await checkAuth();
+      if (closed) {
+        turnActive = false;
+        return;
+      }
+      if (interrupted) {
+        finishTurn(true);
+        return;
+      }
       if (!authOk) {
         turnActive = false;
         queue.shift();
@@ -522,12 +533,11 @@ export function createCodexBackend(
         return;
       }
     }
-    const prompt = queue.shift() as string;
-    interrupted = false;
-    // Reset the per-turn transcript buffer; it flushes to the final thread id
-    // once `thread.started` lands (or at turn end if it never does).
-    turnLog = [];
-    turnCommitted = false;
+    const prompt = queue.shift();
+    if (prompt === undefined) {
+      finishTurn(true);
+      return;
+    }
     emit({ t: 'turn-start' });
     log(`${bold('▸ user')} ${prompt.length > 200 ? `${prompt.slice(0, 200)}…` : prompt}`);
     logEvent({ kind: 'user', id: randomUUID(), ts: Date.now(), text: prompt });
@@ -645,16 +655,19 @@ export function createCodexBackend(
     log(`${bold('muxpad agent')} — codex backend · session ${liveSid}`);
     log(dim(`pane ${host.paneId} · ${process.cwd()}`));
     authOk = await checkAuth();
+    if (closed) return;
     if (!authOk) {
       log(dim('codex not logged in — switch this agent to Agent log and run `codex login`'));
     }
     try {
       const { models, defaultModel } = await listModels();
+      if (closed) return;
       modelList = models;
       if (!model && defaultModel) model = defaultModel; // highlight the picker's current row
     } catch {
       // best-effort — no picker if the catalog can't be read
     }
+    if (closed) return;
     emitStatus();
     // Spawn-per-turn: nothing to loop. Stay alive until shutdown.
     await new Promise<void>((r) => {
@@ -669,11 +682,13 @@ export function createCodexBackend(
 
   function stop(): void {
     queue.length = 0;
-    if (turnActive && child) {
+    if (turnActive) {
       interrupted = true;
-      log(dim('⏹ interrupt — killing codex'));
-      if (child.pid) killDescendants(child.pid); // take down any dev server it started
-      child.kill('SIGTERM');
+      if (child) {
+        log(dim('⏹ interrupt — killing codex'));
+        if (child.pid) killDescendants(child.pid); // take down any dev server it started
+        child.kill('SIGTERM');
+      }
     }
   }
 

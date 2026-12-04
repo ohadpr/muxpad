@@ -781,4 +781,82 @@ describe('a turn that ends without a result', () => {
     const done = frames.find((f) => f.t === 'turn-done') as { ok: boolean };
     expect(done.ok).toBe(true);
   });
+
+  describe('stop and shutdown during preflight checkBin()', () => {
+    it('stop() while runTurn awaits checkBin() ends the turn cleanly without crashing or spawning', async () => {
+      const { host, frames } = makeHost();
+      const { spawn, calls } = fakeSpawner();
+      const b = createAntigravityBackend(
+        host,
+        { requestedSid: null, requestedModel: null, mode: 'agent' },
+        { spawn, listModels: noModels, bin: 'agy' },
+      );
+      b.send('cancel me');
+      await tick();
+      expect(calls).toHaveLength(1);
+      const binProc = calls[0]!.child;
+
+      b.stop();
+      binProc.emit('close', 0);
+      await tick();
+
+      expect(calls).toHaveLength(1);
+      expect(frames.some((f) => f.t === 'turn-done' && f.ok)).toBe(true);
+      expect((b.hello() as { turnActive: boolean }).turnActive).toBe(false);
+
+      b.send('next turn');
+      await tick();
+      expect(calls).toHaveLength(2);
+    });
+
+    it('shutdown() while runTurn awaits checkBin() does not spawn a child afterwards', async () => {
+      const { host, frames } = makeHost();
+      const { spawn, calls } = fakeSpawner();
+      const b = createAntigravityBackend(
+        host,
+        { requestedSid: null, requestedModel: null, mode: 'agent' },
+        { spawn, listModels: noModels, bin: 'agy' },
+      );
+      b.send('after shutdown');
+      await tick();
+      expect(calls).toHaveLength(1);
+      const binProc = calls[0]!.child;
+
+      b.shutdown();
+      binProc.emit('close', 0);
+      await tick();
+
+      expect(calls).toHaveLength(1);
+      expect(frames.filter((f) => f.t === 'turn-start')).toHaveLength(0);
+    });
+
+    it('shutdown() while start() awaits checkBin() resolves start() without hanging or fetching models', async () => {
+      const { host } = makeHost();
+      const { spawn, calls } = fakeSpawner();
+      let listedModels = false;
+      const b = createAntigravityBackend(
+        host,
+        { requestedSid: null, requestedModel: null, mode: 'agent' },
+        {
+          spawn,
+          listModels: async () => {
+            listedModels = true;
+            return { models: [], defaultModel: null };
+          },
+          bin: 'agy',
+        },
+      );
+      let settled = false;
+      const done = b.start().then(() => {
+        settled = true;
+      });
+      await tick();
+      const binProc = calls[0]!.child;
+      b.shutdown();
+      binProc.emit('close', 0);
+      await Promise.race([done, new Promise((r) => setTimeout(r, 100))]);
+      expect(settled).toBe(true);
+      expect(listedModels).toBe(false);
+    });
+  });
 });
