@@ -306,3 +306,46 @@ describe('C3: the git credential is for a pane that exists, and never cached', (
     expect(ok.headers.get('cache-control')).toBe('no-store');
   });
 });
+
+describe('I9: with team sign-in, the legacy key gate does not block a signed-in socket', () => {
+  it('a person through the proxy opens the event stream with no install key', async () => {
+    const { createServer } = await import('node:http');
+    const { WebSocket } = await import('ws');
+    const { attachWsServer } = await import('../ws.js');
+    const { EventBus } = await import('../events.js');
+    const { PtydCache } = await import('../ptyd-cache.js');
+    vi.stubEnv('MUXPAD_API_AUTH', 'enforce');
+    vi.stubEnv('MUXPAD_AUTH_MODE', 'proxy');
+    vi.stubEnv('MUXPAD_AUTH_PROXY_SECRET', TEST_PROXY_SECRET);
+    vi.stubEnv('MUXPAD_AUTH_ALLOWED_DOMAIN', 'trayo.ai');
+    const db = openDb(':memory:');
+    const http = createServer();
+    const ws = attachWsServer({
+      http,
+      db,
+      events: new EventBus(),
+      cache: new PtydCache(),
+      ptyd: { on: () => {} } as never,
+    });
+    try {
+      await new Promise<void>((r) => http.listen(0, '127.0.0.1', r));
+      const port = (http.address() as { port: number }).port;
+      const open = (headers: Record<string, string>) =>
+        new Promise<string>((resolve) => {
+          const s = new WebSocket(`ws://127.0.0.1:${port}/ws/events`, { headers });
+          s.once('open', () => {
+            s.terminate();
+            resolve('open');
+          });
+          s.once('unexpected-response', (_q, res) => resolve(`refused ${res.statusCode}`));
+          s.once('error', () => resolve('error'));
+        });
+      expect(await open(asPerson('ana@trayo.ai'))).toBe('open');
+      // …and without the proof it is still nobody.
+      expect(await open({ 'x-forwarded-email': 'ana@trayo.ai' })).not.toBe('open');
+    } finally {
+      await ws.close();
+      await new Promise<void>((r) => http.close(() => r()));
+    }
+  });
+});

@@ -526,3 +526,56 @@ Typecheck clean. Suites: shared 332, server unit 250 files / 4,172, web
 - Devices subscribed before this change have no recorded person and receive
   nothing in proxy mode until they re-subscribe. The web app re-subscribes on
   its next enable/boot check.
+
+## Review round 1
+
+**What**: five adversarial reviews (identity, visibility, connectors,
+audit/costs, linux/merge) listed 60 findings, 55 of them distinct. Each one was
+checked against the code. Every fix began with a regression test that was seen
+to fail on the old code. The decision for each finding (finding → decision →
+test → commit) is in `docs/team/REVIEW-R1.md`.
+
+- **Fixed:** 54. Seven of these keep a small leftover part that is accepted
+  under the same-account trust model, and REVIEW-R1.md says what each one is.
+- **Accepted:** 1. A9: a session started before M7 is charged its old spend
+  once, on its first result after the upgrade. It errs toward blocking, never
+  toward letting spend past a cap.
+- **Not a bug:** 0.
+
+The highlights:
+
+- **Identity.** Proxy mode needs the injected proxy secret. A runner can attach
+  only to its own pane. The auth mode fails closed, and the systemd unit
+  defaults to proxy.
+- **Secrets.** Connector secrets never reach a pane.
+- **Route guard.** `/api` is denied by default. A namespace without a policy is
+  refused, and a test fails if one is mounted without a policy.
+- **Revocation.** Open sockets, the event stream, rollups and push decide access
+  again whenever it changes.
+- **Ownership.** Move, merge, workspace delete, spawn, session registration,
+  crons, apps and publishing all authorize their destination.
+- **Cost caps.** Caps are checked at dispatch, including the queue drain and
+  `/compact`, and they follow a pane when it moves. Unmetered backends are
+  refused while a cap is set.
+- **Merge gate.** `node scripts/team-policy-check.mjs` checks the whole tree for
+  personal features after a merge.
+
+This also fixes an item left open by Upstream merge 1: a tab's `agents` count
+no longer counts private child chats (V15).
+
+**Verified**: typecheck is clean, and every suite passes:
+
+| suite | files | tests |
+|---|---|---|
+| shared | 22 | 332 |
+| server unit | 263 | 4,283 |
+| server serial | 41 | 454 |
+| web | 255 | 4,236 |
+
+**Left / manual at VM bring-up** (these need infrastructure that can't be used
+from this Mac):
+
+- an end-to-end oauth2-proxy run checking the headers on the wire
+- `systemd-analyze verify` and a cold-boot and logout run
+- real Claude SDK usage across resume, clear and cancel
+- confirming the GitHub App has no ruleset bypass
