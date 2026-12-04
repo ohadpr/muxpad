@@ -26,6 +26,7 @@ import { turnPreamble } from '../preamble.js';
 const SID_RE = /^[A-Za-z0-9._-]{1,128}$/;
 import { bold, dim } from '../ansi.js';
 import type { AgentMode, RunnerFrame } from '../protocol.js';
+import { createSelfTitler } from '../self-title.js';
 import type { AgentBackend, BackendOptions, RunnerHost } from './types.js';
 
 const CODEX_BIN = process.env.MUXPAD_CODEX_BIN || 'codex';
@@ -308,7 +309,10 @@ export function createCodexBackend(
       log(dim(`transcript log write failed: ${e instanceof Error ? e.message : String(e)}`));
     }
   }
+  // Names the chat after its first exchange — fresh sessions only.
+  const titler = createSelfTitler({ fresh: !opts.requestedSid, emit, log });
   function logEvent(event: ChatEvent): void {
+    titler.observe(event);
     if (turnCommitted) writeEvent(event);
     else turnLog.push(event);
   }
@@ -408,6 +412,7 @@ export function createCodexBackend(
 
   function finishTurn(ok: boolean, error?: string): void {
     if (!turnActive) return;
+    void titler.turnDone(ok);
     turnActive = false;
     child = null;
     // Defensive: a turn that produced no thread.started (spawn error) still

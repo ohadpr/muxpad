@@ -3731,18 +3731,28 @@ printable_base() {
 # of seconds to boot inside the fresh pane, so the send polls until accepted.
 cmd_agent_new() {
   reset_flags workspace cwd name model mode backend deliver
-  # `--detached` is BARE — parse_flags only knows --k=v and --k v, and would
-  # reject a valueless flag — so strip it here, the same way the mode flags are
-  # pre-stripped further down.
+  # `--detached`, `--new`, and `--force` are BARE — parse_flags only knows
+  # --k=v and --k v, and would reject a valueless flag — so strip them here,
+  # the same way the mode flags are pre-stripped further down.
   FLAG_detached=''
+  # `--new`: start a fresh worker even if this chat already has a live child
+  # with the same --name (the default reuses it; see reuse_named below).
+  FLAG_new=''
+  # `--force` starts a sub-agent even over the fan-out cap (server fanout-cap.ts).
+  FLAG_force=''
   local _argv=() _a
   for _a in "$@"; do
-    if [ "$_a" = "--detached" ]; then FLAG_detached=1; else _argv+=("$_a"); fi
+    case "$_a" in
+      --detached) FLAG_detached=1 ;;
+      --new) FLAG_new=1 ;;
+      --force) FLAG_force=1 ;;
+      *) _argv+=("$_a") ;;
+    esac
   done
   parse_flags workspace cwd name model mode backend deliver -- ${_argv+"${_argv[@]}"}
   local message="${POSITIONAL[0]:-}"
   if [ -z "$message" ]; then
-    echo 'usage: muxpad agent new [--workspace=<id>] [--cwd=<dir>] [--name=<tab name>] [--model=<model>] [--mode=chat|agent] [--backend=claude|codex|cursor|antigravity|pick] [--deliver=batch|instant] [--detached] "first message"' >&2
+    echo 'usage: muxpad agent new [--workspace=<id>] [--cwd=<dir>] [--name=<tab name>] [--model=<model>] [--mode=chat|agent] [--backend=claude|codex|cursor|antigravity|pick] [--deliver=batch|instant] [--detached] [--new] [--force] "first message"' >&2
     exit 1
   fi
   # Agent mode (see agent-modes.ts): 'chat' overlays muxpad's terse, decisive
@@ -3843,6 +3853,10 @@ cmd_agent_new() {
   # A custom tab name survives the session's AI auto-rename (only the
   # bootstrap default 'agent' gets renamed) — so launchers can label the tab.
   [ -n "${FLAG_name:-}" ] && body+=",\"name\":$(json_string "$FLAG_name")"
+  # NO DUPLICATE WORKERS: a live child of this chat with the same name
+  # (case/whitespace-insensitive) gets the brief instead of a twin. `--new`
+  # opts out.
+  [ -n "${FLAG_name:-}" ] && [ -z "${FLAG_new:-}" ] && body+=',"reuse_named":true'
   # Model rides the pane's startup command (`muxpad agent --model <m>`), so it
   # also survives ptyd restarts / resumes. Server-validated charset.
   [ -n "${FLAG_model:-}" ] && body+=",\"model\":$(json_string "$FLAG_model")"
@@ -3865,16 +3879,18 @@ cmd_agent_new() {
   # its own place in the sidebar. Without this the only way out was an UPDATE
   # against the live database, because PATCH does not take the field either.
   # `spawned_by: null` is explicit — the server tells it apart from absent.
+  [ -n "${FLAG_force:-}" ] && body+=',"force":true'
   if [ -n "${FLAG_detached:-}" ]; then
     body+=',"spawned_by":null'
   else
     [ -n "${MUXPAD_PANE_ID:-}" ] && body+=",\"spawned_by_pane\":$(json_string "$MUXPAD_PANE_ID")"
   fi
   body+='}'
-  local tab_json tab_id tab_slug
+  local tab_json tab_id tab_slug reused
   tab_json="$(http_request POST /api/tabs "$body")"
   tab_id="$(printf '%s' "$tab_json" | jq -r '.id')"
   tab_slug="$(printf '%s' "$tab_json" | jq -r '.slug')"
+  reused="$(printf '%s' "$tab_json" | jq -r '.reused // false')"
   # WHERE IT ACTUALLY LANDED, from the server — not from what we asked for. For a
   # spawn we asked for nothing (the parent decides), so this is the only way to
   # know, and it is also the honest value for the URL when a flag was ignored.
@@ -3883,6 +3899,21 @@ cmd_agent_new() {
   [ -n "$landed" ] && workspace_id="$landed"
   local pane_id
   pane_id="$(http_request GET "/api/tabs/$tab_id" | jq -r '.panes[0].id')"
+  if [ "$reused" = true ]; then
+    # Delivered exactly as `agent send` does (queued if it is mid-turn, the
+    # 409 reason printed if refused).
+    local reused_name="$FLAG_name"
+    cmd_agent_send "$pane_id" "$message" >/dev/null
+    if [ "$JSON_OUTPUT" = "1" ]; then
+      printf '{"tab_id":%s,"pane_id":%s,"reused":true}\n' "$(json_string "$tab_id")" "$(json_string "$pane_id")"
+    else
+      printf '%s↺%s reused live sub-agent %s — brief sent to it (pass --new for a fresh one)\n' \
+        "$C_GREEN" "$C_RESET" "$(json_string "$reused_name")"
+      printf '  %stab:%s  %s\n' "$C_DIM" "$C_RESET" "$tab_id"
+      printf '  %spane:%s %s\n' "$C_DIM" "$C_RESET" "$pane_id"
+    fi
+    return 0
+  fi
   # Poll the send until the runner registers (409 + reason until then).
   # http_request exits on non-2xx, so drive curl directly here.
   local send_body status tmp deadline
@@ -4283,7 +4314,7 @@ cmd_agent_stop() {
 # to type the BARE `muxpad agent` (see the guard below for what that used to do).
 agent_subcommand_usage() {
   case "$1" in
-    new) echo 'usage: muxpad agent new [--workspace=<id>] [--cwd=<dir>] [--name=<tab name>] [--model=<model>] [--mode=chat|agent] [--backend=claude|codex|cursor|antigravity|pick] [--detached] "first message"' ;;
+    new) echo 'usage: muxpad agent new [--workspace=<id>] [--cwd=<dir>] [--name=<tab name>] [--model=<model>] [--mode=chat|agent] [--backend=claude|codex|cursor|antigravity|pick] [--deliver=batch|instant] [--detached] [--new] [--force] "first message"' ;;
     list) echo 'usage: muxpad agent list' ;;
     fork) echo 'usage: muxpad agent fork [<paneId>] [--at=<message id>] [--name=<tab name>]   (defaults to this chat)' ;;
     rebase) echo 'usage: muxpad agent rebase [<paneId>] [--mode=chat|agent]   — same chat, fresh context, current instructions' ;;
@@ -6125,7 +6156,7 @@ HTTP CLI (requires the daemon; defaults read from MUXPAD_*_ID env):
                                      on failover. `status` says how full each is.
   agent stop <paneId>                         interrupt an in-flight turn
   agent new [--workspace=<id>] [--cwd=<dir>] [--name=<tab name>] [--backend=<b>]
-            [--model=<model>] [--mode=chat|agent] "message"
+            [--model=<model>] [--mode=chat|agent] [--new] [--force] "message"
                                      create an agent tab, send the first
                                      message so it starts working immediately,
                                      and print the tab's URL. cwd defaults to

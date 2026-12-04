@@ -268,6 +268,10 @@ const ALLOWED: Allowed[] = [
       // rule reads as "what a path may contain".
       const cwd = str(v.cwd, /^\/[\x20-\x7e\u00a0-\uffff]{0,512}$/);
       if (cwd) out.cwd = cwd;
+      // Plain booleans scoped to the verified parent on this host: lets
+      // `muxpad agent new --name=…` reuse and `--force` work from remote hosts.
+      if (v.reuse_named === true) out.reuse_named = true;
+      if (v.force === true) out.force = true;
       return JSON.stringify(out);
     },
   },

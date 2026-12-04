@@ -4,11 +4,22 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ChatEvent } from '@muxpad/shared';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { muxpadTranscriptPath } from '../../chat/TranscriptReader.js';
 import type { RunnerFrame } from '../protocol.js';
 import { codexErrorText, createCodexBackend } from './codex.js';
 import type { RunnerHost } from './types.js';
+
+// A fresh session self-titles through a real haiku call; never from a test.
+// Tests that assert self-titling configure `titleResult` directly.
+let titleResult: string | null = null;
+const titlePrompts: string[] = [];
+vi.mock('../../claude-accounts/completion.js', () => ({
+  accountCompletion: async function* (args: { prompt: string }) {
+    titlePrompts.push(args.prompt);
+    if (titleResult) yield { type: 'result', subtype: 'success', result: titleResult };
+  },
+}));
 
 // ── fake spawn ──────────────────────────────────────────────────────────────
 interface FakeChild extends EventEmitter {
@@ -67,6 +78,8 @@ describe('codex backend', () => {
   let dataDir: string;
   let prev: string | undefined;
   beforeEach(() => {
+    titleResult = null;
+    titlePrompts.length = 0;
     dataDir = mkdtempSync(join(tmpdir(), 'codex-'));
     prev = process.env.MUXPAD_DATA_DIR;
     process.env.MUXPAD_DATA_DIR = dataDir;
@@ -770,6 +783,41 @@ describe('codex backend', () => {
       await Promise.race([done, new Promise((r) => setTimeout(r, 100))]);
       expect(settled).toBe(true);
       expect(listedModels).toBe(false);
+    });
+  });
+
+  describe('self-titling', () => {
+    it('titles a fresh session after its first completed turn, and skips resumed sessions', async () => {
+      titleResult = '"Audit billing retries."';
+      const { b, frames, calls } = await boot();
+      b.send('audit billing retries');
+      await tick();
+      const turn = calls[1]!.child;
+      line(turn, { type: 'thread.started', thread_id: 'thr-title' });
+      line(turn, {
+        type: 'item.completed',
+        item: { type: 'agent_message', text: 'Found 2 bugs.' },
+      });
+      line(turn, { type: 'turn.completed', usage: { output_tokens: 4 } });
+      closeChild(turn, 0);
+      await tick();
+      expect(frames).toContainEqual({ t: 'title', title: 'Audit billing retries' });
+      expect(titlePrompts).toHaveLength(1);
+      expect(titlePrompts[0]).toContain('audit billing retries');
+      expect(titlePrompts[0]).toContain('Found 2 bugs.');
+
+      // Resumed session: never titled.
+      titlePrompts.length = 0;
+      const resumed = await boot('thr-existing');
+      resumed.b.send('follow-up');
+      await tick();
+      const rTurn = resumed.calls[1]!.child;
+      line(rTurn, { type: 'item.completed', item: { type: 'agent_message', text: 'Done.' } });
+      line(rTurn, { type: 'turn.completed', usage: { output_tokens: 1 } });
+      closeChild(rTurn, 0);
+      await tick();
+      expect(resumed.frames.filter((f) => f.t === 'title')).toHaveLength(0);
+      expect(titlePrompts).toHaveLength(0);
     });
   });
 });

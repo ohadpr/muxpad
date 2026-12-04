@@ -51,6 +51,7 @@ import { appendTranscriptEvent, migrateTranscript } from '../../chat/TranscriptR
 import { bold, dim } from '../ansi.js';
 import { turnPreamble } from '../preamble.js';
 import type { AgentMode, RunnerFrame } from '../protocol.js';
+import { createSelfTitler } from '../self-title.js';
 import { type BackendDeps, type ModelFetch, killDescendants } from './codex.js';
 import type { AgentBackend, BackendOptions, RunnerHost } from './types.js';
 
@@ -317,7 +318,10 @@ export function createAntigravityBackend(
       log(dim(`transcript log write failed: ${e instanceof Error ? e.message : String(e)}`));
     }
   }
+  // Names the chat after its first exchange — fresh sessions only.
+  const titler = createSelfTitler({ fresh: !opts.requestedSid, emit, log });
   function logEvent(event: ChatEvent): void {
+    titler.observe(event);
     if (turnCommitted) writeEvent(event);
     else turnLog.push(event);
   }
@@ -409,6 +413,7 @@ export function createAntigravityBackend(
 
   function finishTurn(ok: boolean, error?: string): void {
     if (!turnActive) return;
+    void titler.turnDone(ok);
     turnActive = false;
     clearStallWatch();
     startedToolIds.clear();

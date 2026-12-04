@@ -30,7 +30,6 @@ import { z } from 'zod';
 import { capsAllower, readAgentInstructions } from '../../agent-instructions.js';
 import { readChatModeOverlay, wrapModeNote } from '../../agent-modes.js';
 import { findTranscript } from '../../chat/TranscriptReader.js';
-import { accountCompletion } from '../../claude-accounts/completion.js';
 import {
   type Account,
   AccountPool,
@@ -54,6 +53,7 @@ import {
   gateQuestion,
   isApproval,
 } from '../reversibility.js';
+import { completeTitle } from '../self-title.js';
 import { markSessionCleared, markSessionTurned, sessionHadTurn } from '../session-marks.js';
 import { isSilentTurn, proseSpeaks } from '../silent-turn.js';
 import { SubagentRoster } from '../subagent-roster.js';
@@ -1369,39 +1369,14 @@ export function createClaudeBackend(host: RunnerHost, opts: BackendOptions): Age
   async function generateTitle(): Promise<void> {
     if (titleGenerated || !firstUserText) return;
     titleGenerated = true;
-    const abort = new AbortController();
-    const timeout = setTimeout(() => abort.abort(), 60_000);
     try {
-      const prompt = `Generate a concise 3–6 word title for this conversation, in its language. Reply with ONLY the title — no quotes, no trailing punctuation.\n\nUser: ${firstUserText.slice(0, 500)}\n\nAssistant: ${firstAssistantText.slice(0, 500)}`;
-      const one = accountCompletion({
-        prompt,
-        options: {
-          model: 'haiku',
-          maxTurns: 1,
-          // Bare completion: no user/project settings, no MCP, no tools.
-          settingSources: [],
-          allowedTools: [],
-          abortController: abort,
-        },
-      });
-      let title = '';
-      for await (const m of one) {
-        if (m.type === 'result' && m.subtype === 'success') title = m.result;
-      }
-      title = title
-        .trim()
-        .replace(/^["'“”]+|["'“”.]+$/g, '')
-        .replace(/\s+/g, ' ')
-        .slice(0, 60)
-        .trim();
+      const title = await completeTitle(firstUserText, firstAssistantText);
       if (!title) return;
       log(dim(`titled: ${title}`));
       emit({ t: 'title', title });
       process.stdout.write(`\x1b]0;✳ ${title}\x07`);
     } catch (e) {
       log(dim(`title generation failed: ${e instanceof Error ? e.message : String(e)}`));
-    } finally {
-      clearTimeout(timeout);
     }
   }
 

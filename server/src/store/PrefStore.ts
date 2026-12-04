@@ -15,7 +15,9 @@ import type Database from 'better-sqlite3';
  * behind it: anything could write anything and every browser would receive
  * it. So the keys are enumerated here and the route refuses the rest.
  */
-export const PREF_KEYS = ['theme'] as const;
+// `subagent_cap` and `agent_cap` bound concurrent live sub-agents (per parent
+// chat and machine-wide — see fanout-cap.ts).
+export const PREF_KEYS = ['theme', 'subagent_cap', 'agent_cap'] as const;
 export type PrefKey = (typeof PREF_KEYS)[number];
 
 export function isPrefKey(k: string): k is PrefKey {
