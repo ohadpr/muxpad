@@ -19,7 +19,7 @@ import {
   tabLiveChildCount,
   tabLiveChildTabs,
 } from './tab-clock.js';
-import { viewerTabFilter } from './team/access.js';
+import { viewerCronFilter, viewerTabFilter } from './team/access.js';
 
 /**
  * Per-pane decoration state cached on the main server from ptyd push events.
@@ -1089,6 +1089,8 @@ interface CronTabRow {
   tab_id: string;
   name: string;
   next_due_at: number;
+  owner_id?: string | null;
+  visibility?: string | null;
 }
 
 /**
@@ -1108,14 +1110,14 @@ export function cronsByTab(
     workspaceId === undefined
       ? db
           .prepare(
-            `SELECT p.tab_id AS tab_id, c.name AS name, c.next_due_at AS next_due_at
+            `SELECT p.tab_id AS tab_id, c.name AS name, c.next_due_at AS next_due_at, c.owner_id AS owner_id, c.visibility AS visibility
              FROM crons c JOIN panes p ON p.id = c.target_pane
             WHERE c.enabled = 1 AND c.target_kind = 'pane'`,
           )
           .all()
       : db
           .prepare(
-            `SELECT p.tab_id AS tab_id, c.name AS name, c.next_due_at AS next_due_at
+            `SELECT p.tab_id AS tab_id, c.name AS name, c.next_due_at AS next_due_at, c.owner_id AS owner_id, c.visibility AS visibility
                FROM crons c
                JOIN panes p ON p.id = c.target_pane
                JOIN tabs t ON t.id = p.tab_id
@@ -1132,7 +1134,7 @@ function cronsForTab(db: Database.Database, tabId: string): TabCronSummary | und
   try {
     rows = db
       .prepare(
-        `SELECT p.tab_id AS tab_id, c.name AS name, c.next_due_at AS next_due_at
+        `SELECT p.tab_id AS tab_id, c.name AS name, c.next_due_at AS next_due_at, c.owner_id AS owner_id, c.visibility AS visibility
            FROM crons c JOIN panes p ON p.id = c.target_pane
           WHERE c.enabled = 1 AND c.target_kind = 'pane' AND p.tab_id = ?`,
       )
@@ -1147,7 +1149,11 @@ function cronsForTab(db: Database.Database, tabId: string): TabCronSummary | und
 
 function foldCronRows(rows: CronTabRow[]): Map<string, TabCronSummary> {
   const out = new Map<string, TabCronSummary>();
+  // team-muxpad (review R1, V10): a private schedule's name and next fire are
+  // not on a teammate's badge.
+  const sees = viewerCronFilter();
   for (const r of rows) {
+    if (!sees(r)) continue;
     const cur = out.get(r.tab_id);
     if (!cur) {
       out.set(r.tab_id, { count: 1, next: { name: r.name, next_due_at: r.next_due_at } });

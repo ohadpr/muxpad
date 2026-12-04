@@ -6,7 +6,7 @@ import { TabStore } from '../store/TabStore.js';
 import { WorkspaceStore } from '../store/WorkspaceStore.js';
 import { UserStore } from './UserStore.js';
 import { canActOnTab, canSeeTab } from './access.js';
-import { viewerTabFilter } from './access.js';
+import { resolveCronId, viewerTabFilter } from './access.js';
 import { actorUserId } from './actor.js';
 import { listAudit } from './audit.js';
 import { usageSummary } from './costs.js';
@@ -231,11 +231,11 @@ export function teamUserRoutes(deps: {
     const v = await readVisibility(c);
     if (!v) return c.json(bad, 400);
     const ref = c.req.param('ref');
-    const r = deps.db
-      .prepare('UPDATE crons SET visibility = ? WHERE id = ? OR name = ?')
-      .run(v, ref, ref);
-    if (!r.changes) return c.json(missing, 404);
-    return c.json({ ref, visibility: v });
+    // Exactly the row the guard authorized — never every same-named one (V10).
+    const id = resolveCronId(deps.db, ref);
+    if (!id) return c.json(missing, 404);
+    deps.db.prepare('UPDATE crons SET visibility = ? WHERE id = ?').run(v, id);
+    return c.json({ ref, id, visibility: v });
   });
 
   return app;

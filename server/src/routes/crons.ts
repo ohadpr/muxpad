@@ -17,6 +17,9 @@ import { safeCwd } from '../safe-cwd.js';
 import { PaneStore } from '../store/PaneStore.js';
 import { TabStore } from '../store/TabStore.js';
 import { WorkspaceStore } from '../store/WorkspaceStore.js';
+import { cronVisibleTo } from '../team/access.js';
+import { cronTargetRefusal } from '../team/cron-access.js';
+import { principalOf, teamAuthConfig } from '../team/identity.js';
 
 /**
  * REST for `muxpad cron`. Thin: every scheduling decision lives in
@@ -44,7 +47,10 @@ export function cronsRoutes(deps: {
   app.get('/', (c) => {
     const s = store();
     if (!s) return c.json([]);
-    return c.json(s.list());
+    // team-muxpad (review R1, V10): a private schedule — its prompt and watch
+    // command — is in its owner's list only.
+    const p = principalOf(c);
+    return c.json(teamAuthConfig().mode === 'off' ? s.list() : s.list().filter(cronVisibleTo(p)));
   });
 
   app.post('/', async (c) => {
@@ -161,6 +167,11 @@ export function cronsRoutes(deps: {
     // so the bound has to come from somewhere that ISN'T time. A ceiling on
     // ENABLED crons is that: it can't lose you a job you're still using, and a
     // hundred live schedules is already far past "someone lost track".
+    // team-muxpad (review R1, V9): a schedule may only drive, open into and
+    // report to what its creator may.
+    const refused = cronTargetRefusal(deps.db, principalOf(c), body);
+    if (refused) return c.json({ error: { code: 'forbidden', message: refused } }, 403);
+
     if (s.countEnabled() >= MAX_ENABLED_CRONS)
       return c.json(
         bad(
@@ -262,6 +273,11 @@ export function cronsRoutes(deps: {
     }
     const tz = body.tz ?? cron.tz;
     if (!isValidTimezone(tz)) return c.json(bad(`unknown timezone "${tz}"`), 400);
+    const refused = cronTargetRefusal(deps.db, principalOf(c), {
+      workspace_id: body.workspace_id,
+      result_tab: body.result_tab,
+    });
+    if (refused) return c.json({ error: { code: 'forbidden', message: refused } }, 403);
     if (body.workspace_id !== undefined) {
       if (cron.target_kind !== 'new-tab')
         return c.json(bad('only a --new-tab cron has a workspace to move'), 400);

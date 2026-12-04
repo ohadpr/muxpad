@@ -118,12 +118,53 @@ export function canActOnWorkspace(
   return w ? seeOwned(p, w) && actOwned(p, w) : true;
 }
 
-function cronRow(db: Database.Database, ref: string): Owned | null {
+/**
+ * The ONE cron a reference names, by the store's own rule (CronStore.resolve):
+ * an exact id, else the OLDEST case-insensitive name match. The guard and the
+ * handler must agree on the row, or a case variant is checked against nothing
+ * and acts on something (review R1, V10).
+ */
+export function resolveCronId(db: Database.Database, ref: string): string | null {
+  const byId = db.prepare('SELECT id FROM crons WHERE id = ?').get(ref) as
+    | { id: string }
+    | undefined;
+  if (byId) return byId.id;
   return (
-    (db.prepare('SELECT owner_id, visibility FROM crons WHERE id = ? OR name = ?').get(ref, ref) as
+    (
+      db
+        .prepare('SELECT id FROM crons WHERE name = ? COLLATE NOCASE ORDER BY created_at ASC')
+        .get(ref) as { id: string } | undefined
+    )?.id ?? null
+  );
+}
+
+function cronRow(db: Database.Database, ref: string): Owned | null {
+  const id = resolveCronId(db, ref);
+  if (!id) return null;
+  return (
+    (db.prepare('SELECT owner_id, visibility FROM crons WHERE id = ?').get(id) as
       | Owned
       | undefined) ?? null
   );
+}
+
+/** Whether `p` may see a cron row it already holds (lists, rollups). */
+export function cronVisibleTo(p: Principal | null): (row: {
+  owner_id?: string | null | undefined;
+  visibility?: string | null | undefined;
+}) => boolean {
+  return (row) =>
+    seeOwned(p, { owner_id: row.owner_id ?? null, visibility: row.visibility ?? 'team' });
+}
+
+/** The cron filter for whoever is asking right now (see viewerTabFilter). */
+export function viewerCronFilter(): (row: {
+  owner_id?: string | null | undefined;
+  visibility?: string | null | undefined;
+}) => boolean {
+  const p = currentPrincipal();
+  if (!p || p.kind === 'system' || isAdmin(p)) return () => true;
+  return cronVisibleTo(p);
 }
 
 export function canSeeCron(db: Database.Database, p: Principal | null, ref: string): boolean {

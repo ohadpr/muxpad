@@ -21,7 +21,7 @@ import { PaneStore } from '../store/PaneStore.js';
 import { TabStore } from '../store/TabStore.js';
 import type { TabActivity } from '../tab-activity.js';
 import { UserStore } from '../team/UserStore.js';
-import { runAs } from '../team/actor.js';
+import { currentPrincipal, runAs } from '../team/actor.js';
 import { recordAudit } from '../team/audit.js';
 // The tick. ONE `setInterval` over PERSISTED state — never N in-memory timers.
 //
@@ -38,6 +38,12 @@ import { recordAudit } from '../team/audit.js';
 // "did that land?". Ignoring that return value would rebuild silent failure one
 // layer up, which is the entire thing this replaces (§6 risk 1).
 import { capBreach } from '../team/costs.js';
+import {
+  cronMayDrivePane,
+  cronOwner,
+  cronTargetRefusal,
+  tabIsPrivate,
+} from '../team/cron-access.js';
 import type { Principal } from '../team/identity.js';
 import { CronStore } from './CronStore.js';
 import { capturedResult } from './say-capture.js';
@@ -554,6 +560,15 @@ export class CronScheduler {
       console.error(`[cron] ${cron.name} (${cron.id}) disabled — target pane ${paneId} is gone`);
       return { outcome: 'error', detail: 'target chat no longer exists' };
     }
+    // team-muxpad (review R1, V9): the OWNER must still be allowed to drive
+    // this chat — it may have changed hands or turned private since the
+    // schedule was made. Refused before anything is sent, compacted or read.
+    if (!cronMayDrivePane(this.deps.db, cron.owner_id, paneId))
+      return {
+        outcome: 'error',
+        detail: 'the schedule’s owner may not drive that chat',
+        targetPane: paneId,
+      };
     // FAIL FAST on a dead runner. `dead` means automatic restarts were
     // exhausted — submitSend would reject anyway, but reading it first makes
     // the run history say WHY in one word instead of quoting a paragraph of
@@ -623,12 +638,17 @@ export class CronScheduler {
             detail: `carryover-failed (context ${Math.round(pct)}%) — refusing to rotate into a blank session`,
             targetPane: paneId,
           };
-        const r = await this.fireNewTab(
-          cron,
-          renderCronMarker(marker, `${wrapCarryover(carry)}\n\n${cron.prompt}`),
-          now,
-          workspaceId,
-        );
+        // A private chat's carryover lands in a private chat (R1, V9).
+        const rotate = () =>
+          this.fireNewTab(
+            cron,
+            renderCronMarker(marker, `${wrapCarryover(carry)}\n\n${cron.prompt}`),
+            now,
+            workspaceId,
+          );
+        const r = await (tabIsPrivate(this.deps.db, pane.tab_id)
+          ? runAs(currentPrincipal(), rotate, { privateByDefault: true })
+          : rotate());
         return {
           ...r,
           detail: [`rotated at ${Math.round(pct)}% context with carryover`, r.detail]
@@ -678,6 +698,12 @@ export class CronScheduler {
   ): Promise<CronFireResult> {
     const workspaceId = workspaceOverride ?? cron.workspace_id;
     if (!workspaceId) return { outcome: 'error', detail: 'no target workspace' };
+    if (
+      cronTargetRefusal(this.deps.db, cronOwner(this.deps.db, cron.owner_id), {
+        workspace_id: workspaceId,
+      })
+    )
+      return { outcome: 'error', detail: 'the schedule’s owner may not use that workspace' };
     // Guardrail: a nightly cron must not leave 30 tabs after a month. Prune
     // the recorded tabs to those that still exist AND are still owed a close,
     // then honour max_open.
