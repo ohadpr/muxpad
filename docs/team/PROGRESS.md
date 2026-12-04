@@ -663,6 +663,17 @@ The highlights:
   UPSTREAM.md. On this commit it reports 261 PASS, 6 FAIL, 0 new; all 6 are
   the known L1/L6 terminal findings.
 
+**Verified**: typecheck is clean, `node scripts/team-policy-check.mjs` is
+clean, and every suite passes:
+
+| suite | files | tests |
+|---|---|---|
+| shared | 22 | 332 |
+| server unit | 285 | 4,415 |
+| server serial | 41 | 454 |
+| web | 255 | 4,237 |
+| live harness | 16 scripts | 261 PASS, 6 known-open FAIL, 0 new |
+
 **Upgrade notes**: on the first team boot the data dir is tightened once (the
 `.perms-0700` marker). Display names stored from headers are cleared. Agents
 publish through `$MUXPAD_ARTIFACTS_DIR` (the CLI does this itself). A
