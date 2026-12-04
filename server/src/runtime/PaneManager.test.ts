@@ -369,4 +369,52 @@ describe('PaneManager → raw change callbacks (no PaneStore)', () => {
     expect(exit?.cause).toBe('killed');
     await mgr.killAll();
   });
+
+  it('clears cached foregroundCmd when kill() takes the 2s SIGKILL fallback', async () => {
+    const mgr = new PaneManager({ cmdPollInterval: 50 });
+    mgr.getOrCreate({
+      id: 'fg-timeout',
+      shell: '/bin/sh',
+      startup_cmd: `trap '' HUP; sleep 30`,
+      cwd: '/tmp',
+    });
+    try {
+      // Wait for cmdPoll to populate foregroundCmd and trap to install.
+      await new Promise((r) => setTimeout(r, 350));
+      expect(mgr.getForegroundCommand('fg-timeout')).toBeTruthy();
+
+      await mgr.kill('fg-timeout');
+      expect(mgr.has('fg-timeout')).toBe(false);
+      // Cached foregroundCmd must NOT outlive the evicted runtime.
+      expect(mgr.getForegroundCommand('fg-timeout')).toBeNull();
+    } finally {
+      await mgr.killAll();
+    }
+  }, 10_000);
+
+  it('does not resurrect foregroundCmd for a pane that exited while pollCmds() was in flight', async () => {
+    const mgr = new PaneManager({ cmdPollInterval: 60_000 });
+    const runtime = mgr.getOrCreate({
+      id: 'fg-race',
+      shell: '/bin/sh',
+      startup_cmd: 'sleep 30',
+      cwd: '/tmp',
+    });
+    let resolveFg!: (v: string | null) => void;
+    runtime.getForegroundCommand = () =>
+      new Promise<string | null>((r) => {
+        resolveFg = r;
+      });
+    try {
+      const poll = (mgr as unknown as { pollCmds(): Promise<void> }).pollCmds();
+      await mgr.kill('fg-race');
+      expect(mgr.has('fg-race')).toBe(false);
+      // Now the stale ps lookup resolves after the pane is already gone.
+      resolveFg('node agent-runner/index.js');
+      await poll;
+      expect(mgr.getForegroundCommand('fg-race')).toBeNull();
+    } finally {
+      await mgr.killAll();
+    }
+  });
 });

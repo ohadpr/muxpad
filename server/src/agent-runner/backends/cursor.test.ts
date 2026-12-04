@@ -595,4 +595,81 @@ describe('cursor backend', () => {
     expect(status.model).toBe('auto');
     expect(status.models?.map((m) => m.value)).toEqual(['auto', 'composer-2.5']);
   });
+
+  describe('stop and shutdown during preflight checkAuth()', () => {
+    it('stop() while runTurn awaits checkAuth() ends the turn cleanly without crashing or spawning', async () => {
+      const { host, frames } = makeHost();
+      const { spawn, calls } = fakeSpawner();
+      const b = createCursorBackend(
+        host,
+        { requestedSid: null, requestedModel: null, mode: 'agent' },
+        { spawn, listModels: noModels },
+      );
+      b.send('cancel me');
+      await tick();
+      expect(calls).toHaveLength(1);
+      const authProc = calls[0]!.child;
+
+      b.stop();
+      closeChild(authProc, 0);
+      await tick();
+
+      expect(calls).toHaveLength(1);
+      expect(frames.some((f) => f.t === 'turn-done' && f.ok)).toBe(true);
+      expect((b.hello() as { turnActive: boolean }).turnActive).toBe(false);
+
+      b.send('next turn');
+      await tick();
+      expect(calls).toHaveLength(2);
+    });
+
+    it('shutdown() while runTurn awaits checkAuth() does not spawn a child afterwards', async () => {
+      const { host, frames } = makeHost();
+      const { spawn, calls } = fakeSpawner();
+      const b = createCursorBackend(
+        host,
+        { requestedSid: null, requestedModel: null, mode: 'agent' },
+        { spawn, listModels: noModels },
+      );
+      b.send('after shutdown');
+      await tick();
+      expect(calls).toHaveLength(1);
+      const authProc = calls[0]!.child;
+
+      b.shutdown();
+      closeChild(authProc, 0);
+      await tick();
+
+      expect(calls).toHaveLength(1);
+      expect(frames.filter((f) => f.t === 'turn-start')).toHaveLength(0);
+    });
+
+    it('shutdown() while start() awaits checkAuth() resolves start() without hanging or fetching models', async () => {
+      const { host } = makeHost();
+      const { spawn, calls } = fakeSpawner();
+      let listedModels = false;
+      const b = createCursorBackend(
+        host,
+        { requestedSid: null, requestedModel: null, mode: 'agent' },
+        {
+          spawn,
+          listModels: async () => {
+            listedModels = true;
+            return { models: [], defaultModel: null };
+          },
+        },
+      );
+      let settled = false;
+      const done = b.start().then(() => {
+        settled = true;
+      });
+      await tick();
+      const authProc = calls[0]!.child;
+      b.shutdown();
+      closeChild(authProc, 0);
+      await Promise.race([done, new Promise((r) => setTimeout(r, 100))]);
+      expect(settled).toBe(true);
+      expect(listedModels).toBe(false);
+    });
+  });
 });

@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import type { EventBus } from '../events.js';
+import { AgentQueueStore } from '../store/AgentQueueStore.js';
 import { PaneStore } from '../store/PaneStore.js';
 import { TabStore } from '../store/TabStore.js';
 import { TaskStore } from './TaskStore.js';
@@ -51,6 +52,10 @@ export class YieldGate {
   private unsubscribe: (() => void) | null = null;
   private pending: Promise<unknown> = Promise.resolve();
   private readonly inFlight = new Set<string>();
+  /** Per-pane turn generation bumped on every `agent_turn` event (start/done/fatal).
+   *  Detects both a synchronous `drainQueue` turn-start landing before `consider`
+   *  runs on the microtask and a new turn starting while `decide()` is awaiting. */
+  private readonly turnEpoch = new Map<string, number>();
 
   constructor(opts: {
     db: Database.Database;
@@ -75,7 +80,10 @@ export class YieldGate {
 
   start(): void {
     this.unsubscribe = this.events.subscribe((e) => {
-      if (e.type !== 'agent_turn' || e.phase !== 'done') return;
+      if (e.type !== 'agent_turn') return;
+      const epoch = (this.turnEpoch.get(e.pane_id) ?? 0) + 1;
+      this.turnEpoch.set(e.pane_id, epoch);
+      if (e.phase !== 'done') return;
       // Stop means stop. It is not advice.
       if (e.stopped) return;
       // A TURN THAT ERRORED IS NOT A YIELD. Nothing was handed over; something
@@ -87,7 +95,7 @@ export class YieldGate {
       // A turn that backgrounded work has not yielded: that work will start
       // another turn on its own, and prodding now races it.
       if (typeof e.background === 'number' && e.background > 0) return;
-      this.pending = this.pending.then(() => this.consider(e.pane_id)).catch(() => {});
+      this.pending = this.pending.then(() => this.consider(e.pane_id, epoch)).catch(() => {});
     });
   }
 
@@ -101,7 +109,8 @@ export class YieldGate {
     await this.pending;
   }
 
-  private async consider(paneId: string): Promise<void> {
+  private async consider(paneId: string, epoch: number): Promise<void> {
+    if (!this.unsubscribe || this.turnEpoch.get(paneId) !== epoch) return;
     if (this.inFlight.has(paneId)) return;
     const pane = new PaneStore(this.db).getById(paneId);
     if (!pane) return;
@@ -110,6 +119,7 @@ export class YieldGate {
     const tab = tabs.getById(tabId);
     if (!tab) return;
     const tasks = new TaskStore(this.db);
+    const queue = new AgentQueueStore(this.db);
     const open = tasks.openFor(tabId);
 
     const stop = hardStop({
@@ -117,7 +127,7 @@ export class YieldGate {
       // has already run by the time this event lands.
       task: open,
       spawned: !!tab.spawned_by,
-      queued: 0,
+      queued: queue.count(paneId),
       blocked: false,
       stopped: false,
       turnFailed: false,
@@ -206,6 +216,14 @@ export class YieldGate {
       // GATE against itself, not against the agent.
       if (tasks.openFor(tabId)) {
         this.log(`[yield] ${tabId}: handed over — the chat declared its own task meanwhile`);
+        return;
+      }
+      // Same TOCTOU window: if another turn started (e.g. the user spoke on the
+      // idle fast path) or a message queued while `decide()` was parked on the
+      // model, hand over instead of creating a stale autopilot task and prodding
+      // over the new work.
+      if (!this.unsubscribe || this.turnEpoch.get(paneId) !== epoch || queue.count(paneId) > 0) {
+        this.log(`[yield] ${tabId}: handed over — new work arrived while deciding`);
         return;
       }
       // The task the agent should have written. Everything downstream — the
