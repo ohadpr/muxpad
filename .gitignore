@@ -1,4 +1,9 @@
 node_modules/
+# …and the SYMLINK form. A worktree created by pnpm links node_modules rather
+# than holding a directory, and `node_modules/` does not match a symlink — so
+# a `git add -A` in a worktree committed four of them into main. See the
+# commit that removed them.
+node_modules
 dist/
 .DS_Store
 *.log
