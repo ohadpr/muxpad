@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -39,7 +39,23 @@ describe('codex gets write access to the git dir — in EVERY layout', () => {
     expect(resolve(got[0] as string)).toMatch(/\.git$/);
   });
 
-  it('still grants the COMMON dir from inside a worktree', () => {
+  /**
+   * …AND IN A LINKED WORKTREE THAT IS STILL NOT ENOUGH.
+   *
+   * This asserted `toHaveLength(1)` — the common dir alone — and that is the
+   * bug written down as an expectation. The common dir holds `objects` and
+   * `refs`; a linked worktree keeps `HEAD` and `index` somewhere else
+   * entirely, in `<main>/.git/worktrees/<name>/`. Granted only the common
+   * dir, codex gets through writing the object and is refused on the index:
+   * the same "job done, last step blocked" failure as the ordinary-checkout
+   * case above, one layout further in.
+   *
+   * The assertion is made against the FILESYSTEM rather than against a path
+   * shape, because the claim being tested is about where git puts those two
+   * files — if a future git moves them, this should fail rather than keep
+   * agreeing with itself.
+   */
+  it('grants the per-worktree dir too — where HEAD and index actually live', () => {
     execFileSync(
       'git',
       ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init'],
@@ -49,13 +65,38 @@ describe('codex gets write access to the git dir — in EVERY layout', () => {
     execFileSync('git', ['worktree', 'add', '-q', wt, '-b', 'wt'], { cwd: dir, stdio: 'ignore' });
     try {
       const got = gitWritableDirs(wt);
-      expect(got).toHaveLength(1);
-      // The MAIN repo's .git, not the worktree's .git FILE.
-      expect(got[0]).toContain('.git');
-      expect(got[0]).not.toBe(join(wt, '.git'));
+      // Where git says the two files are, asked of git rather than guessed.
+      const perWorktree = realpathSync(
+        execFileSync('git', ['-C', wt, 'rev-parse', '--absolute-git-dir'], {
+          encoding: 'utf8',
+        }).trim(),
+      );
+      // The premise, checked: these really are in the per-worktree dir and
+      // really are NOT in the common dir.
+      expect(existsSync(join(perWorktree, 'index'))).toBe(true);
+      expect(existsSync(join(perWorktree, 'HEAD'))).toBe(true);
+      const common = realpathSync(
+        execFileSync('git', ['-C', wt, 'rev-parse', '--git-common-dir'], {
+          encoding: 'utf8',
+        }).trim(),
+      );
+      expect(perWorktree).not.toBe(common);
+
+      expect(got).toContain(perWorktree);
+      expect(got).toContain(common);
+      // Still never the worktree's own `.git`, which is a FILE pointing at the
+      // real one — granting it would write a path nothing reads.
+      expect(got).not.toContain(join(wt, '.git'));
     } finally {
       rmSync(wt, { recursive: true, force: true });
     }
+  });
+
+  it('names the ONE dir once in an ordinary checkout, not twice', () => {
+    // Both flags answer the same directory there, and a writable_roots array
+    // with a duplicate in it is a config file that looks like a bug.
+    expect(new Set(gitWritableDirs(dir)).size).toBe(gitWritableDirs(dir).length);
+    expect(gitWritableDirs(dir)).toHaveLength(1);
   });
 
   it('yields nothing outside a repo rather than throwing at backend startup', () => {

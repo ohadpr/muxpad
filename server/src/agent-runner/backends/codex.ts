@@ -11,7 +11,7 @@
 // meter (Codex's exec stream carries usage but not the window size).
 import { execFileSync, type spawn as nodeSpawn, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
@@ -95,20 +95,48 @@ function unwrapProviderJson(text: string): string {
 // that is the right answer in both layouts. Best-effort: any git failure yields
 // nothing, which returns the old (broken-but-safe) behaviour rather than a
 // crash at backend startup.
+/**
+ * ── AND IN A LINKED WORKTREE, THE COMMON DIR IS NOT ENOUGH ───────────────
+ *
+ * `--git-common-dir` is the shared `<main>/.git`, which holds `objects` and
+ * `refs` — and in a LINKED WORKTREE it does not hold the two files a commit
+ * must write. `HEAD` and `index` live in `<main>/.git/worktrees/<name>/`,
+ * which `--absolute-git-dir` is the only way to ask for. Granted the common
+ * dir alone, codex under `workspace-write` gets through the object write and
+ * fails on the index — the same "job done, last step refused" shape the note
+ * above was written about, one layout further in.
+ *
+ * In an ordinary checkout both flags name the same directory, which is why
+ * the set is deduped rather than branched on: there is no layout question to
+ * answer, just two names for a thing that may or may not be one thing.
+ *
+ * Parsed strictly. `rev-parse` with two queries answers two lines and a
+ * trailing newline; anything else is a git we do not recognise, and guessing
+ * at its output to build a WRITABLE-ROOTS grant is the wrong kind of
+ * optimism. Unrecognised yields nothing, which is the old behaviour.
+ */
 export function gitWritableDirs(cwd: string): string[] {
   try {
-    const out = execFileSync('git', ['-C', cwd, 'rev-parse', '--git-common-dir'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      timeout: 3000, // never let a wedged git shim block backend startup
-    }).trim();
-    if (!out) return [];
-    const abs = isAbsolute(out) ? out : resolve(cwd, out);
-    // Returned whether or not it sits inside the cwd — see the note above for
+    const out = execFileSync(
+      'git',
+      ['-C', cwd, 'rev-parse', '--git-common-dir', '--absolute-git-dir'],
+      {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+        timeout: 3000, // never let a wedged git shim block backend startup
+      },
+    );
+    const [commonDir, gitDir, terminator, ...extra] = out.split('\n');
+    if (!commonDir || !gitDir || terminator !== '' || extra.length) return [];
+    if (!isAbsolute(gitDir)) return [];
+    // realpath both, because the SANDBOX compares resolved paths: on macOS a
+    // tmpdir reaches the same directory as /var/... and /private/var/..., and
+    // a grant spelled the other way round is not a grant.
+    // Returned whether or not they sit inside the cwd — see the note above for
     // why "inside" was never the same thing as "writable".
-    return [abs];
+    return [...new Set([realpathSync(resolve(cwd, commonDir)), realpathSync(gitDir)])];
   } catch {
-    return []; // not a git repo, git missing, etc.
+    return []; // not a git repo, git missing, a path that vanished, etc.
   }
 }
 
