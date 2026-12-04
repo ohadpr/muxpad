@@ -89,7 +89,7 @@ import { canActOnPane, canSeePane } from './team/access.js';
 import { runAs } from './team/actor.js';
 import { recordAudit } from './team/audit.js';
 import { browserAccess } from './team/browser-access.js';
-import { capBreachForPane, onSpend, recordUsage } from './team/costs.js';
+import { capBreachForPane, onSpend, recordUsage, turnLimitBreach } from './team/costs.js';
 import { filterEventFor, subscriberView } from './team/event-filter.js';
 import { type Principal, principalForNodeHeaders, teamAuthConfig } from './team/identity.js';
 import { freshPrincipal, mayAct, recheckLiveSockets, trackLiveSocket } from './team/live-access.js';
@@ -1829,6 +1829,13 @@ export function attachWsServer(deps: {
   // Runs one message per call; the next drains when this message's turn-done
   // arrives (or when the runner reconnects), keeping the batch strictly serial
   // and each pending bubble visible until its own turn actually starts.
+  const runningTurns = () => [...agentRunners].filter(([, c]) => c.turnActive).map(([id]) => id);
+  // A finished turn may free a slot under the per-person turn limit for a
+  // DIFFERENT chat's queued work; offer it to every idle runner with a queue.
+  const drainOthers = (except: string) => {
+    for (const [id, c] of agentRunners)
+      if (id !== except && !c.turnActive && queue.count(id) > 0) drainQueue(id);
+  };
   const drainQueue = (paneId: string) => {
     const conn = agentRunners.get(paneId);
     if (!conn || conn.turnActive) return; // no runner, or busy → wait
@@ -1838,6 +1845,9 @@ export function attachWsServer(deps: {
     // admission — a turn that crossed it must not let queued work start. The
     // work stays queued (its owner can cancel it) until the window rolls.
     if (capBreachForPane(deps.db, paneId)) return;
+    // Review R2 (B4): and only so many of one person's turns run at once —
+    // this stays queued until one of theirs finishes (drainOthers).
+    if (turnLimitBreach(deps.db, paneId, runningTurns())) return;
     if (sendToRunner(paneId, { t: 'send', text: next.text })) {
       // Claim busy immediately: the runner's turn-start reaffirms it, but a
       // second drain must not fire before it echoes back.
@@ -1992,7 +2002,13 @@ export function attachWsServer(deps: {
     activity.touchTab(pane.tab_id, { force: true });
     const conn = agentRunners.get(paneId);
     // Fast path: agent free and nothing queued ahead of it → run immediately.
-    if (conn && !conn.turnActive && queue.count(paneId) === 0) {
+    // Review R2 (B4): over the per-person turn limit it queues instead.
+    if (
+      conn &&
+      !conn.turnActive &&
+      queue.count(paneId) === 0 &&
+      !turnLimitBreach(deps.db, paneId, runningTurns())
+    ) {
       if (sendToRunner(paneId, { t: 'send', text: t })) {
         activity.noteUserMessage(pane.tab_id);
         noteHumanForTasks(pane.tab_id, t);
@@ -3073,6 +3089,7 @@ export function attachWsServer(deps: {
             // that drains a batch with no browser open: turn-done → drain →
             // turn-start → … until the queue empties.
             drainQueue(paneId);
+            drainOthers(paneId);
             if (carryOn.continue && openTask) {
               const text = renderTaskContinuation(
                 { id: openTask.id, attempt: carryOn.attempt, limit: carryOn.limit },

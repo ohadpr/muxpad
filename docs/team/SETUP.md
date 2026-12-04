@@ -330,8 +330,15 @@ Cursor chats are not counted.
 
 ```sh
 MUXPAD_COST_CAP_USER_USD=50     # per person, across all their chats
-MUXPAD_COST_CAP_AGENT_USD=20    # per chat (one agent and its own panes)
+MUXPAD_COST_CAP_AGENT_USD=20    # per agent TREE: a chat plus every sub-agent it spawned
+MUXPAD_MAX_ACTIVE_TURNS_PER_USER=8  # turns one person may have running at once (0 = no limit)
 ```
+
+Spend is only known when a turn ends, so a running turn is invisible to the
+caps; the turn limit is what bounds how far past a cap a burst can go. Work
+over the limit waits in its chat's queue and starts when one of the same
+person's turns finishes. A sub-agent (`muxpad agent new`) shares its
+spawner's agent cap (review R2).
 
 Unset or 0 = no cap. An admin can give one person a different cap in Settings
 → Team (blank returns them to the default).

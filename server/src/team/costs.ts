@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3';
 import { ChatActionStore } from '../store/ChatActionStore.js';
 import { recordAudit } from './audit.js';
+import { teamAuthConfig } from './identity.js';
 
 /**
  * PER-AGENT AND PER-PERSON COST CAPS (milestone 7).
@@ -121,6 +122,41 @@ export function spentByTab(db: Database.Database, tabId: string, now = Date.now(
   );
 }
 
+/**
+ * Review R2 (B4): the chats in a tab's SPAWN TREE — up `spawned_by` to the
+ * root, then every descendant. A sub-agent shares its spawner's agent budget,
+ * so `muxpad agent new` cannot reset the per-agent cap. UNION (not UNION ALL)
+ * stops on a cycle.
+ */
+const TREE_CTE = `WITH RECURSIVE
+  up(id, parent) AS (
+    SELECT id, spawned_by FROM tabs WHERE id = ?
+    UNION SELECT t.id, t.spawned_by FROM tabs t JOIN up ON t.id = up.parent
+  ),
+  root(id) AS (SELECT id FROM up WHERE parent IS NULL OR parent NOT IN (SELECT id FROM tabs)
+               UNION SELECT ?),
+  tree(id) AS (
+    SELECT id FROM root
+    UNION SELECT t.id FROM tabs t JOIN tree ON t.spawned_by = tree.id
+  )`;
+
+export function spentByTree(db: Database.Database, tabId: string, now = Date.now()): number {
+  if (!hasUsage(db)) return 0;
+  return (
+    (
+      db
+        .prepare(
+          `${TREE_CTE}
+           SELECT SUM(cost_usd) AS s FROM usage_events
+            WHERE (tab_id IN (SELECT id FROM tree)
+                   OR pane_id IN (SELECT id FROM panes WHERE tab_id IN (SELECT id FROM tree)))
+              AND at > ?`,
+        )
+        .get(tabId, tabId, now - WINDOW_MS) as { s: number | null }
+    ).s ?? 0
+  );
+}
+
 export interface CapBreach {
   scope: 'user' | 'agent' | 'unmetered';
   spent: number;
@@ -149,13 +185,13 @@ export function capBreach(
   const cfg = opts.cfg ?? capConfig();
   const now = opts.now ?? Date.now();
   if (who.tabId && cfg.agentUsd) {
-    const spent = spentByTab(db, who.tabId, now);
+    const spent = spentByTree(db, who.tabId, now);
     if (spent >= cfg.agentUsd)
       return {
         scope: 'agent',
         spent,
         cap: cfg.agentUsd,
-        message: `this chat has spent ${usd(spent)} in the last 24h, over its ${usd(cfg.agentUsd)} cap (MUXPAD_COST_CAP_AGENT_USD). It accepts work again as the window rolls; an admin can raise the cap.`,
+        message: `this chat (with the sub-agents in its tree) has spent ${usd(spent)} in the last 24h, over its ${usd(cfg.agentUsd)} cap (MUXPAD_COST_CAP_AGENT_USD). It accepts work again as the window rolls; an admin can raise the cap.`,
       };
   }
   if (who.ownerId) {
@@ -313,4 +349,36 @@ export function usageSummary(
     users: users.map((u) => ({ ...u, cap: u.daily_cap_usd ?? cfg.userUsd })),
     agents: agents.map((a) => ({ ...a, cap: cfg.agentUsd })),
   };
+}
+
+/**
+ * Review R2 (B4): spend is known only when a turn ENDS, so the caps cannot
+ * see turns that are running. What bounds the overshoot is how many may run
+ * at once for one person: MUXPAD_MAX_ACTIVE_TURNS_PER_USER (default 8 in team
+ * mode; 0 = no limit; off in solo mode). `running` is the panes with a turn
+ * in flight; returns why a new turn on `paneId` must wait, or null.
+ */
+export function turnLimitBreach(
+  db: Database.Database,
+  paneId: string,
+  running: Iterable<string>,
+  env: NodeJS.ProcessEnv = process.env,
+): string | null {
+  if (teamAuthConfig(env).mode === 'off') return null;
+  const raw = env.MUXPAD_MAX_ACTIVE_TURNS_PER_USER;
+  const limit = raw === undefined || raw.trim() === '' ? 8 : Number(raw);
+  if (!Number.isFinite(limit) || limit <= 0) return null;
+  const ownerOf = db.prepare(
+    'SELECT t.owner_id FROM panes p JOIN tabs t ON t.id = p.tab_id WHERE p.id = ?',
+  );
+  const owner = (ownerOf.get(paneId) as { owner_id: string | null } | undefined)?.owner_id;
+  if (!owner) return null;
+  let n = 0;
+  for (const id of running) {
+    if (id === paneId) continue;
+    if ((ownerOf.get(id) as { owner_id: string | null } | undefined)?.owner_id === owner) n++;
+  }
+  return n >= limit
+    ? `this person already has ${n} turns running at once (MUXPAD_MAX_ACTIVE_TURNS_PER_USER=${limit}); it starts when one finishes`
+    : null;
 }
