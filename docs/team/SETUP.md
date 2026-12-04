@@ -93,9 +93,6 @@ injectRequestHeaders:
   - name: X-Forwarded-Email
     values:
       - claim: email
-  - name: X-Forwarded-Preferred-Username
-    values:
-      - claim: preferred_username
   - name: X-Muxpad-Proxy-Secret
     values:
       - value: <the base64 line from above>   # alpha `value` is base64-encoded

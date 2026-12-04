@@ -399,7 +399,14 @@ export function createApp(deps: AppDeps): Hono {
   initPaneKeys(resolved.dataDir);
   const theSayKey = readOrCreateSayKey(resolved.dataDir);
   setSayKey(theSayKey);
-  app.get('/api/say/key', (c) => c.json({ key: theSayKey }));
+  // team-muxpad (review R3, live #9): the key is for `muxpad say` running in
+  // a pane. A browser holding it could plant text that a teammate's agent
+  // echoes as a forged "say" in their chat. People never need it.
+  app.get('/api/say/key', (c) => {
+    if (teamAuthConfig().mode !== 'off' && principalOf(c)?.kind === 'user')
+      return c.json({ error: { code: 'forbidden', message: 'the say key is for agents' } }, 403);
+    return c.json({ key: theSayKey });
+  });
 
   // ONE request for the sidebar's first two rungs, fired by an inline script
   // in index.html while the bundle is still downloading. See routes/boot.ts

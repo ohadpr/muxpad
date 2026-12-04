@@ -76,10 +76,10 @@ describe('auth proxy (Google via oauth2-proxy)', () => {
   it('creates the account on first sign-in and reuses it after', async () => {
     proxy();
     const { a, db } = app();
-    const h = { 'x-forwarded-email': 'Ana@Trayo.ai', 'x-forwarded-preferred-username': 'Ana R' };
+    const h = { 'x-forwarded-email': 'Ana@Trayo.ai' };
     const first = await me(a, h);
     expect(first.status).toBe(200);
-    expect(first.body.user).toMatchObject({ email: 'ana@trayo.ai', name: 'Ana R', role: 'member' });
+    expect(first.body.user).toMatchObject({ email: 'ana@trayo.ai', name: null, role: 'member' });
     const second = await me(a, h);
     expect(second.body.user.id).toBe(first.body.user.id);
     expect(db.prepare('SELECT COUNT(*) AS n FROM users').get()).toEqual({ n: 1 });

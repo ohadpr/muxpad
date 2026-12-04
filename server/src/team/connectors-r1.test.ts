@@ -310,8 +310,8 @@ describe('C11: a person is not their agent', () => {
       text: 'hi',
     });
     const post = JSON.stringify(calls.find((c) => c.url.includes('chat.postMessage'))?.body);
-    expect(post).toContain('Sent by Ana R via team-muxpad');
-    expect(post).not.toContain("Ana R's agent");
+    expect(post).toContain('Sent by ana via team-muxpad');
+    expect(post).not.toContain("ana's agent");
   });
 });
 

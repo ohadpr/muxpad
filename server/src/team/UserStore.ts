@@ -89,6 +89,12 @@ export class UserStore {
     return this.get(id);
   }
 
+  /** Review R3 (live #5): names are not taken from headers any more. */
+  forgetName(id: string): UserRow | null {
+    this.db.prepare('UPDATE users SET name = NULL WHERE id = ?').run(id);
+    return this.get(id);
+  }
+
   setDisabled(id: string, at: number | null): UserRow | null {
     this.db.prepare('UPDATE users SET disabled_at = ? WHERE id = ?').run(at, id);
     return this.get(id);

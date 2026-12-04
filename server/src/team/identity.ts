@@ -56,7 +56,6 @@ export interface TeamAuthConfig {
   /** The unrecognised MUXPAD_AUTH_MODE, if any. Everything is refused. */
   invalidMode: string | null;
   emailHeaders: string[];
-  nameHeaders: string[];
   allowedDomains: string[];
   allowedEmails: string[];
   admins: string[];
@@ -85,9 +84,6 @@ export function teamAuthConfig(env: NodeJS.ProcessEnv = process.env): TeamAuthCo
     emailHeaders: emailHeaders.length
       ? emailHeaders
       : ['x-forwarded-email', 'x-auth-request-email'],
-    nameHeaders: list(env.MUXPAD_AUTH_NAME_HEADER).length
-      ? list(env.MUXPAD_AUTH_NAME_HEADER)
-      : ['x-forwarded-preferred-username', 'x-forwarded-user', 'x-auth-request-user'],
     allowedDomains: list(env.MUXPAD_AUTH_ALLOWED_DOMAIN).map((d) => d.replace(/^@/, '')),
     allowedEmails: list(env.MUXPAD_AUTH_ALLOWED_EMAILS),
     admins: list(env.MUXPAD_ADMINS),
@@ -191,11 +187,17 @@ export function resolvePrincipal(get: HeaderGet, deps: ResolveDeps): Principal |
       const email = cfg.emailHeaders.map((h) => get(h)?.trim()).find(Boolean);
       if (email) {
         if (!emailAllowed(email, cfg)) return null;
-        const name = cfg.nameHeaders.map((h) => get(h)?.trim()).find(Boolean) ?? null;
-        const user = users.upsertSeen(email, {
-          name: name && name.toLowerCase() !== email.toLowerCase() ? name : null,
+        // Review R3 (live #5): NO display name from a header. oauth2-proxy
+        // passes through any header it does not inject itself, and Google ID
+        // tokens carry no preferred_username — so the name fell through to
+        // `X-Forwarded-User`, which the browser sent: Bob signed Slack posts
+        // and PR bodies as "boss@trayo.ai". A person is their verified email
+        // (shown as its local part); a name stored by an older build is
+        // forgotten here.
+        let user = users.upsertSeen(email, {
           admin: cfg.admins.includes(email.toLowerCase()),
         });
+        if (user.name !== null) user = users.forgetName(user.id) ?? user;
         // Review R2 (D3): a disabled person is nobody, however they sign in.
         if (isDisabled(user)) return null;
         return { kind: 'user', user };
