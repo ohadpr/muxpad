@@ -144,7 +144,10 @@ const bar = (h) => `color-mix(in srgb, ${h} 75%, var(--fg,#222))`;
 /** THE FULLEST WINDOW IS THE ONE THAT STOPS YOU. An account reports several
  *  (5h, 7d, 7d opus); the binding one is whichever is nearest its limit. */
 const rows = [];
-const NAMES = { primary: 'claude 1', backup: 'claude 2' };
+// Hyphenated, as the owner writes them: "claude-1" reads as one name rather
+// than a name and a number that happen to be adjacent — and it costs a space
+// of width on a card that has none to spare.
+const NAMES = { primary: 'claude-1', backup: 'claude-2' };
 const signedOut = new Set(
   (status.credentials ?? []).filter((c) => c.state === 'dead').map((c) => c.account),
 );
