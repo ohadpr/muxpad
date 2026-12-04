@@ -259,7 +259,7 @@ export function tabsRoutes(deps: {
             200,
           );
       }
-      const refusal = !body.force && fanoutRefusal(deps.db, spawned_by);
+      const refusal = !body.force && fanoutRefusal(deps.db, spawned_by, Date.now(), deps.cache);
       if (refusal) return c.json({ error: { code: 'fanout_cap', message: refusal } }, 429);
     }
     const created = await bootstrapTab(deps, {
@@ -654,8 +654,22 @@ export function tabsRoutes(deps: {
     if (!reviveChat(deps.db, id))
       return c.json({ error: { code: 'not_found', message: 'tab not found' } }, 404);
     const fresh = tabs.getById(id);
-    if (fresh)
+    if (fresh) {
       deps.events.emit({ type: 'tab.updated', tab: decorateTab(deps.cache, deps.db, fresh) });
+      if (fresh.spawned_by) {
+        const parent = tabs.getById(fresh.spawned_by);
+        if (parent) {
+          deps.events.emit({ type: 'tab.updated', tab: decorateTab(deps.cache, deps.db, parent) });
+          for (const p of panes.listByTab(parent.id)) {
+            deps.events.emit({
+              type: 'pane.updated',
+              tab_id: parent.id,
+              pane: decoratePane(deps.cache, p, deps.db),
+            });
+          }
+        }
+      }
+    }
     return c.body(null, 204);
   });
 

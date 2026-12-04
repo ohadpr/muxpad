@@ -167,6 +167,37 @@ describe('fan-out cap on POST /api/tabs', () => {
     expect(afterDead.body.id).not.toBe(afterRetire.body.id);
   });
 
+  it('a crashed-but-unretired or dead-runner child frees its fan-out slot', async () => {
+    new PrefStore(db).set('subagent_cap', '1');
+    const parent = (await spawn()).body.id;
+    const crashed = (await spawn({ spawned_by: parent, name: 'audit billing' })).body.id;
+    expect((await spawn({ spawned_by: parent })).status).toBe(429);
+
+    // A fatal turn keeps `retired_at IS NULL` with no hold floor — it must not
+    // lock the parent out of spawning forever.
+    new TabStore(db).setSpawnReport(crashed, { report: 'fatal crash', state: 'crashed' }, 100);
+    const replacement = await spawn({
+      spawned_by: parent,
+      name: 'audit retries',
+      reuse_named: true,
+    });
+    expect(replacement.status).toBe(201);
+    expect(replacement.body.id).not.toBe(crashed);
+
+    // Same when a child's runner gave up (`cache.setDead`): findLiveNamedChild
+    // refuses to reuse it, and the cap must not hold its slot against a replacement.
+    expect((await spawn({ spawned_by: parent })).status).toBe(429);
+    const pane = new PaneStore(db).listByTab(replacement.body.id)[0]!;
+    test.cache.setDead(pane.id, true);
+    const afterDead = await spawn({
+      spawned_by: parent,
+      name: 'audit retries',
+      reuse_named: true,
+    });
+    expect(afterDead.status).toBe(201);
+    expect(afterDead.body.id).not.toBe(replacement.body.id);
+  });
+
   it('off means no limit', async () => {
     new PrefStore(db).set('subagent_cap', 'off');
     const parent = (await spawn()).body.id;

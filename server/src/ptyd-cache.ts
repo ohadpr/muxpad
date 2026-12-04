@@ -11,13 +11,14 @@ import { PaneStore } from './store/PaneStore.js';
 import { TabStore } from './store/TabStore.js';
 import {
   type ClockSnapshot,
+  childAwaitingReturn,
   clockSnapshot,
   liveChildCount,
   liveChildTabs,
   resolveTabClock,
   tabLifecycle,
-  tabLiveChildCount,
-  tabLiveChildTabs,
+  tabLiveChildRows,
+  unreturnedChildCount,
 } from './tab-clock.js';
 
 /**
@@ -838,7 +839,8 @@ export function decoratePane(
    */
   db?: Database.Database,
 ): PaneSpec {
-  const liveChildren = db ? tabLiveChildCount(db, pane.tab_id, Date.now()) : 0;
+  const liveChildren = db ? tabLiveChildRows(db, pane.tab_id, Date.now()) : [];
+  const unreturnedChildren = liveChildren.filter(childAwaitingReturn).length;
   const own = cache.getStatus(pane.id, pane.unread === true);
   // ── AND THE CHAT'S OWN STATUS BAR SAYS IT TOO ──────────────────────────
   //
@@ -848,10 +850,14 @@ export function decoratePane(
   // was the only one that didn't — you would see `idle` in the chat you were
   // standing in while its own drawer listed five workers mid-brief.
   //
+  // Uses `childAwaitingReturn` rather than raw `liveChildren.length` so a
+  // crashed, pinned-after-retirement, delivered-held-open, or unarchived child
+  // does not pin the parent pane to `working` forever.
+  //
   // Only `idle` is lifted. A pane that is already working, blocked, ready or
   // dead is saying something more specific about ITSELF, and rollupStatus's
   // precedence is not this function's to re-decide.
-  const status: PaneStatus = own === 'idle' && liveChildren > 0 ? 'working' : own;
+  const status: PaneStatus = own === 'idle' && unreturnedChildren > 0 ? 'working' : own;
   return {
     ...pane,
     // WHOSE MACHINE, in words, and only when it is not this one. See
@@ -875,7 +881,7 @@ export function decoratePane(
     // field across a tab's panes (the tab and workspace rollups both go to the
     // cache and the clock index directly), so attributing them here cannot
     // double-count.
-    agents: cache.getSubagentCount(pane.id) + liveChildren,
+    agents: cache.getSubagentCount(pane.id) + liveChildren.length,
     app_urls: cache.getAppUrls(pane.id),
     // Why this pane has no pty, when something refused to make one. Decorated
     // HERE, with every other runtime field, precisely because clients coalesce
@@ -953,9 +959,12 @@ export function decorateTab(
    * what makes that map sufficient; the single-row path falls back to the
    * same two indexed reads `agents` already does.
    */
-  const childTabs = clocks
+  const childRows = clocks
     ? liveChildTabs(clocks.index, tab.id, clocks.now, clocks.childrenOf)
-    : tabLiveChildTabs(db, tab.id, Date.now());
+        .map((id) => clocks.index.get(id))
+        .filter((r): r is NonNullable<typeof r> => r !== undefined)
+    : tabLiveChildRows(db, tab.id, Date.now());
+  const childTabs = childRows.map((r) => r.id);
   const childWork: PaneStatus[] = [];
   // ONE query for every child, or none at all — not `listByTab` per child.
   // See PaneStore.byTabs: the list path has the workspace map already, and
@@ -963,7 +972,10 @@ export function decorateTab(
   // moves, which is the worst place to put a round trip per sub-chat.
   const childPanesByTab =
     panesByTabId ?? (childTabs.length ? new PaneStore(db).byTabs(childTabs) : null);
-  for (const childId of childTabs) {
+  let hasUnreturnedChild = false;
+  for (const child of childRows) {
+    const childId = child.id;
+    if (childAwaitingReturn(child)) hasUnreturnedChild = true;
     // …AND THE ONE THAT STOPPED TO ASK YOU SOMETHING. A worker ends its turn
     // with a question, so its pane is `ready` and nothing about its STATE
     // says it is stuck — the fact lives on the tab, as `spawn_report_state`.
@@ -993,8 +1005,7 @@ export function decorateTab(
     // for a human. The drawer still says `awaiting`, which stays true: it did
     // hand a decision back. What it no longer does is demand attention
     // forever for a job that landed.
-    const child = clocks?.index.get(childId);
-    if (child?.spawn_report_state === 'awaiting' && child.owes_report) childWork.push('blocked');
+    if (child.spawn_report_state === 'awaiting' && child.owes_report) childWork.push('blocked');
     const childPanes = childPanesByTab?.get(childId) ?? [];
     for (const p of childPanes) {
       const s = cache.getStatus(p.id, p.unread === true);
@@ -1034,9 +1045,11 @@ export function decorateTab(
   // (everywhere) busy when it itself is busy OR when any of its sub-chats have
   // not returned yet."
   //
-  // `liveChildTabs` is already exactly that set — a child drops out of it the
-  // moment its clock says `done`, which is delivery or retirement — so the
-  // floor is one line and costs nothing: the children were resolved above.
+  // Gated by `childAwaitingReturn` rather than raw `childTabs.length`: a child
+  // that already returned its report (crashed and exempt from HOLD_FLOOR_MS,
+  // pinned after retirement, held open after delivery, or unarchived without
+  // new work) stays in `liveChildTabs` so its row remains visible, and must
+  // not pin its parent to `working` forever.
   // `blocked` still outranks it, so a child that crashed or is waiting on you
   // keeps saying so.
   const ownStatus = rollupStatus([
@@ -1044,7 +1057,7 @@ export function decorateTab(
     ...(manualUnread ? (['ready'] as const) : []),
     ...childWork,
   ]);
-  if (childTabs.length) childWork.push('working');
+  if (hasUnreturnedChild) childWork.push('working');
   const status = rollupStatus([
     ...tabPanes.map((p) => cache.getStatus(p.id, p.unread === true)),
     ...(manualUnread ? (['ready'] as const) : []),
@@ -1245,12 +1258,12 @@ export function decorateWorkspace(
     // children spawned under them are exactly the work it cannot otherwise see.
     const live = liveChildCount(clocks.index, t.id, clocks.now, clocks.childrenOf);
     agents += live;
-    // …AND THEY MAKE IT BUSY, same rule as the tab row one function up: a
-    // sub-chat that has not reported is outstanding work. Counting them while
-    // publishing `idle` is the bug in two halves — the rail showed a number
-    // beside a workspace that claimed nothing was happening. The count is
-    // already in hand, so the status costs nothing.
-    if (live > 0) statuses.push('working');
+    // …AND UNRETURNED ONES MAKE IT BUSY, same rule as the tab row one function
+    // up: a sub-chat that has not reported is outstanding work, while a
+    // crashed/pinned/unarchived one that already returned must not pin the
+    // workspace to `working` forever.
+    if (unreturnedChildCount(clocks.index, t.id, clocks.now, clocks.childrenOf) > 0)
+      statuses.push('working');
   }
   for (const p of paneRows) {
     if (cache.getAttention(p.id)) attention = true;

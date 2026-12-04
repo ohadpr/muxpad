@@ -700,6 +700,25 @@ export async function maybeWriteSpawnReport(
       console.warn(
         `[spawn-report] tab ${tabId} (pane ${paneId}): no assistant output in readable tail and full transcript could not be read — refusing to accuse or guess`,
       );
+      // ── TWO ENDINGS, AND THE CASE DOES NOT SPLIT CLEANLY ──────────────
+      //
+      // Two reviews disagreed here in tests. `fallback([], true)` stamps the
+      // round `failed` with a null report, so the card is not silent;
+      // `fallback()` writes nothing, so SpawnReportWriter retries.
+      //
+      // Neither is right for both causes of `!complete`, and they are
+      // different causes:
+      //   · the host link dropped mid-read — a retry can fix it, and
+      //     `failed` is a false claim about a worker we could not reach;
+      //   · 4 MiB of tool output hides an answer in a LOCAL file — a retry
+      //     reads the same window and decides the same thing, so writing
+      //     nothing leaves the card permanently silent.
+      //
+      // Kept as the merged behaviour for now (attempted-and-lost, never the
+      // 'No output' accusation), which is the safe half of both. Splitting it
+      // needs the reader to say WHY it was incomplete, and that is a design
+      // decision with a user-visible ending — the owner's to make, not one to
+      // take at the end of a long session.
       return fallback([], true);
     }
     console.warn(

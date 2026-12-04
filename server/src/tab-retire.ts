@@ -288,6 +288,31 @@ function markParentUnread(deps: RetireDeps, tabId: string, reason: RetireReason)
   return true;
 }
 
+/** Announce a parent tab (and its panes) after one of its sub-chats retires or
+ *  revives so the parent's `status` and `agents` count update immediately on
+ *  the sidebar, favicon, and open TabView. */
+function notifyParent(
+  deps: Pick<RetireDeps, 'db' | 'cache' | 'events'>,
+  childTabId: string,
+  skipTabUpdated = false,
+): void {
+  const tabs = new TabStore(deps.db);
+  const parentId = tabs.clockRow(childTabId)?.spawned_by;
+  if (!parentId) return;
+  const parent = tabs.getById(parentId);
+  if (!parent) return;
+  if (!skipTabUpdated) {
+    deps.events.emit({ type: 'tab.updated', tab: decorateTab(deps.cache, deps.db, parent) });
+  }
+  for (const p of new PaneStore(deps.db).listByTab(parentId)) {
+    deps.events.emit({
+      type: 'pane.updated',
+      tab_id: parentId,
+      pane: decoratePane(deps.cache, p, deps.db),
+    });
+  }
+}
+
 export function retireChat(deps: RetireDeps, tabId: string, reason: RetireReason): boolean {
   const tabs = new TabStore(deps.db);
   // A deliberate archive supersedes a pin; automatic retirement never does.
@@ -311,6 +336,11 @@ export function retireChat(deps: RetireDeps, tabId: string, reason: RetireReason
   // this tab's and says nothing about it.
   const told = markParentUnread(deps, tabId, reason);
   if (!unpinned && !retired && !cleared && !closed && !told) return false;
+  // Even when `markParentUnread` did not emit (e.g. `reason === 'archived'` or
+  // the parent was already unread), retiring a child changes the parent's
+  // `status` (working → idle) and `agents` count, and the parent's pane status
+  // bar needs `pane.updated` too.
+  if (unpinned || retired || closed || told) notifyParent(deps, tabId, told);
   const fresh = tabs.getById(tabId);
   if (fresh)
     deps.events.emit({ type: 'tab.updated', tab: decorateTab(deps.cache, deps.db, fresh) });
@@ -508,11 +538,15 @@ export class ChatRetirer {
     if (row.retired_at === null) return false;
     if (!reviveChat(this.deps.db, pane.tab_id)) return false;
     const fresh = tabs.getById(pane.tab_id);
-    if (fresh)
+    if (fresh) {
+      // Emit parent before child — same order as `retireChat` so listeners
+      // checking the last `tab.updated` still see the revived child.
+      notifyParent(this.deps, pane.tab_id);
       this.deps.events.emit({
         type: 'tab.updated',
         tab: decorateTab(this.deps.cache, this.deps.db, fresh),
       });
+    }
     return true;
   }
 

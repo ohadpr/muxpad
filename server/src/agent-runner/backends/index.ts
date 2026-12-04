@@ -18,6 +18,18 @@
 import type { BackendId } from '../protocol.js';
 import type { AgentBackend, BackendOptions, RunnerHost } from './types.js';
 
+/** Wrap dynamic-import failures with the backend name so a missing SDK or broken
+ *  build surfaces a usable error in the pane and agent log rather than a bare
+ *  module-resolution stack trace, while keeping the original error as `cause`. */
+async function loadBackendModule<T>(id: BackendId, load: () => Promise<T>): Promise<T> {
+  try {
+    return await load();
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new Error(`failed to load "${id}" backend: ${detail}`, { cause: err });
+  }
+}
+
 export async function createBackend(
   id: BackendId,
   host: RunnerHost,
@@ -25,13 +37,24 @@ export async function createBackend(
 ): Promise<AgentBackend> {
   switch (id) {
     case 'claude':
-      return (await import('./claude.js')).createClaudeBackend(host, opts);
+      return (await loadBackendModule(id, () => import('./claude.js'))).createClaudeBackend(
+        host,
+        opts,
+      );
     case 'codex':
-      return (await import('./codex.js')).createCodexBackend(host, opts);
+      return (await loadBackendModule(id, () => import('./codex.js'))).createCodexBackend(
+        host,
+        opts,
+      );
     case 'cursor':
-      return (await import('./cursor.js')).createCursorBackend(host, opts);
+      return (await loadBackendModule(id, () => import('./cursor.js'))).createCursorBackend(
+        host,
+        opts,
+      );
     case 'antigravity':
-      return (await import('./antigravity.js')).createAntigravityBackend(host, opts);
+      return (
+        await loadBackendModule(id, () => import('./antigravity.js'))
+      ).createAntigravityBackend(host, opts);
     default:
       throw new Error(`unknown backend: ${id}`);
   }

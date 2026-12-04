@@ -282,15 +282,10 @@ function deliverSend(b: AgentBackend, text: string): void {
     });
 }
 
-// Awaited at top level: the backend module is loaded on demand (see
-// backends/index.ts), and nothing below runs until it exists.
-const backend: AgentBackend | null = pickMode
-  ? null
-  : await createBackend(requestedBackend, host, {
-      requestedSid,
-      requestedModel,
-      mode: requestedMode,
-    });
+// Loaded lazily inside `main()` (see backends/index.ts) so a failed dynamic
+// import lands in `main().catch()` — logging a readable `fatal:` line to the
+// terminal face and per-pane agent log rather than dying at top-level await.
+let backend: AgentBackend | null = null;
 
 function connect(): void {
   if (closed || !backend) return;
@@ -405,7 +400,7 @@ function connect(): void {
 }
 
 async function main(): Promise<void> {
-  if (pickMode || !backend) {
+  if (pickMode) {
     // No harness chosen yet. Stay alive (keep the pane's agent-runner process so
     // the supervisor's dead-runner sweep doesn't churn it) and start no session;
     // the chat face shows the harness picker. Picking rewrites startup_cmd and
@@ -420,6 +415,11 @@ async function main(): Promise<void> {
     await new Promise<void>(() => {});
     return;
   }
+  backend = await createBackend(requestedBackend, host, {
+    requestedSid,
+    requestedModel,
+    mode: requestedMode,
+  });
   connect();
   await backend.start();
 }

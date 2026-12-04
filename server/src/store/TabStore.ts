@@ -113,6 +113,8 @@ const CLOCK_COLUMNS = `tabs.id, tabs.spawned_by, tabs.pinned, tabs.clock_started
     EXISTS (SELECT 1 FROM panes p
              WHERE p.tab_id = tabs.id AND p.startup_cmd LIKE 'muxpad agent%') AS has_agent,
     EXISTS (SELECT 1 FROM spawn_rounds r
+             WHERE r.tab_id = tabs.id) AS has_rounds,
+    EXISTS (SELECT 1 FROM spawn_rounds r
              WHERE r.tab_id = tabs.id AND r.delivered_at IS NULL) AS owes_report`;
 
 interface RawClockRow {
@@ -124,6 +126,7 @@ interface RawClockRow {
   retired_reason: string | null;
   spawn_report_state: string | null;
   has_agent: number;
+  has_rounds: number;
   owes_report: number;
 }
 
@@ -135,6 +138,7 @@ function toClockRow(r: RawClockRow): TabClockRow {
     clock_started_at: r.clock_started_at,
     retired_at: r.retired_at,
     spawn_report_state: r.spawn_report_state,
+    has_rounds: r.has_rounds === 1,
     owes_report: r.owes_report === 1,
     // Anything unrecognised reads as a hand archive: it is the conservative
     // one (it claims only that a person did this), and the alternative would
@@ -188,6 +192,12 @@ export interface TabClockRow {
    * its one reader in ptyd-cache: a worker that handed a decision back and has
    * since had its report delivered to its parent is not waiting on anybody.
    */
+  /** Whether this chat has EVER opened a spawn round. Together with
+   *  `owes_report`, distinguishes a freshly spawned worker awaiting its first
+   *  message (0 rounds → still unreturned) from one whose rounds have all
+   *  delivered/abandoned and was later unarchived or held open (≥1 rounds,
+   *  `!owes_report` → already returned). */
+  has_rounds: boolean;
   owes_report: boolean;
   /**
    * Is there an AGENT in this tab — something a message could be sent to?
@@ -789,23 +799,30 @@ export class TabStore {
           .all() as { tab_id: string }[]
       ).map((r) => r.tab_id),
     );
-    const owingTabs = new Set(
-      (
-        this.db
-          .prepare('SELECT DISTINCT tab_id FROM spawn_rounds WHERE delivered_at IS NULL')
-          .all() as { tab_id: string }[]
-      ).map((r) => r.tab_id),
-    );
+    const roundRows = this.db
+      .prepare(
+        `SELECT tab_id, MAX(CASE WHEN delivered_at IS NULL THEN 1 ELSE 0 END) AS owes
+           FROM spawn_rounds
+          GROUP BY tab_id`,
+      )
+      .all() as { tab_id: string; owes: number }[];
+    const roundTabs = new Set<string>();
+    const owingTabs = new Set<string>();
+    for (const r of roundRows) {
+      roundTabs.add(r.tab_id);
+      if (r.owes === 1) owingTabs.add(r.tab_id);
+    }
     const rows = this.db
       .prepare(
         `SELECT id, spawned_by, pinned, clock_started_at, retired_at, retired_reason, spawn_report_state
            FROM tabs`,
       )
-      .all() as Omit<RawClockRow, 'has_agent' | 'owes_report'>[];
+      .all() as Omit<RawClockRow, 'has_agent' | 'has_rounds' | 'owes_report'>[];
     return rows.map((r) =>
       toClockRow({
         ...r,
         has_agent: agentTabs.has(r.id) ? 1 : 0,
+        has_rounds: roundTabs.has(r.id) ? 1 : 0,
         owes_report: owingTabs.has(r.id) ? 1 : 0,
       }),
     );
