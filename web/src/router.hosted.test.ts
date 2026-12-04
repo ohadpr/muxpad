@@ -59,3 +59,27 @@ it("keeps an app's own full-screen route, which the rename does not touch", () =
   expect(m?.routeId).toBe('/_app/hosted/a/$slug');
   expect(m?.params).toMatchObject({ slug: 'notes' });
 });
+
+it('code-splits secondary page routes out of the initial entry module', () => {
+  // Secondary surfaces (/doc, /artifacts, /apps, /cards, /activity, /unread,
+  // /p/$paneId) must use lazyRouteComponent so they don't bloat the main
+  // bundle parsed before first paint of a chat.
+  const lazyIds = [
+    '/doc',
+    '/p/$paneId',
+    '/_app/artifacts',
+    '/_app/apps',
+    '/_app/hosted/a/$slug',
+    '/_app/cards',
+    '/_app/activity',
+    '/_app/unread',
+  ] as const;
+  for (const id of lazyIds) {
+    const route = router.routesById[id as keyof typeof router.routesById] as {
+      options?: { component?: { preload?: unknown } };
+    };
+    expect(route.options?.component?.preload, `${id} should be lazyRouteComponent`).toBeTypeOf(
+      'function',
+    );
+  }
+});

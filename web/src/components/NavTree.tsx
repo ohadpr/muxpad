@@ -1,6 +1,6 @@
 import { type PaneStatus, type Tab, type Workspace, fallbackTabIcon } from '@muxpad/shared';
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
-import { Fragment, Suspense, lazy, useEffect, useRef, useState } from 'react';
+import { Fragment, Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from '../api';
 import { HOUSE_CHAT_CREATE } from '../lib/agent-backend';
@@ -357,9 +357,11 @@ function SidebarTree({
   // railViewFor. Without that the rail marked one entry current and showed
   // another entry's list beside it.
   const view = railViewFor(pathname, useRailView());
-  // Activity reads the live corpus; Unread reads the inbox (lib/unread-tabs),
-  // which still holds finished chats nobody has looked at.
-  const corpus = useChatCorpus();
+  // Activity reads the live corpus, mounted lazily only while `view === 'activity'`
+  // (see RailActivityList below) so the default Home rail neither fires an eager
+  // `/api/tabs/all` before first paint nor re-renders on every corpus publish.
+  // Unread reads the inbox (lib/unread-tabs), which still holds finished chats
+  // nobody has looked at.
   // The chat you are on — resolved from its workspace's own list, so a
   // finished one is found too — stays in the Unread list while you read it.
   const unread = useRailUnreadRows(activeWorkspaceSlug, activeTabSlug);
@@ -461,26 +463,34 @@ function SidebarTree({
             />
           </div>
         )}
-        {view === 'activity' && (
-          <div className="rail-view-list">
-            <PreviewList
-              rows={activityChats(corpus)}
-              active={true}
-              explainAbsent={true}
-              activeTabId={activeTabId}
-              empty={
-                <div className="mcl-empty">
-                  <p className="mcl-empty-title">Nothing recent</p>
-                  <p className="mcl-empty-sub">Chats you open show up here.</p>
-                </div>
-              }
-            />
-          </div>
-        )}
+        {view === 'activity' && <RailActivityList activeTabId={activeTabId} />}
         {/* No Artifacts / Apps foot on the desktop: they are entries of the
             destination rail now. The phone's sheet keeps its own. */}
       </div>
     </nav>
+  );
+}
+
+/** Mounted only when the rail is showing Activity, keeping `/api/tabs/all`
+ *  off the Home view's cold-boot path and isolating corpus updates here. */
+function RailActivityList({ activeTabId }: { activeTabId: string | null }) {
+  const corpus = useChatCorpus();
+  const rows = useMemo(() => activityChats(corpus), [corpus]);
+  return (
+    <div className="rail-view-list">
+      <PreviewList
+        rows={rows}
+        active={true}
+        explainAbsent={true}
+        activeTabId={activeTabId}
+        empty={
+          <div className="mcl-empty">
+            <p className="mcl-empty-title">Nothing recent</p>
+            <p className="mcl-empty-sub">Chats you open show up here.</p>
+          </div>
+        }
+      />
+    </div>
   );
 }
 
@@ -1512,7 +1522,7 @@ export function TabList({
   // A flat line per chat is a statement about the ROW's density — no headline,
   // no pane count, no tint — and it survives intact: a child is still one
   // line, it just knows whose line it is under.
-  const grouped = groupChats(tabs);
+  const grouped = useMemo(() => groupChats(tabs), [tabs]);
   const liveGroups = grouped.live;
   const doneGroups = grouped.done;
   // COLLAPSED by default. A chat crossing into done should be something you
@@ -1544,8 +1554,9 @@ export function TabList({
   // Reorder claims only the EDGE bands of a row; the middle band belonged to
   // merge-into, which is gone, so the whole row is a target — which is also
   // what it looks like.
+  const tabIds = useMemo(() => tabs.map((t) => t.id), [tabs]);
   const tabDnd = useListReorder(
-    tabs.map((t) => t.id),
+    tabIds,
     (_ids, draggedId, targetId) => {
       const next = orderAfterDrop(tabs, draggedId, targetId);
       if (!next) return; // a drop across a block boundary, or a stale id
@@ -1936,15 +1947,44 @@ export function groupChats(tabs: Tab[]): {
    * This should be impossible; a function that decides whether a row renders at
    * all is not the place to find out that it wasn't.
    */
+  const rootCache = new Map<string, Tab>();
   const rootOf = (t: Tab): Tab => {
-    let cur = t;
-    const seen = new Set<string>([t.id]);
+    const cached = rootCache.get(t.id);
+    if (cached) return cached;
+    const firstParentId = t.spawned_by ?? null;
+    if (firstParentId === null || firstParentId === t.id) {
+      rootCache.set(t.id, t);
+      return t;
+    }
+    const firstParent = byId.get(firstParentId);
+    if (!firstParent) {
+      rootCache.set(t.id, t);
+      return t;
+    }
+    // Common case (1-hop worker under a top-level parent): avoid allocating a Set.
+    if (!firstParent.spawned_by) {
+      rootCache.set(t.id, firstParent);
+      return firstParent;
+    }
+    let cur = firstParent;
+    const seen = new Set<string>([t.id, firstParent.id]);
     for (;;) {
       const parentId = cur.spawned_by ?? null;
-      if (parentId === null || parentId === cur.id) return cur;
+      if (parentId === null || parentId === cur.id) {
+        rootCache.set(t.id, cur);
+        return cur;
+      }
       if (seen.has(parentId)) return t;
+      const hit = rootCache.get(parentId);
+      if (hit) {
+        rootCache.set(t.id, hit);
+        return hit;
+      }
       const parent = byId.get(parentId);
-      if (!parent) return cur; // a dangling `spawned_by` promotes — see below
+      if (!parent) {
+        rootCache.set(t.id, cur);
+        return cur; // a dangling `spawned_by` promotes — see below
+      }
       seen.add(parentId);
       cur = parent;
     }

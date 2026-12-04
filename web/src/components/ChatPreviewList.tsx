@@ -292,7 +292,10 @@ export function ChatRow({
   swipe?: boolean;
 }) {
   const now = Date.now();
-  const second = previewLine(preview, tab.headline, explainAbsent);
+  const second = useMemo(
+    () => previewLine(preview, tab.headline, explainAbsent),
+    [preview, tab.headline, explainAbsent],
+  );
   const status = tab.status ?? 'idle';
   const row = (
     <Link
