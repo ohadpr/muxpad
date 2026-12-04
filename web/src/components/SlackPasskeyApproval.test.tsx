@@ -104,7 +104,7 @@ it('opens automatically only when mounted by active pane, discloses exact payloa
   expect(host.textContent).toContain('exact');
   expect(host.querySelector('img')).toBeNull();
   expect(passkeyCeremony).not.toHaveBeenCalled();
-  await click('Approve');
+  await click('Approve with passkey');
   expect(passkeyCeremony).toHaveBeenCalledTimes(1);
   expect(passkeyAPI).toHaveBeenCalledWith('options', {
     id: request.id,
@@ -137,7 +137,7 @@ it('timed selection visibly discloses ALL agents/read/search/send/delete and bin
         ? result
         : { pane: 'pane-a', requests: [next], more: false, status: modeStatus },
   );
-  await click('Approve');
+  await click('Approve with passkey');
   expect(passkeyAPI).toHaveBeenCalledWith(
     'options',
     expect.objectContaining({ duration: '1h', scope: 'slack-team-all-v2' }),
@@ -153,7 +153,7 @@ it.each([
 ])('confirmed terminal outcome closes and never retries: %j', async (outcome) => {
   result = { ...result, ...outcome };
   await render();
-  await click('Approve');
+  await click('Approve with passkey');
   expect(host.querySelector('dialog')!.open).toBe(false);
   await act(async () => {
     await vi.advanceTimersByTimeAsync(4000);
@@ -184,7 +184,7 @@ it.each([{ state: 'failed' }, { state: 'expired' }])(
   async (outcome) => {
     result = { ...result, ...outcome };
     await render();
-    await click('Approve');
+    await click('Approve with passkey');
     expect(host.querySelector('output.slack-passkey-inline')?.textContent ?? '').toBe('');
   },
 );
@@ -195,7 +195,7 @@ it('says nothing for a duration that did not take either — the card carries it
   // again" — see detailFor in server/src/slack-actions.ts.
   result = { ...result, state: 'complete', grantWarning: 'expired owner' };
   await render();
-  await click('Approve');
+  await click('Approve with passkey');
   expect(host.querySelector('output.slack-passkey-inline')?.textContent ?? '').toBe('');
 });
 it('mismatched outcome is shown in the dialog and never resubmits a decision', async () => {
@@ -205,7 +205,7 @@ it('mismatched outcome is shown in the dialog and never resubmits a decision', a
     return api(path, body);
   });
   await render();
-  await click('Approve');
+  await click('Approve with passkey');
   expect(host.querySelector('dialog')!.open).toBe(true);
   expect(host.querySelector('dialog')!.textContent).toContain('Mismatched decision');
   await act(async () => {
@@ -223,7 +223,7 @@ it('confirmed terminal result closes even when subsequent pending refresh fails'
     return value;
   });
   await render();
-  await click('Approve');
+  await click('Approve with passkey');
   expect(host.querySelector('dialog')!.open).toBe(false);
   expect(host.textContent).not.toContain('network');
 });
@@ -256,7 +256,7 @@ it('unmount while browser prompt waits cannot submit a late decision', async () 
       }),
   );
   await render();
-  await click('Approve');
+  await click('Approve with passkey');
   await act(async () => root.render(<div />));
   release({
     id: 'signed',
@@ -297,7 +297,7 @@ it('an uncertain decision is shown in the dialog, closes without a bar, and is n
     return api(path, body);
   });
   await render();
-  await click('Approve');
+  await click('Approve with passkey');
   // Signing closed the dialog; the failure brings it back to say so.
   expect(host.querySelector('dialog')!.open).toBe(true);
   expect(host.querySelector('dialog')!.textContent).toContain('Connection lost');
@@ -372,7 +372,7 @@ it('discards an older poll throughout timed options and signing without changing
     select.dispatchEvent(new Event('change', { bubbles: true }));
     await vi.advanceTimersByTimeAsync(2000);
   });
-  await click('Approve');
+  await click('Approve with passkey');
   await act(async () =>
     releasePoll({
       pane: 'pane-a',
@@ -417,9 +417,12 @@ it('leads with the ask and shows the whole payload without a disclosure', async 
   // line, where it was one fact too many for a 0.75rem row.
   expect(rest).toEqual(['channel', 'metadata', 'workspace']);
   expect(host.querySelector('.slack-passkey-rest')!.textContent).toContain('"keep":"exact"');
+  // The ask names the SECOND STEP. "i click approve i think i'm done and then
+  // the passkey thing opens, it's a bit disorienting" — so the button says
+  // what pressing it starts, and this pins that it keeps saying so.
   expect([...host.querySelectorAll('dialog button')].map((b) => b.textContent)).toEqual([
     'Deny',
-    'Approve',
+    'Approve with passkey',
   ]);
   expect(host.textContent).not.toContain('Choose 1Password');
 });
@@ -446,6 +449,62 @@ it('puts the mark that says what is read beside the verb, and the Slack workspac
   expect(host.querySelector('.slack-passkey-head')!.innerHTML).not.toContain('36c5f0');
 });
 
+/**
+ * ── THE GAP BETWEEN APPROVE AND THE PASSKEY PROMPT ──────────────────────
+ *
+ * "i click approve i think i'm done and then the passkey thing opens its a
+ * bit disorienting."
+ *
+ * The dialog closing BEFORE the ceremony is not the bug and must not be
+ * undone: an extension password manager draws as ordinary DOM, lands under
+ * the dialog's backdrop and cannot be clicked ("the 1password one somehow
+ * pops up before the modal and shows underneath the darkened view area so i
+ * can't click it"). What was missing is that the screen said nothing in
+ * between, so Approve looked like the end rather than the middle.
+ *
+ * Both halves are pinned here, including the one that must NOT change.
+ */
+it('says a passkey is coming, and holds a line while it is waited for', async () => {
+  let release!: (value: unknown) => void;
+  vi.mocked(passkeyCeremony).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        release = resolve;
+      }) as never,
+  );
+  await render();
+  await click('Approve with passkey');
+  // THE CONSTRAINT THAT MUST SURVIVE: the top layer is vacated for the
+  // platform sheet and whatever the password manager wants to draw.
+  expect(host.querySelector('dialog')!.open).toBe(false);
+  // …and the screen is not silent while that happens.
+  const strip = host.querySelector('.slack-passkey-inline');
+  expect(strip).not.toBeNull();
+  expect(strip?.textContent).toContain('passkey');
+  // It promises nothing: closing is never evidence of approval.
+  expect(strip?.textContent).toContain('nothing is approved');
+  await act(async () => {
+    release({ id: 'cred', response: {} });
+  });
+  // The line is about the PASSKEY, and the passkey is done — what follows is
+  // the signed submission, which the test below pins as unadorned.
+  expect(host.querySelector('.slack-passkey-inline')?.textContent ?? '').not.toContain(
+    'Waiting for your passkey',
+  );
+});
+
+it('says nothing extra when a passkey is CANCELLED — the dialog comes back instead', async () => {
+  vi.mocked(passkeyCeremony).mockRejectedValueOnce(
+    Object.assign(Error('cancelled'), { name: 'NotAllowedError' }),
+  );
+  await render();
+  await click('Approve with passkey');
+  expect(host.querySelector('dialog')!.open).toBe(true);
+  expect(host.querySelector('.slack-passkey-inline')?.textContent ?? '').not.toContain(
+    'Waiting for your passkey',
+  );
+});
+
 it('closes immediately after passkey returns while single signed submission is still pending', async () => {
   const api = vi.mocked(passkeyAPI).getMockImplementation()!;
   let finish!: (value: Record<string, unknown>) => void;
@@ -457,7 +516,7 @@ it('closes immediately after passkey returns while single signed submission is s
     return api(path, body);
   });
   await render();
-  await click('Approve');
+  await click('Approve with passkey');
   expect(host.querySelector('dialog')!.open).toBe(false);
   // Nothing pinned above the composer while it finishes.
   expect(host.querySelector('.slack-passkey-inline')).toBeNull();
@@ -476,7 +535,7 @@ it('uncertain submission after passkey reopens the dialog with the error and nev
     return api(path, body);
   });
   await render();
-  await click('Approve');
+  await click('Approve with passkey');
   expect(host.querySelector('.slack-passkey-inline')).toBeNull();
   expect(host.querySelector('dialog')!.textContent).toContain('Approval submission unavailable');
   await act(async () => {
@@ -497,7 +556,7 @@ it('offers same-chat secure navigation for an HTTP origin error without signing 
     select.value = 'until-revoked';
     select.dispatchEvent(new Event('change', { bubbles: true }));
   });
-  await click('Approve');
+  await click('Approve with passkey');
   // Same chat — and the duration the owner picked rides along, keyed to
   // this request, so the reload does not drop it back to "This request".
   const href = new URL(host.querySelector('a')!.getAttribute('href')!);
@@ -541,7 +600,7 @@ it('Settings diagnostic uses its own pending scope and the same signed, auto-clo
   );
   expect(host.querySelector('dialog')?.open).toBe(true);
   expect(passkeyCeremony).not.toHaveBeenCalled();
-  await click('Approve');
+  await click('Approve with passkey');
   expect(host.querySelector('dialog')?.open).toBe(false);
   expect(passkeyCeremony).toHaveBeenCalledWith(
     expect.anything(),
@@ -645,7 +704,7 @@ it('lets a stuck approval be put down, and does not put it straight back', async
     }),
   );
   await render();
-  await click('Approve');
+  await click('Approve with passkey');
   expect(host.querySelector('dialog')!.open).toBe(true);
   // The implementer-facing WebAuthn string never reaches the person.
   expect(host.querySelector('dialog')!.textContent).not.toContain('w3.org');
@@ -665,7 +724,7 @@ it('dismissing decides nothing — no decision is ever sent', async () => {
     Object.assign(Error('cancelled'), { name: 'NotAllowedError' }),
   );
   await render();
-  await click('Approve');
+  await click('Approve with passkey');
   const before = vi.mocked(passkeyAPI).mock.calls.filter(([p]) => p === 'decision').length;
   await click('Close');
   await act(async () => {
@@ -717,7 +776,7 @@ it('the guard is in `decide` too, not only on the button', () => {
 
 it('a LIVE request is untouched — the guard is about expiry, not about writes', async () => {
   await render();
-  await click('Approve');
+  await click('Approve with passkey');
   expect(vi.mocked(passkeyCeremony)).toHaveBeenCalled();
 });
 
@@ -835,7 +894,7 @@ it('is closed BEFORE the native ceremony, not after it', async () => {
     return { id: 'cred' } as never;
   });
   await render();
-  await click('Approve');
+  await click('Approve with passkey');
   expect(openDuringCeremony, 'the picker would be under the backdrop').toBe(false);
 });
 
@@ -844,7 +903,7 @@ it('brings the card back when an APPROVAL ceremony is cancelled', async () => {
   // the dialog stayed open through the ceremony, so a cancel left it there.
   vi.mocked(passkeyCeremony).mockRejectedValue(new Error('Confirmation cancelled'));
   await render();
-  await click('Approve');
+  await click('Approve with passkey');
   await act(async () => {
     await vi.advanceTimersByTimeAsync(10);
   });

@@ -156,6 +156,25 @@ export function SlackPasskeyApproval({
   durationRef.current = duration;
   const [busy, setBusy] = useState(false);
   const [dismissed, setDismissed] = useState(false);
+  /**
+   * ── THE GAP BETWEEN APPROVE AND THE PASSKEY PROMPT ──────────────────────
+   *
+   * Reported as: "i click approve i think i'm done and then the passkey thing
+   * opens, it's a bit disorienting."
+   *
+   * The dialog closing first is NOT the bug and must not be undone — see the
+   * note on the close below: an extension password manager draws as ordinary
+   * DOM, lands under the dialog's backdrop and cannot be clicked. What was
+   * missing is that between the dialog going and the platform sheet arriving
+   * the screen said NOTHING, so Approve looked like the end of the
+   * transaction rather than the middle of it.
+   *
+   * Two halves: the button now says what pressing it starts, and this holds a
+   * line on screen while the ceremony runs. It renders as the same inline
+   * strip the outcome uses — deliberately NOT a dialog, because a second top
+   * layer is the thing that hid the password manager in the first place.
+   */
+  const [awaitingPasskey, setAwaitingPasskey] = useState(false);
   const [error, setError] = useState('');
   const [secureURL, setSecureURL] = useState('');
   const [outcome, setOutcome] = useState('');
@@ -365,6 +384,7 @@ export function SlackPasskeyApproval({
        * the strength of the signed response alone.
        */
       dialog.current?.close();
+      if (decision === 'approve') setAwaitingPasskey(true);
       let response: Awaited<ReturnType<typeof passkeyCeremony>>;
       try {
         response = await passkeyCeremony(ceremony, false, {
@@ -379,6 +399,7 @@ export function SlackPasskeyApproval({
           scope: chosen === 'once' ? null : (request.timedScope ?? 'slack-team-all-v2'),
         });
       } catch (e) {
+        setAwaitingPasskey(false);
         // Cancelled, or no passkey offered.
         //
         // APPROVE brings the card back, because before this change the dialog
@@ -394,6 +415,12 @@ export function SlackPasskeyApproval({
           dialog.current?.showModal();
         throw e;
       }
+      // THE WAIT IS OVER THE MOMENT THE CEREMONY RETURNS, not when the
+      // decision lands. The line says "waiting for your passkey"; the passkey
+      // is done. What follows is the signed submission, and a test pins that
+      // nothing stays pinned above the composer while THAT finishes — rightly,
+      // because a strip that outlives its own sentence is just furniture.
+      setAwaitingPasskey(false);
       if (!intentLive()) return;
       // The native confirmation is finished. Return to chat while the single
       // signed submission completes; closing is never evidence of approval.
@@ -480,6 +507,10 @@ export function SlackPasskeyApproval({
         busyRef.current = false;
         setBusy(false);
       }
+      // Unconditionally, unlike the two above: a superseded generation must
+      // not leave a "waiting for your passkey" line on screen for a ceremony
+      // nobody is in any more.
+      setAwaitingPasskey(false);
     }
   };
   /** One description of the live request — heading, qualifier, the field the
@@ -503,6 +534,12 @@ export function SlackPasskeyApproval({
   };
   return (
     <>
+      {awaitingPasskey && !outcome && (
+        <output className="slack-passkey-inline">
+          <span aria-hidden="true">🔑</span>
+          <span>Waiting for your passkey… nothing is approved until you confirm.</span>
+        </output>
+      )}
       {outcome && (
         <output className="slack-passkey-inline">
           {/* NO SLACK MARK ON A NON-SLACK RESULT. A Slack logo over "request
@@ -709,7 +746,7 @@ export function SlackPasskeyApproval({
                 disabled={busy || expired}
                 onClick={() => void decide('approve')}
               >
-                {busy ? 'Confirming…' : expired ? 'Expired' : 'Approve'}
+                {busy ? 'Confirming…' : expired ? 'Expired' : 'Approve with passkey'}
               </button>
             </div>
             {error && (
