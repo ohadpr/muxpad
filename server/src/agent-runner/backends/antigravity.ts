@@ -556,7 +556,14 @@ export function createAntigravityBackend(
       child = proc;
       let buf = '';
       const decoder = new StringDecoder('utf8');
+      /** Everything below ignores a child that has been SUPERSEDED by the
+       *  fresh-start respawn: `child` is reassigned the moment that happens,
+       *  so identity is the test. Without it the old process's `close` lands
+       *  after the new one has started and finishes the turn out from under
+       *  it. */
+      const mine = () => child === proc;
       proc.stdout?.on('data', (d: Buffer) => {
+        if (!mine()) return;
         armStallWatch();
         buf += decoder.write(d);
         let nl: number;
@@ -573,17 +580,46 @@ export function createAntigravityBackend(
           }
           if (obj.event === 'init') gotInit = true;
           if (finished) continue;
+          // ── A CONVERSATION THAT IS GONE ANSWERS WITH A `result` ────────
+          //
+          // Measured against agy 1.5.23: `--conversation <unknown-uuid>`
+          // emits NO init and one `result` with status ERROR,
+          // `conversation "…" not found`, and exits 0.
+          //
+          // The close-handler fallback below cannot catch that, because by
+          // then the result has already ended the turn — so a pane whose
+          // conversation agy has pruned would fail EVERY turn, forever, with
+          // nothing to recover it. The same aged-out-session case cursor
+          // handles, arriving by a different door.
+          //
+          // `!gotInit` is the test rather than the message: "the session
+          // never started" is the fact, and it does not depend on wording
+          // that is not a contract.
+          if (obj.event === 'result' && !gotInit && useResume && !triedFresh) {
+            triedFresh = true;
+            sessionRef = null;
+            log(dim('that conversation is gone — starting a fresh one'));
+            try {
+              proc.kill('SIGTERM');
+            } catch {
+              // already gone
+            }
+            spawnAgy(false);
+            return;
+          }
           handleEvent(obj);
           if (obj.event === 'result') finished = true;
         }
       });
       proc.stderr?.on('data', (d: Buffer) => {
+        if (!mine()) return;
         const s = d.toString().trim();
         if (!s) return;
         stderrTail = s.slice(-300);
         log(dim(s.length > 300 ? `${s.slice(0, 300)}…` : s));
       });
       proc.on('error', (e) => {
+        if (!mine()) return;
         log(dim(`agy spawn error: ${e.message}`));
         if (!finished) {
           finished = true;
@@ -591,6 +627,7 @@ export function createAntigravityBackend(
         }
       });
       proc.on('close', (code) => {
+        if (!mine()) return;
         if (interrupted || closed) {
           if (turnActive) finishTurn(true);
           return;

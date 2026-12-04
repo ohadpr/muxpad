@@ -470,3 +470,215 @@ describe('parseAgyModels, against what agy actually prints', () => {
     expect(defaultModel).toBeNull();
   });
 });
+
+/**
+ * ── A CONVERSATION agy HAS PRUNED MUST NOT STRAND THE PANE ──────────────
+ *
+ * Measured against agy 1.5.23: `--conversation <unknown-uuid>` emits NO
+ * `init` and one `result` with status ERROR and
+ * `conversation "…" not found`, then exits 0.
+ *
+ * The close-handler fallback cannot catch that — the result has already
+ * ended the turn — so without this a pane whose conversation was pruned
+ * fails EVERY turn, forever, with nothing able to recover it. The same
+ * aged-out-session case the cursor backend handles, arriving by a different
+ * door.
+ */
+describe('a resume into a conversation that is gone', () => {
+  let dataDir: string;
+  let prev: string | undefined;
+  beforeEach(() => {
+    dataDir = mkdtempSync(join(tmpdir(), 'agy-gone-'));
+    prev = process.env.MUXPAD_DATA_DIR;
+    process.env.MUXPAD_DATA_DIR = dataDir;
+  });
+  afterEach(() => {
+    // biome-ignore lint/performance/noDelete: restoring an env var
+    if (prev === undefined) delete process.env.MUXPAD_DATA_DIR;
+    else process.env.MUXPAD_DATA_DIR = prev;
+    rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  async function bootResuming(sid: string) {
+    const { host, frames, logs } = makeHost();
+    const { spawn, calls } = fakeSpawner();
+    const b = createAntigravityBackend(
+      host,
+      { requestedSid: sid, requestedModel: null, mode: 'agent' },
+      { spawn, listModels: noModels, bin: 'agy' },
+    );
+    b.start();
+    await tick();
+    calls[0]?.child.emit('close', 0);
+    await tick();
+    return { b, frames, logs, calls };
+  }
+
+  it('starts a fresh one instead of failing the turn', async () => {
+    const { b, frames, calls } = await bootResuming('dead-conversation');
+    b.send('hello');
+    await tick();
+    expect(calls[1]?.args).toContain('--conversation');
+    // The verbatim shape agy answers with.
+    line(calls[1]!.child, {
+      event: 'result',
+      result: {
+        conversation_id: 'dead-conversation',
+        status: 'ERROR',
+        response: '',
+        error: 'conversation "dead-conversation" not found',
+      },
+    });
+    await tick();
+    // A SECOND spawn, with no --conversation, carrying the same prompt.
+    expect(calls).toHaveLength(3);
+    expect(calls[2]?.args).not.toContain('--conversation');
+    expect(calls[2]?.args[calls[2]!.args.length - 1]).toContain('hello');
+    // And the turn has NOT been reported as failed in the meantime.
+    expect(frames.filter((f) => f.t === 'turn-done')).toHaveLength(0);
+  });
+
+  it('the superseded child’s close does not end the new turn', async () => {
+    // The old process exits after being killed, and its `close` lands after
+    // the replacement has started. Without an identity check it finishes the
+    // turn out from under the spawn that is actually running.
+    const { b, frames, calls } = await bootResuming('dead-conversation');
+    b.send('hello');
+    await tick();
+    line(calls[1]!.child, {
+      event: 'result',
+      result: { status: 'ERROR', error: 'conversation "x" not found' },
+    });
+    await tick();
+    calls[1]?.child.emit('close', 0); // the superseded one, late
+    await tick();
+    expect(frames.filter((f) => f.t === 'turn-done')).toHaveLength(0);
+    // …and the live one still finishes the turn normally.
+    line(calls[2]!.child, { event: 'init', conversation_id: 'fresh-1', init: {} });
+    line(calls[2]!.child, { event: 'result', result: { status: 'SUCCESS', response: 'hi' } });
+    await tick();
+    const done = frames.filter((f) => f.t === 'turn-done');
+    expect(done).toHaveLength(1);
+    expect((done[0] as { ok: boolean }).ok).toBe(true);
+  });
+
+  it('gives up after ONE retry, and the second failure reaches the user', async () => {
+    const { b, frames, calls } = await bootResuming('dead-conversation');
+    b.send('hello');
+    await tick();
+    line(calls[1]!.child, {
+      event: 'result',
+      result: { status: 'ERROR', error: 'conversation "x" not found' },
+    });
+    await tick();
+    // The fresh one fails too. That is a real error, not a stale id, so it
+    // must END the turn rather than respawn again — a retry loop here would
+    // spend the user's quota on a wall.
+    line(calls[2]!.child, { event: 'result', result: { status: 'ERROR', error: 'quota' } });
+    await tick();
+    expect(calls).toHaveLength(3);
+    const done = frames.filter((f) => f.t === 'turn-done');
+    expect(done).toHaveLength(1);
+    expect(done[0]).toMatchObject({ ok: false, error: 'quota' });
+  });
+});
+
+/**
+ * ── THE RULES HAVE TO ACTUALLY ARRIVE ───────────────────────────────────
+ *
+ * This is the invariant with a body count. A four-day-old codex pane was
+ * measured at 2,392 turns and 6.5 MB of transcript containing ZERO
+ * occurrences of the instruction block, because "a resume already carries it
+ * in-thread" is true on day one and false forever after. That pane then DM'd
+ * a colleague on Slack as a bot, unapproved, with a token it read off disk —
+ * three things the instructions forbid in as many words.
+ *
+ * Antigravity is the third backend with no system prompt, so it inherits the
+ * same arrangement and the same way of getting it wrong. These assert the
+ * arrangement from OUTSIDE: what is in the argv agy is handed.
+ */
+describe('muxpad’s instructions reach agy', () => {
+  let dataDir: string;
+  let prev: string | undefined;
+  beforeEach(() => {
+    dataDir = mkdtempSync(join(tmpdir(), 'agy-rules-'));
+    prev = process.env.MUXPAD_DATA_DIR;
+    process.env.MUXPAD_DATA_DIR = dataDir;
+  });
+  afterEach(() => {
+    // biome-ignore lint/performance/noDelete: restoring an env var
+    if (prev === undefined) delete process.env.MUXPAD_DATA_DIR;
+    else process.env.MUXPAD_DATA_DIR = prev;
+    rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  const promptOf = (args: string[]) => {
+    const last = args[args.length - 1] ?? '';
+    return last.startsWith('-p=') ? last.slice(3) : last;
+  };
+
+  async function boot() {
+    const { host, frames } = makeHost();
+    const { spawn, calls } = fakeSpawner();
+    const b = createAntigravityBackend(
+      host,
+      { requestedSid: null, requestedModel: null, mode: 'agent' },
+      { spawn, listModels: noModels, bin: 'agy' },
+    );
+    b.start();
+    await tick();
+    calls[0]?.child.emit('close', 0);
+    await tick();
+    return { b, frames, calls };
+  }
+
+  it('wraps them in the delimiter, on the very first turn', async () => {
+    const { b, calls } = await boot();
+    b.send('do a thing');
+    await tick();
+    const p = promptOf(calls[1]?.args ?? []);
+    expect(p).toContain('<muxpad-instructions>');
+    expect(p).toContain('</muxpad-instructions>');
+    // The user's own words survive, after the block rather than inside it.
+    expect(p.endsWith('do a thing')).toBe(true);
+  });
+
+  it('keeps sending the standing rules on EVERY turn after it', async () => {
+    const { b, calls } = await boot();
+    b.send('one');
+    await tick();
+    const c = calls[1]!.child;
+    line(c, { event: 'init', conversation_id: 'c-rules', init: {} });
+    line(c, { event: 'result', result: { status: 'SUCCESS', response: 'ok' } });
+    await tick();
+    b.send('two');
+    await tick();
+    const p = promptOf(calls[2]?.args ?? []);
+    // Still wrapped, still present — this is the half codex lost.
+    expect(p).toContain('<muxpad-instructions>');
+    expect(p).toContain("muxpad's standing rules");
+    expect(p.endsWith('two')).toBe(true);
+  });
+
+  it('a resumed RUNNER gets the whole document back on its first turn', async () => {
+    // Keyed on the process, not the session: a long conversation may have
+    // compacted the document away, and a pane start is the cheap observable
+    // edge at which to put it back.
+    const { host } = makeHost();
+    const { spawn, calls } = fakeSpawner();
+    const b = createAntigravityBackend(
+      host,
+      { requestedSid: 'existing-conv', requestedModel: null, mode: 'agent' },
+      { spawn, listModels: noModels, bin: 'agy' },
+    );
+    b.start();
+    await tick();
+    calls[0]?.child.emit('close', 0);
+    await tick();
+    b.send('after a restart');
+    await tick();
+    const args = calls[1]?.args ?? [];
+    expect(args).toContain('--conversation');
+    expect(promptOf(args)).toContain('<muxpad-instructions>');
+  });
+});
