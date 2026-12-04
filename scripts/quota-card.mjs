@@ -17,7 +17,7 @@
  * card nobody can afford to refresh often.
  */
 import { execFileSync } from 'node:child_process';
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -195,6 +195,69 @@ rows.push({
   blocked: false,
 });
 
+/**
+ * GEMINI / ANTIGRAVITY — WHICH PLAN, NOT HOW MUCH LEFT.
+ *
+ * The other two segments are percentages because Claude and Codex both report
+ * one. Antigravity reports NOTHING of the kind: `agy` has no usage or account
+ * subcommand, its logs carry no quota line, and the only time a limit is
+ * mentioned at all is the 429 that arrives when you have already hit it.
+ * Searched for before concluding it; a made-up percentage here would be worse
+ * than an empty column.
+ *
+ * So this segment answers the question that actually went wrong. The CLI
+ * defaults to the PERSONAL OAuth path, and on that path an enterprise
+ * subscription is simply not used: the quota is a free individual one, and
+ * the error it eventually gives you ("Individual quota reached. Please upgrade
+ * your subscription") reads as the subscription being inadequate rather than
+ * as it being unused. It cost a week of quota and an afternoon to find, and
+ * the evidence was one missing key in a settings file nobody looks at.
+ *
+ * Which is exactly what a card is for: the current answer, where you cannot
+ * miss it. `auth.type: oauth-business` plus a project means the subscription
+ * is in play; anything else is the failure, drawn in the same ink as a
+ * signed-out Claude because it is the same kind of fact — something is
+ * configured wrong and will not fix itself.
+ *
+ * ON DISK, NOT THE KEYRING. The business sign-in stores its credential in the
+ * macOS keyring, and reading that raises a TCC prompt on somebody's physical
+ * screen. settings.json says enough.
+ */
+function gemini() {
+  const dir = join(homedir(), '.gemini', 'antigravity-cli');
+  // No CLI, no segment: a row about a tool that is not installed is noise on
+  // a card that has to fit a phone.
+  if (!existsSync(dir)) return null;
+  let cfg = {};
+  try {
+    cfg = JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf8'));
+  } catch {
+    // An unreadable or absent settings file IS the personal default.
+  }
+  const business = cfg?.auth?.type === 'oauth-business' && Boolean(cfg?.gcp?.project);
+  return business
+    ? { ok: true, note: 'enterprise', detail: `project ${cfg.gcp.project} · ${cfg.gcp.location ?? '?'}` }
+    : {
+        ok: false,
+        note: 'personal tier',
+        detail:
+          'the CLI is on the personal OAuth path, so an enterprise subscription is NOT being used — sign in again and choose "Use a Google Cloud project"',
+      };
+}
+const gem = gemini();
+if (gem)
+  rows.push({
+    name: 'gemini',
+    cur: false,
+    top: null,
+    blocked: false,
+    // A word where the others have a number — see gemini() for why there is
+    // no percentage to put here.
+    note: gem.note,
+    noteWarns: !gem.ok,
+    noteTitle: gem.detail,
+  });
+
 const esc = (t) =>
   String(t).replace(
     /[<>&"]/g,
@@ -219,6 +282,14 @@ const seg = (r) => {
   const cur = r.cur ? ' class=c' : '';
   if (r.needsLogin)
     return `<span class="s n" title="${esc(r.name)} is signed out — run /login on the muxpad host; muxpad is skipping it until you do"><b${cur}>${esc(r.name)}</b><em class=w>needs /login</em></span>`;
+  // A WORD INSTEAD OF A NUMBER. Only Gemini uses this, and only because there
+  // is no percentage to be had (see gemini()). It reuses the signed-out ink
+  // when it is a warning, because it is the same kind of fact: something is
+  // configured wrong and will not fix itself.
+  if (r.note)
+    return `<span class="s n" title="${esc(r.noteTitle ?? '')}"><b${cur}>${esc(r.name)}</b><em${
+      r.noteWarns ? ' class=w' : ''
+    }>${esc(r.note)}</em></span>`;
   if (!r.top)
     return `<span class="s n" title="no reading — the account may not be logged in"><b${cur}>${esc(r.name)}</b><em>—</em></span>`;
   const pct = r.top.utilization;
@@ -327,6 +398,26 @@ const html = `<style>
     self-corrects on both polarities, exactly as the gauge ink above does.
     Worst case across the six themes at 50%: 5.18:1. */
  .q em.w{opacity:1;font-weight:700;color:color-mix(in srgb, #c2410c 50%, var(--fg,#222))}
+ /* ── FOUR SEGMENTS DO NOT FIT A PHONE IN ONE LINE ─────────────────────
+    Three fitted 390px with the auto-basis share above; a fourth does not,
+    and the way this card fails is not graceful — the slack runs out, the
+    share goes negative, and the thing that gives is a NAME, ellipsised to
+    "clau…" or a percentage cut to "10" when it said 100%. A wrong number is
+    the one failure this card cannot have.
+    So under 430px it becomes two rows of two, which the house rule allows
+    ("one line on desktop and mobile; two at the absolute most"). The frame
+    is sized to the card, so this media query keys off the CARD's width, not
+    the window's — a narrow chat pane on a wide screen wraps too, which is
+    correct.
+    The dividers go with it: a left border is only a divider when there is
+    something to its left, and on a wrapped row the first segment has
+    nothing. Keeping them would draw a stray tick down the left edge of the
+    second line. The row gap and the bold names carry the separation. */
+ @media (max-width: 430px) {
+   .q { flex-wrap: wrap; row-gap: 5px; column-gap: 12px }
+   .q .s, .q .s.n { flex: 1 1 42% }
+   .q .s + .s { border-left: 0; padding-left: 0 }
+ }
 </style><div class=q>${rows.map(seg).join('')}</div>`;
 
 // `--print` dumps the markup instead of setting the card, so the layout can be
