@@ -10,8 +10,17 @@ export function SlackApprovalAlert({ paneId }: { paneId: string }) {
   const [mode, setMode] = useState<'unknown' | 'legacy' | 'passkey-inline'>('unknown');
   useEffect(() => {
     let active = true;
-    let timer: ReturnType<typeof setTimeout>;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const isVisible = () =>
+      typeof document === 'undefined' || document.visibilityState !== 'hidden';
+    const clear = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
     const poll = async () => {
+      clear();
       try {
         const result = await passkeyAPI('status');
         if (active && (result.mode === 'legacy' || result.mode === 'passkey-inline'))
@@ -19,13 +28,20 @@ export function SlackApprovalAlert({ paneId }: { paneId: string }) {
       } catch {
         /* Unknown mode never launches a fallback approval page. */
       } finally {
-        if (active) timer = setTimeout(() => void poll(), 15000);
+        if (active && isVisible()) timer = setTimeout(() => void poll(), 15000);
       }
     };
-    void poll();
+    const onVisibility = () => {
+      if (!active) return;
+      if (isVisible()) void poll();
+      else clear();
+    };
+    if (isVisible()) void poll();
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       active = false;
-      clearTimeout(timer);
+      clear();
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, []);
   return mode === 'passkey-inline' ? (
@@ -46,11 +62,20 @@ function LegacySlackApprovalAlert({ paneId }: { paneId: string }) {
   useEffect(() => {
     let active = true;
     const diagnostic = mountApprovalPoll(paneId);
-    let timer: ReturnType<typeof setTimeout>;
-    let deadline: ReturnType<typeof setTimeout>;
-    let controller: AbortController;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let deadline: ReturnType<typeof setTimeout> | undefined;
+    let controller: AbortController | undefined;
     let delay = 2000;
+    const isVisible = () =>
+      typeof document === 'undefined' || document.visibilityState !== 'hidden';
+    const clearTimer = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
     const poll = async () => {
+      clearTimer();
       controller = new AbortController();
       let status = 0;
       diagnostic.start();
@@ -66,7 +91,7 @@ function LegacySlackApprovalAlert({ paneId }: { paneId: string }) {
           }),
           new Promise<never>((_, reject) => {
             deadline = setTimeout(() => {
-              controller.abort();
+              controller?.abort();
               reject(Error('Timeout'));
             }, 8000);
           }),
@@ -98,16 +123,26 @@ function LegacySlackApprovalAlert({ paneId }: { paneId: string }) {
         delay = Math.min(delay * 2, 30_000);
       } finally {
         clearTimeout(deadline);
-        if (active) timer = setTimeout(poll, delay);
+        if (active && isVisible()) timer = setTimeout(() => void poll(), delay);
       }
     };
-    void poll();
+    const onVisibility = () => {
+      if (!active) return;
+      if (isVisible()) {
+        void poll();
+      } else {
+        clearTimer();
+      }
+    };
+    if (isVisible()) void poll();
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       active = false;
       diagnostic.unmount();
-      clearTimeout(timer);
+      clearTimer();
       clearTimeout(deadline);
       controller?.abort();
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [paneId]);
   if (

@@ -186,6 +186,20 @@ export function refreshWorkspacesOnMount(): void {
   });
 }
 
+/**
+ * A workspace list that is current "enough", without a guaranteed round trip.
+ *
+ * Mirror of `freshTabs()` in tabs.ts: used by read-only boot callers like
+ * RootRedirect so mounting alongside AppLayout joins the in-flight boot
+ * prefetch / mount refresh rather than superseding it with a duplicate
+ * `GET /api/workspaces?all=1`.
+ */
+export async function freshWorkspaces(): Promise<Workspace[]> {
+  if (inFlightMount) return inFlightMount;
+  if (settledAt > 0 && Date.now() - settledAt < FRESH_MS) return cache;
+  return refreshWorkspaces();
+}
+
 function startPolling(): void {
   if (pollTimer !== null) return;
   pollTimer = window.setInterval(() => void refreshWorkspaces(), VISIBLE_POLL_MS);

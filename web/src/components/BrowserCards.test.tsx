@@ -318,3 +318,53 @@ describe('answering a summons from the card', () => {
     expect(buttons(host).some((b) => b.textContent === 'Skip')).toBe(false);
   });
 });
+
+describe('shared visibility-aware polling', () => {
+  it('shares ONE /api/browsers poll across multiple mounted chats instead of N timers', async () => {
+    vi.useFakeTimers();
+    const { impl, calls } = fakeFetch(() => [browser()]);
+    vi.stubGlobal('fetch', impl);
+    try {
+      const mod = await import('./BrowserCards');
+      (mod as { resetSharedBrowsersForTests?: () => void }).resetSharedBrowsersForTests?.();
+      await mount(
+        <>
+          <BrowserCards by="pane-1" tabId="tab-1" />
+          <BrowserCards by="pane-2" tabId="tab-2" />
+          <BrowserCards by="pane-3" tabId="tab-3" />
+        </>,
+      );
+      expect(calls.filter((c) => c.url === '/api/browsers')).toHaveLength(1);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(4000);
+      });
+      expect(calls.filter((c) => c.url === '/api/browsers')).toHaveLength(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('pauses polling while the document is hidden and catches up on return', async () => {
+    vi.useFakeTimers();
+    let vis: DocumentVisibilityState = 'visible';
+    const visSpy = vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => vis);
+    const { impl, calls } = fakeFetch(() => [browser()]);
+    try {
+      await mount(<BrowserCards by="pane-1" tabId="tab-1" fetchImpl={impl} pollMs={4000} />);
+      expect(calls).toHaveLength(1);
+      vis = 'hidden';
+      document.dispatchEvent(new Event('visibilitychange'));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(16_000);
+      });
+      expect(calls).toHaveLength(1);
+      vis = 'visible';
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      expect(calls).toHaveLength(2);
+    } finally {
+      visSpy.mockRestore();
+    }
+  });
+});

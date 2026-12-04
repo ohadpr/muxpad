@@ -203,3 +203,35 @@ it.each([
     else expect(host.textContent).toBe('');
   },
 );
+
+it('pauses status and approval polls while the document is hidden and resumes on return', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  let vis: DocumentVisibilityState = 'visible';
+  vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => vis);
+  const { passkeyAPI } = await import('../lib/slack-passkey');
+  vi.mocked(passkeyAPI).mockClear();
+  const fetchMock = vi.fn(async () => ({
+    ok: true,
+    json: async () => ({ pane: 'pane-a', pending: 0, approval_url: 'https://broker.test/review' }),
+  }));
+  vi.stubGlobal('fetch', fetchMock);
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+  await act(async () => root.render(<SlackApprovalAlert paneId="pane-a" />));
+  const statusBefore = vi.mocked(passkeyAPI).mock.calls.length;
+  const fetchBefore = fetchMock.mock.calls.length;
+  vis = 'hidden';
+  document.dispatchEvent(new Event('visibilitychange'));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(30_000);
+  });
+  expect(vi.mocked(passkeyAPI).mock.calls.length).toBe(statusBefore);
+  expect(fetchMock.mock.calls.length).toBe(fetchBefore);
+  vis = 'visible';
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  expect(fetchMock.mock.calls.length).toBeGreaterThan(fetchBefore);
+});

@@ -31,6 +31,107 @@ import { BrowserModal } from './BrowserModal';
  */
 
 const POLL_MS = 4000;
+const SHARED_FRESH_MS = 2000;
+
+/**
+ * ONE shared `/api/browsers` poller for every mounted ChatPane.
+ *
+ * WorkspaceLayout keeps every visited chat mounted (hidden when inactive), so
+ * a per-hook interval scaled with visited tabs: 10 visited chats ran 10
+ * independent 4s timers against the same global endpoint — even while the
+ * document was hidden — and every cold tab switch paid another `/api/browsers`.
+ *
+ * Default-fetch callers share one cache and one visibility-aware timer; tests
+ * injecting `fetchImpl` stay isolated per mount (and still respect visibility).
+ */
+let sharedBrowsers: BrowserCardData[] = [];
+let sharedSettledAt = 0;
+let sharedInFlight: Promise<void> | null = null;
+let sharedRefs = 0;
+let sharedTimer: ReturnType<typeof setInterval> | null = null;
+const sharedListeners = new Set<(next: BrowserCardData[]) => void>();
+
+function documentIsVisible(): boolean {
+  return typeof document === 'undefined' || document.visibilityState !== 'hidden';
+}
+
+async function fetchSharedBrowsers(force = false): Promise<void> {
+  if (!force && sharedSettledAt > 0 && Date.now() - sharedSettledAt < SHARED_FRESH_MS) return;
+  if (sharedInFlight) return sharedInFlight;
+  sharedInFlight = (async () => {
+    try {
+      const res = await fetch('/api/browsers');
+      if (!res.ok) return;
+      const body = (await res.json()) as { browsers?: BrowserCardData[] };
+      const next = body.browsers ?? [];
+      sharedSettledAt = Date.now();
+      const updated = sameJson(sharedBrowsers, next);
+      if (updated !== sharedBrowsers) {
+        sharedBrowsers = updated;
+        for (const fn of sharedListeners) fn(sharedBrowsers);
+      }
+    } catch {
+      // A failed poll leaves the last known state on screen.
+    } finally {
+      sharedInFlight = null;
+    }
+  })();
+  return sharedInFlight;
+}
+
+function startSharedTimer(): void {
+  if (sharedTimer !== null) return;
+  sharedTimer = setInterval(() => {
+    if (documentIsVisible()) void fetchSharedBrowsers(true);
+  }, POLL_MS);
+}
+
+function stopSharedTimer(): void {
+  if (sharedTimer === null) return;
+  clearInterval(sharedTimer);
+  sharedTimer = null;
+}
+
+const onSharedVisibility = () => {
+  if (documentIsVisible()) {
+    void fetchSharedBrowsers(true);
+    startSharedTimer();
+  } else {
+    stopSharedTimer();
+  }
+};
+
+function acquireSharedDriver(): void {
+  sharedRefs += 1;
+  if (sharedRefs > 1) return;
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', onSharedVisibility);
+  }
+  if (documentIsVisible()) startSharedTimer();
+}
+
+function releaseSharedDriver(): void {
+  sharedRefs -= 1;
+  if (sharedRefs > 0) return;
+  sharedRefs = 0;
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', onSharedVisibility);
+  }
+  stopSharedTimer();
+}
+
+/** Test seam — drop the shared browser cache and driver state. */
+export function resetSharedBrowsersForTests(): void {
+  sharedBrowsers = [];
+  sharedSettledAt = 0;
+  sharedInFlight = null;
+  sharedRefs = 0;
+  stopSharedTimer();
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', onSharedVisibility);
+  }
+  sharedListeners.clear();
+}
 
 export interface BrowserCardsProps {
   /** Identifies this pane to the wheel. */
@@ -61,12 +162,19 @@ export function useBrowsers({
   openTab,
   viewportWidth,
 }: BrowserCardsProps) {
+  const useShared = fetchImpl === undefined && pollMs === POLL_MS;
   const doFetch = fetchImpl ?? fetch;
-  const [browsers, setBrowsers] = useState<BrowserCardData[]>([]);
+  const [browsers, setBrowsers] = useState<BrowserCardData[]>(() =>
+    useShared ? sharedBrowsers : [],
+  );
   const [openProfile, setOpenProfile] = useState<string | null>(null);
   const [openIntent, setOpenIntent] = useState<BrowserOpenIntent>('watch');
 
   const refresh = useCallback(async () => {
+    if (useShared) {
+      await fetchSharedBrowsers(true);
+      return;
+    }
     try {
       const res = await doFetch('/api/browsers');
       if (!res.ok) return;
@@ -81,13 +189,49 @@ export function useBrowsers({
       // on one dropped request would make a brief hiccup look like "the browser
       // is gone", which is the opposite of what a card is for.
     }
-  }, [doFetch]);
+  }, [doFetch, useShared]);
 
   useEffect(() => {
-    void refresh();
-    const id = setInterval(() => void refresh(), pollMs);
-    return () => clearInterval(id);
-  }, [refresh, pollMs]);
+    if (useShared) {
+      sharedListeners.add(setBrowsers);
+      setBrowsers(sharedBrowsers);
+      if (documentIsVisible()) void fetchSharedBrowsers(false);
+      acquireSharedDriver();
+      return () => {
+        sharedListeners.delete(setBrowsers);
+        releaseSharedDriver();
+      };
+    }
+    let id: ReturnType<typeof setInterval> | null = null;
+    const start = () => {
+      if (id !== null) return;
+      id = setInterval(() => {
+        if (documentIsVisible()) void refresh();
+      }, pollMs);
+    };
+    const stop = () => {
+      if (id === null) return;
+      clearInterval(id);
+      id = null;
+    };
+    const onVisibility = () => {
+      if (documentIsVisible()) {
+        void refresh();
+        start();
+      } else {
+        stop();
+      }
+    };
+    if (documentIsVisible()) {
+      void refresh();
+      start();
+    }
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      stop();
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [refresh, pollMs, useShared]);
 
   const post = useCallback(
     async (path: string, body: unknown) => {

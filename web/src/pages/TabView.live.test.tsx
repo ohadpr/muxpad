@@ -8,6 +8,8 @@ import { TabView } from './TabView';
 const mock = vi.hoisted(() => ({
   markTabSeen: vi.fn(async () => {}),
   markPaneSeen: vi.fn(async () => {}),
+  refreshTabs: vi.fn(async () => {}),
+  refreshWorkspaces: vi.fn(async () => []),
   getTab: vi.fn(),
   freshTabs: vi.fn(),
   cached: [] as unknown[],
@@ -46,13 +48,13 @@ vi.mock('../api', () => ({
 }));
 vi.mock('../workspaces', () => ({
   useWorkspaces: () => ({ workspaces: [{ id: 'w', slug: 'work', name: 'Work' }] }),
-  refreshWorkspaces: async () => {},
+  refreshWorkspaces: mock.refreshWorkspaces,
 }));
 vi.mock('../tabs', () => ({
   useTabs: () => ({ tabs: [mock.tab] }),
   freshTabs: mock.freshTabs,
   cachedTabsFor: () => mock.cached,
-  refreshTabs: async () => {},
+  refreshTabs: mock.refreshTabs,
 }));
 vi.mock('../events', () => ({
   subscribe: (fn: (e: MuxpadEvent) => void) => {
@@ -77,6 +79,8 @@ beforeEach(() => {
   mock.cached = [];
   mock.freshTabs.mockReset();
   mock.freshTabs.mockResolvedValue([mock.tab]);
+  mock.refreshTabs.mockClear();
+  mock.refreshWorkspaces.mockClear();
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -309,5 +313,57 @@ it('an EMPTY tab offers a chat, and asks the SERVER to place it', async () => {
     expect(host.textContent).toContain('fresh chat');
   } finally {
     await act(async () => root.unmount());
+  }
+});
+
+it('seen skips the 1.4 MB workspace tab-list refetch when neither tab nor pane was unread/attention', async () => {
+  vi.useFakeTimers();
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  const readTab = {
+    ...mock.tab,
+    unread: false,
+    attention: false,
+    panes: [{ ...mock.tab.panes[0], unread: false, attention: false }],
+  };
+  mock.cached = [readTab];
+  mock.getTab.mockResolvedValue(readTab);
+  mock.markPaneSeen.mockClear();
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<TabView wsSlug="work" tabSlug="chat" isActive={true} />));
+    await act(async () => vi.advanceTimersByTime(301));
+    expect(mock.markPaneSeen).toHaveBeenCalledWith('p');
+    expect(mock.refreshTabs).not.toHaveBeenCalled();
+    expect(mock.refreshWorkspaces).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    vi.useRealTimers();
+  }
+});
+
+it('seen still refreshes sidebar caches when clearing an unread or attention flag', async () => {
+  vi.useFakeTimers();
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  const unreadTab = {
+    ...mock.tab,
+    unread: true,
+    attention: false,
+    panes: [{ ...mock.tab.panes[0], unread: true, attention: false }],
+  };
+  mock.cached = [unreadTab];
+  mock.getTab.mockResolvedValue(unreadTab);
+  mock.markPaneSeen.mockClear();
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<TabView wsSlug="work" tabSlug="chat" isActive={true} />));
+    await act(async () => vi.advanceTimersByTime(301));
+    expect(mock.markPaneSeen).toHaveBeenCalledWith('p');
+    expect(mock.refreshTabs).toHaveBeenCalledWith('w');
+    expect(mock.refreshWorkspaces).toHaveBeenCalledTimes(1);
+  } finally {
+    await act(async () => root.unmount());
+    vi.useRealTimers();
   }
 });

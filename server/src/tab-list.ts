@@ -28,7 +28,10 @@ export function orderedTabsForWorkspace(
   opts?: { omitReportText?: boolean },
 ): Tab[] {
   const tabs = new TabStore(db);
-  const raw = tabs.listByWorkspace(workspaceId);
+  const raw = tabs.listByWorkspace(
+    workspaceId,
+    opts?.omitReportText ? { omitReportText: true } : undefined,
+  );
   // Fold in the two independent per-tab signals:
   //   attention (red dot, "wants you NOW") = any pane rang BEL since you
   //     last interacted. Purely runtime.

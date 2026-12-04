@@ -115,6 +115,32 @@ describe('workspaces mount refresh', () => {
       vi.useRealTimers();
     }
   });
+
+  it('freshWorkspaces() joins an in-flight mount refresh instead of issuing a second request', async () => {
+    // Reproduces cold load of `/`: AppLayout calls refreshWorkspacesOnMount(),
+    // and RootRedirect mounts in the same tick needing the workspace list.
+    const mod = await import('./workspaces');
+    let release!: () => void;
+    const rows = [{ id: 'w1', slug: 'personal', name: 'Personal' }] as never[];
+    listWorkspaces.mockImplementationOnce(
+      () =>
+        new Promise<never[]>((r) => {
+          release = () => r(rows);
+        }),
+    );
+    mod.refreshWorkspacesOnMount();
+    const joined = (mod as { freshWorkspaces?: () => Promise<unknown[]> }).freshWorkspaces?.();
+    expect(joined, 'freshWorkspaces must be exported').toBeDefined();
+    release();
+    const got = await joined;
+    expect(got).toEqual(rows);
+    expect(listWorkspaces).toHaveBeenCalledTimes(1);
+    // And a second call inside FRESH_MS reuses the cache with zero requests.
+    expect(await (mod as { freshWorkspaces: () => Promise<unknown[]> }).freshWorkspaces()).toEqual(
+      rows,
+    );
+    expect(listWorkspaces).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('the live-event rollup refresh', () => {

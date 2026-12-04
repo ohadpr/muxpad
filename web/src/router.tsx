@@ -1,15 +1,28 @@
-import { Link, createRootRoute, createRoute, createRouter, redirect } from '@tanstack/react-router';
+import {
+  Link,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  lazyRouteComponent,
+  redirect,
+} from '@tanstack/react-router';
 import { AppLayout } from './components/AppLayout';
 import { WorkspaceLayout } from './components/WorkspaceLayout';
 import { noticeCaptureNonce } from './lib/slack-notice-diagnostic';
-import { ActivityView } from './pages/ActivityView';
-import { CardsView } from './pages/CardsView';
 import { ChatListFallback } from './pages/ChatListFallback';
-import { DocView } from './pages/DocView';
-import { AppsView, ArtifactsView, HostedAppView } from './pages/HostedView';
-import { PopoutView } from './pages/PopoutView';
 import { RootRedirect } from './pages/RootRedirect';
-import { UnreadView } from './pages/UnreadView';
+
+// Secondary pages are code-split out of the initial entry chunk so cold loads
+// into a chat don't download and parse /doc, /apps, /artifacts, /cards,
+// /activity, /unread, or /p/$paneId before first paint.
+const ActivityView = lazyRouteComponent(() => import('./pages/ActivityView'), 'ActivityView');
+const CardsView = lazyRouteComponent(() => import('./pages/CardsView'), 'CardsView');
+const DocView = lazyRouteComponent(() => import('./pages/DocView'), 'DocView');
+const AppsView = lazyRouteComponent(() => import('./pages/HostedView'), 'AppsView');
+const ArtifactsView = lazyRouteComponent(() => import('./pages/HostedView'), 'ArtifactsView');
+const HostedAppView = lazyRouteComponent(() => import('./pages/HostedView'), 'HostedAppView');
+const PopoutView = lazyRouteComponent(() => import('./pages/PopoutView'), 'PopoutView');
+const UnreadView = lazyRouteComponent(() => import('./pages/UnreadView'), 'UnreadView');
 
 /**
  * ── AN UNMATCHED PATH IS A PAGE, NOT A MYSTERY ──────────────────────────

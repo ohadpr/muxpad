@@ -211,6 +211,19 @@ function parseArtifacts(raw: string): string[] {
   }
 }
 
+const slimTabColumnsByDb = new WeakMap<Database.Database, string>();
+
+function slimTabColumns(db: Database.Database): string {
+  let cols = slimTabColumnsByDb.get(db);
+  if (cols) return cols;
+  cols = (db.pragma('table_info(tabs)') as { name: string }[])
+    .filter((c) => c.name !== 'spawn_report')
+    .map((c) => `"${c.name}"`)
+    .join(', ');
+  slimTabColumnsByDb.set(db, cols);
+  return cols;
+}
+
 export class TabStore {
   constructor(private readonly db: Database.Database) {}
 
@@ -390,11 +403,14 @@ export class TabStore {
     return rows.map((r) => this.row(r) as Tab);
   }
 
-  /** Tabs belonging to a specific workspace, in display order. */
-  listByWorkspace(workspaceId: string): Tab[] {
+  /** Tabs belonging to a specific workspace, in display order.
+   *  `omitReportText` excludes `spawn_report` in SQL so historical report TEXT
+   *  never crosses the SQLite/JS boundary on list/boot reads. */
+  listByWorkspace(workspaceId: string, opts?: { omitReportText?: boolean }): Tab[] {
+    const columns = opts?.omitReportText ? slimTabColumns(this.db) : '*';
     const rows = this.db
       .prepare(
-        'SELECT * FROM tabs WHERE workspace_id = ? ORDER BY position ASC, created_at ASC, id ASC',
+        `SELECT ${columns} FROM tabs WHERE workspace_id = ? ORDER BY position ASC, created_at ASC, id ASC`,
       )
       .all(workspaceId) as TabRow[];
     return rows.map((r) => this.row(r) as Tab);
@@ -488,10 +504,7 @@ export class TabStore {
   private selected(where: string, params: unknown[] = [], limit?: number): Tab[] {
     // Enumerate columns from schema metadata rather than duplicating TabRow.
     // Exclude the large TEXT column in SQL, not after allocating it in JS.
-    const columns = (this.db.pragma('table_info(tabs)') as { name: string }[])
-      .filter((c) => c.name !== 'spawn_report')
-      .map((c) => `"${c.name}"`)
-      .join(', ');
+    const columns = slimTabColumns(this.db);
     const rows = this.db
       .prepare(`SELECT ${columns} FROM tabs WHERE (${where})
       AND workspace_id IN (SELECT id FROM workspaces WHERE hidden = 0)
@@ -767,8 +780,35 @@ export class TabStore {
    * promoting a live sub-chat to a decaying root.
    */
   clockRows(): TabClockRow[] {
-    const rows = this.db.prepare(`SELECT ${CLOCK_COLUMNS} FROM tabs`).all() as RawClockRow[];
-    return rows.map(toClockRow);
+    // Three flat scans instead of 2×N correlated EXISTS subqueries across
+    // every historical tab row. Identical semantics to CLOCK_COLUMNS.
+    const agentTabs = new Set(
+      (
+        this.db
+          .prepare("SELECT DISTINCT tab_id FROM panes WHERE startup_cmd LIKE 'muxpad agent%'")
+          .all() as { tab_id: string }[]
+      ).map((r) => r.tab_id),
+    );
+    const owingTabs = new Set(
+      (
+        this.db
+          .prepare('SELECT DISTINCT tab_id FROM spawn_rounds WHERE delivered_at IS NULL')
+          .all() as { tab_id: string }[]
+      ).map((r) => r.tab_id),
+    );
+    const rows = this.db
+      .prepare(
+        `SELECT id, spawned_by, pinned, clock_started_at, retired_at, retired_reason, spawn_report_state
+           FROM tabs`,
+      )
+      .all() as Omit<RawClockRow, 'has_agent' | 'owes_report'>[];
+    return rows.map((r) =>
+      toClockRow({
+        ...r,
+        has_agent: agentTabs.has(r.id) ? 1 : 0,
+        owes_report: owingTabs.has(r.id) ? 1 : 0,
+      }),
+    );
   }
 
   /**
@@ -1179,7 +1219,7 @@ export class TabStore {
       ...(x.spawn_artifacts ? { spawn_artifacts: parseArtifacts(x.spawn_artifacts) } : {}),
       ...(x.spawn_report_state
         ? {
-            spawn_report: x.spawn_report,
+            ...(x.spawn_report !== undefined ? { spawn_report: x.spawn_report } : {}),
             spawn_report_at: x.spawn_report_at,
             spawn_report_state: x.spawn_report_state as SpawnReportState,
           }

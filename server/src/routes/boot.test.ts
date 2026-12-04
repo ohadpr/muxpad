@@ -115,4 +115,28 @@ describe('the install’s settings', () => {
     };
     expect(body.prefs).toEqual({});
   });
+
+  it('shares one snapshot across workspaces and tabs on a single boot request', async () => {
+    const snap = { token: 'one-read' };
+    const snapshot = vi.fn(() => snap);
+    const seenWs: unknown[] = [];
+    const seenTabs: unknown[] = [];
+    const route = bootRoutes({
+      snapshot,
+      listWorkspaces: (_opts, shared) => {
+        seenWs.push(shared);
+        return WORKSPACES;
+      },
+      listTabs: (id, shared) => {
+        seenTabs.push(shared);
+        return [tab(`${id}-a`)];
+      },
+      prefs: () => ({}),
+    });
+    const res = await route.fetch(new Request('http://local/?w=personal'));
+    expect(res.status).toBe(200);
+    expect(snapshot).toHaveBeenCalledTimes(1);
+    expect(seenWs).toEqual([snap]);
+    expect(seenTabs).toEqual([snap]);
+  });
 });
