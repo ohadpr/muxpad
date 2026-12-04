@@ -14,7 +14,7 @@ import { LOCAL_NODE_ID, NodeStore } from '../store/NodeStore.js';
 import { PaneStore } from '../store/PaneStore.js';
 import { canActOnPane } from '../team/access.js';
 import { isAdmin, principalOf, teamAuthConfig } from '../team/identity.js';
-import { sessionAccessFilter } from '../team/session-access.js';
+import { sessionAccessFilter, sessionClaimRefused } from '../team/session-access.js';
 
 // How much of a transcript's tail to read when serving /transcript. Bounds
 // the read on multi-GB transcripts; comfortably holds the max `tail` events
@@ -178,15 +178,9 @@ export function agentSessionsRoutes(deps: {
     if (!p) return true;
     if (p.kind === 'pane' && p.paneId !== paneId) return true;
     if (!canActOnPane(deps.db, p, paneId)) return true;
-    if (sid) {
-      const prev = (
-        deps.db.prepare('SELECT pane_id FROM session_history WHERE sid = ?').get(sid) as
-          | { pane_id: string | null }
-          | undefined
-      )?.pane_id;
-      if (prev && prev !== paneId && !sessionAccessFilter(deps.db, p)(prev)) return true;
-    }
-    return false;
+    // Review R2 (F4): moving a session needs rights over where it was, not
+    // just the right to read it.
+    return sessionClaimRefused(deps.db, p, paneId, sid);
   };
   const refusedWrite = (c: Context) =>
     c.json({ error: { code: 'forbidden', message: 'not your session to register' } }, 403);
@@ -243,6 +237,15 @@ export function agentSessionsRoutes(deps: {
     if (!sess) return c.json({ error: 'no agent session for that pane id' }, 404);
     const sid = sess.current_sid;
     if (!sid) return c.json({ error: 'session has no transcript yet' }, 404);
+    // Review R2 (F4): the history this sid resolves to belongs to whichever
+    // pane the durable record names; the caller must be able to read THAT.
+    const recorded = (
+      deps.db.prepare('SELECT pane_id FROM session_history WHERE sid = ?').get(sid) as
+        | { pane_id: string | null }
+        | undefined
+    )?.pane_id;
+    if (recorded && recorded !== paneId && !sessionAccessFilter(deps.db, principalOf(c))(recorded))
+      return c.json({ error: 'transcript not found' }, 404);
     // ── A REMOTE PANE'S HISTORY IS NOT ON THIS DISK ────────────────────
     //
     // The locators below search by SESSION ID on this machine, with no idea

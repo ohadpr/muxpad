@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import { canSeePane } from './access.js';
+import { canActOnPane, canSeePane } from './access.js';
 import { type Principal, isAdmin, principalUser, teamAuthConfig } from './identity.js';
 
 /**
@@ -41,4 +41,40 @@ export function sessionAccessFilter(
     memo.set(paneId, ok);
     return ok;
   };
+}
+
+/**
+ * MAY THIS CALLER BIND `sid` TO `paneId` (review R2, F4)?
+ *
+ * Reading a conversation is not owning it. A session id already recorded
+ * against ANOTHER pane moves only for someone who may act on that pane — or,
+ * when that pane is gone, only for the person who owned it. Otherwise a
+ * teammate who can merely read a team chat could rebind its session to their
+ * own pane and keep reading it through there after the owner makes the
+ * original private. Shared by the HTTP register/hook routes and the runner's
+ * hello (ws.ts), so the two writers cannot disagree.
+ */
+export function sessionClaimRefused(
+  db: Database.Database,
+  p: Principal | null,
+  paneId: string,
+  sid: string | null | undefined,
+): boolean {
+  if (teamAuthConfig().mode === 'off') return false;
+  if (!sid) return false;
+  if (p?.kind === 'system') return false;
+  const prev = (
+    db.prepare('SELECT pane_id FROM session_history WHERE sid = ?').get(sid) as
+      | { pane_id: string | null }
+      | undefined
+  )?.pane_id;
+  if (!prev || prev === paneId) return false;
+  if (!p) return true;
+  if (db.prepare('SELECT 1 FROM panes WHERE id = ?').get(prev)) return !canActOnPane(db, p, prev);
+  if (isAdmin(p) && p.kind === 'user') return false;
+  const t = db.prepare('SELECT owner_id FROM pane_access_tombstones WHERE pane_id = ?').get(prev) as
+    | { owner_id: string | null }
+    | undefined;
+  const me = principalUser(p)?.id ?? null;
+  return !(t?.owner_id && me && t.owner_id === me);
 }

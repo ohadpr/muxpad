@@ -94,6 +94,7 @@ import { filterEventFor, subscriberView } from './team/event-filter.js';
 import { type Principal, principalForNodeHeaders, teamAuthConfig } from './team/identity.js';
 import { freshPrincipal, mayAct, recheckLiveSockets, trackLiveSocket } from './team/live-access.js';
 import { paneOwnerDisabled } from './team/revoke.js';
+import { sessionClaimRefused } from './team/session-access.js';
 
 export interface WsServerHandle {
   close(): Promise<void>;
@@ -2519,6 +2520,23 @@ export function attachWsServer(deps: {
               !/^[A-Za-z0-9._-]{1,128}$/.test(frame.sid) ||
               typeof frame.cwd !== 'string'
             ) {
+              return;
+            }
+            // Review R2 (F4): a hello may not claim a session bound to a
+            // chat this runner's pane has no rights over — the same rule as
+            // the HTTP register/hook routes. Re-decided against the CURRENT
+            // owner, not the principal captured at upgrade.
+            if (
+              sessionClaimRefused(
+                deps.db,
+                freshPrincipal(deps.db, upgradePrincipal),
+                paneId,
+                frame.sid,
+              )
+            ) {
+              console.warn(
+                `[agent] pane ${paneId}: refused a hello claiming session ${frame.sid}, bound to another chat`,
+              );
               return;
             }
             // ACCEPTED (re)hello = new runner process or new session id — the
