@@ -58,6 +58,16 @@ export function recordUsage(
   input: { paneId: string; session: string; totalUsd: number; now?: number },
 ): number {
   if (!hasUsage(db) || !Number.isFinite(input.totalUsd) || input.totalUsd <= 0) return 0;
+  // The baseline and the ledger row commit TOGETHER (review R1, A8): a failure
+  // between them used to save the new total with no event, so a retry of the
+  // same report computed a zero delta and the spend was gone.
+  return db.transaction(() => recordUsageTx(db, input))();
+}
+
+function recordUsageTx(
+  db: Database.Database,
+  input: { paneId: string; session: string; totalUsd: number; now?: number },
+): number {
   const now = input.now ?? Date.now();
   const prev = db
     .prepare('SELECT last_total FROM usage_sessions WHERE session_id = ?')
@@ -100,14 +110,19 @@ export function spentByTab(db: Database.Database, tabId: string, now = Date.now(
   return (
     (
       db
-        .prepare('SELECT SUM(cost_usd) AS s FROM usage_events WHERE tab_id = ? AND at > ?')
-        .get(tabId, now - WINDOW_MS) as { s: number | null }
+        // A chat's spend includes what its CURRENT panes spent elsewhere: a
+        // pane moved into a fresh tab carries its history (review R1, A4).
+        .prepare(
+          `SELECT SUM(cost_usd) AS s FROM usage_events
+            WHERE (tab_id = ? OR pane_id IN (SELECT id FROM panes WHERE tab_id = ?)) AND at > ?`,
+        )
+        .get(tabId, tabId, now - WINDOW_MS) as { s: number | null }
     ).s ?? 0
   );
 }
 
 export interface CapBreach {
-  scope: 'user' | 'agent';
+  scope: 'user' | 'agent' | 'unmetered';
   spent: number;
   cap: number;
   message: string;
@@ -168,7 +183,39 @@ export function capBreachForPane(db: Database.Database, paneId: string): CapBrea
     )
     .get(paneId) as { tab_id: string; owner_id: string | null } | undefined;
   if (!row) return null;
-  return capBreach(db, { ownerId: row.owner_id, tabId: row.tab_id });
+  return (
+    capBreach(db, { ownerId: row.owner_id, tabId: row.tab_id }) ??
+    unmeteredBreach(db, paneId, row.owner_id)
+  );
+}
+
+/**
+ * Backends that report no spend cannot run under a cap (review R1, A7): every
+ * turn would read as free, so the cap would never stop them. Refused at
+ * admission — "usage unavailable" is not zero spend.
+ */
+const UNMETERED = /--backend (codex|cursor|antigravity)\b/;
+function unmeteredBreach(
+  db: Database.Database,
+  paneId: string,
+  ownerId: string | null,
+  cfg: CapConfig = capConfig(),
+): CapBreach | null {
+  const cmd = (
+    db.prepare('SELECT startup_cmd FROM panes WHERE id = ?').get(paneId) as
+      | { startup_cmd: string | null }
+      | undefined
+  )?.startup_cmd;
+  const backend = cmd?.match(UNMETERED)?.[1];
+  if (!backend) return null;
+  const cap = cfg.agentUsd ?? (ownerId ? userCap(db, ownerId, cfg) : cfg.userUsd);
+  if (!cap) return null;
+  return {
+    scope: 'unmetered',
+    spent: 0,
+    cap,
+    message: `the ${backend} backend reports no usage, so it cannot run while a spending cap is set — use a Claude chat, or ask an admin to lift the cap.`,
+  };
 }
 
 /**

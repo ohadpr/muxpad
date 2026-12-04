@@ -1302,7 +1302,11 @@ export function attachWsServer(deps: {
       // "unknown", not as 1970.
       return conn && conn.lastHumanSendAt > 0 ? conn.lastHumanSendAt : null;
     };
-    deps.agentBridge.slash = (paneId, cmd) => sendToRunner(paneId, { t: 'slash', cmd });
+    // A /compact is a paid turn: over a cap it does not start (R1, A5).
+    deps.agentBridge.slash = (paneId, cmd) =>
+      cmd === 'compact' && capBreachForPane(deps.db, paneId)
+        ? false
+        : sendToRunner(paneId, { t: 'slash', cmd });
     /**
      * STOP A TURN FROM OUTSIDE THE BROWSER.
      *
@@ -1830,6 +1834,10 @@ export function attachWsServer(deps: {
     if (!conn || conn.turnActive) return; // no runner, or busy → wait
     const next = queue.peek(paneId);
     if (!next) return;
+    // team-muxpad (review R1, A5): the cap is checked at DISPATCH, not only at
+    // admission — a turn that crossed it must not let queued work start. The
+    // work stays queued (its owner can cancel it) until the window rolls.
+    if (capBreachForPane(deps.db, paneId)) return;
     if (sendToRunner(paneId, { t: 'send', text: next.text })) {
       // Claim busy immediately: the runner's turn-start reaffirms it, but a
       // second drain must not fire before it echoes back.
@@ -3944,6 +3952,12 @@ export function attachWsServer(deps: {
                 msg.cmd === 'compact' && typeof msg.args === 'string'
                   ? msg.args.slice(0, 2000)
                   : undefined;
+              // A /compact is a paid turn: over a cap it does not start (R1, A5).
+              const overCap = msg.cmd === 'compact' ? capBreachForPane(deps.db, chatPaneId) : null;
+              if (overCap) {
+                send({ t: 'notice', message: `cost cap reached — ${overCap.message}` });
+                return;
+              }
               if (
                 !sendToRunner(chatPaneId, { t: 'slash', cmd: msg.cmd, ...(args ? { args } : {}) })
               ) {
