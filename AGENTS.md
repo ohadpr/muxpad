@@ -35,9 +35,27 @@ file at a time, and has measured 360–560 s.
 ## Other checks
 
 ```sh
-pnpm -s typecheck                    # incremental, ~5 s
+pnpm -s typecheck                    # incremental, ~5 s — BUT SEE BELOW
 npx biome check --write <files>      # milliseconds; pass the files you touched
 ```
+
+### `typecheck` IS A BUILD, AND THIS CHECKOUT IS THE RUNNING INSTALL
+
+`typecheck` is `tsc -b shared server web`. The `-b` emits: it rewrites
+`server/dist`, and `server/dist/agent-runner/index.js` is the file every NEW
+agent runner is spawned from. So running it in the live checkout leaves the
+long-lived server process on the build it started with while every runner
+spawned afterwards is on your uncommitted code.
+
+That is where `[ws] … Either a runner end-path leaked (stale runner build?)`
+comes from. Measured: `server/dist/index.js` was rewritten mid-session by a
+routine typecheck while the server had been up since the previous build.
+
+It is not fatal — nothing tonight changed the server↔runner protocol — but a
+protocol change made this way WOULD be, and the mixed state is invisible.
+
+**So: typecheck in a worktree, not in the install.** That is the same reason
+the worktree advice above exists, and it is the strongest one.
 
 ## Ask several things per call
 
