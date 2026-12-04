@@ -1135,6 +1135,9 @@ export function attachWsServer(deps: {
     clearTimeout(partedTurns.get(paneId)?.timer);
     const timer = setTimeout(() => {
       partedTurns.delete(paneId);
+      // Review R3 (F6): the parked turn held its owner's slot under the
+      // running-turn limit; it is over now, so queued work elsewhere may go.
+      drainOthers(paneId);
       // Nothing came back. The turn is over and it did not finish — which is
       // what `fatal` says, and what the retirement settle, the crashed mark on
       // the card and `holdOpen` all already handle.
@@ -1162,6 +1165,7 @@ export function attachWsServer(deps: {
     clearTimeout(parked.timer);
     partedTurns.delete(paneId);
     if (stillMidTurn) return true;
+    queueMicrotask(() => drainOthers(paneId)); // its slot is free (R3, F6)
     deps.events.emit({
       type: 'agent_turn',
       pane_id: paneId,
@@ -1312,11 +1316,14 @@ export function attachWsServer(deps: {
       // "unknown", not as 1970.
       return conn && conn.lastHumanSendAt > 0 ? conn.lastHumanSendAt : null;
     };
-    // A /compact is a paid turn: over a cap it does not start (R1, A5).
-    deps.agentBridge.slash = (paneId, cmd) =>
-      cmd === 'compact' && capBreachForPane(deps.db, paneId)
-        ? false
-        : sendToRunner(paneId, { t: 'slash', cmd });
+    // A /compact is a paid turn: over a cap it does not start (R1, A5), and
+    // it takes a running-turn slot like a send (R3, F6).
+    deps.agentBridge.slash = (paneId, cmd) => {
+      if (slashRefusal(paneId, cmd)) return false;
+      if (!sendToRunner(paneId, { t: 'slash', cmd })) return false;
+      reserveSlashTurn(paneId, cmd);
+      return true;
+    };
     /**
      * STOP A TURN FROM OUTSIDE THE BROWSER.
      *
@@ -1839,7 +1846,36 @@ export function attachWsServer(deps: {
   // Runs one message per call; the next drains when this message's turn-done
   // arrives (or when the runner reconnects), keeping the batch strictly serial
   // and each pending bubble visible until its own turn actually starts.
-  const runningTurns = () => [...agentRunners].filter(([, c]) => c.turnActive).map(([id]) => id);
+  // Review R3 (F6): a turn whose runner's SOCKET dropped is still running
+  // until the runner hellos back idle or the reconnect grace gives it up
+  // (`partedTurns`), so it keeps its slot — or a send in that gap would take
+  // it, and the hello would restore a second busy turn over the limit.
+  const runningTurns = () => [
+    ...new Set([
+      ...[...agentRunners].filter(([, c]) => c.turnActive).map(([id]) => id),
+      ...partedTurns.keys(),
+    ]),
+  ];
+  // Review R3 (F6): a /compact is a paid turn, so it takes a slot like a
+  // send. Null = it may go; else why it waits. A runner already mid-turn
+  // queues it behind that turn and needs no second slot.
+  const slashRefusal = (paneId: string, cmd: string): string | null => {
+    if (cmd !== 'compact') return null;
+    const over = capBreachForPane(deps.db, paneId);
+    if (over) return `cost cap reached — ${over.message}`;
+    if (agentRunners.get(paneId)?.turnActive) return null;
+    return turnLimitBreach(deps.db, paneId, runningTurns());
+  };
+  const reserveSlashTurn = (paneId: string, cmd: string) => {
+    const conn = agentRunners.get(paneId);
+    if (cmd !== 'compact' || !conn || conn.turnActive) return;
+    // Only Claude runs /compact as a turn (the others log "not supported" and
+    // would never end one, leaving the chat busy forever).
+    if (conn.backend !== 'claude') return;
+    // Optimistic, like a send's: the runner's turn-start/turn-done settle it.
+    conn.turnActive = true;
+    deps.cache.setAgentBusy(paneId, true);
+  };
   // A finished turn may free a slot under the per-person turn limit for a
   // DIFFERENT chat's queued work; offer it to every idle runner with a queue.
   const drainOthers = (except: string) => {
@@ -4035,17 +4071,18 @@ export function attachWsServer(deps: {
                 msg.cmd === 'compact' && typeof msg.args === 'string'
                   ? msg.args.slice(0, 2000)
                   : undefined;
-              // A /compact is a paid turn: over a cap it does not start (R1, A5).
-              const overCap = msg.cmd === 'compact' ? capBreachForPane(deps.db, chatPaneId) : null;
-              if (overCap) {
-                send({ t: 'notice', message: `cost cap reached — ${overCap.message}` });
+              // A /compact is a paid turn: over a cap it does not start (R1,
+              // A5), and it takes a running-turn slot like a send (R3, F6).
+              const refused = slashRefusal(chatPaneId, msg.cmd);
+              if (refused) {
+                send({ t: 'notice', message: refused });
                 return;
               }
               if (
                 !sendToRunner(chatPaneId, { t: 'slash', cmd: msg.cmd, ...(args ? { args } : {}) })
               ) {
                 send({ t: 'notice', message: 'agent is reconnecting — try again in a moment' });
-              }
+              } else reserveSlashTurn(chatPaneId, msg.cmd);
             }
             return;
           }
