@@ -551,11 +551,26 @@ export function createCodexBackend(
         stdio: ['ignore', 'pipe', 'pipe'],
       });
       child = proc;
+      /** A CHILD THAT HAS BEEN SUPERSEDED STOPS BEING HEARD.
+       *
+       * `child` is reassigned the moment the next turn spawns, so identity is
+       * the test. Without it a previous turn's late `close` — a process that
+       * emitted its result and took another second to exit, or one the stall
+       * watchdog SIGTERMed — lands after the NEXT turn has started and
+       * finishes that turn out from under it: `turn-done` for work still
+       * running, and the chat goes quiet with the agent still going.
+       *
+       * Found by an adversarial read of all four backends against each other:
+       * antigravity grew this guard when the fresh-start respawn made the
+       * race easy to hit, and these two were left with the same shape and no
+       * guard. */
+      const mine = () => child === proc;
       let buf = '';
       // StringDecoder so a multibyte UTF-8 codepoint split across two chunks
       // isn't corrupted (a plain d.toString() per chunk mangles it).
       const decoder = new StringDecoder('utf8');
       proc.stdout?.on('data', (d: Buffer) => {
+        if (!mine()) return;
         buf += decoder.write(d);
         let nl: number;
         // biome-ignore lint/suspicious/noAssignInExpressions: line-split loop
@@ -576,10 +591,12 @@ export function createCodexBackend(
         }
       });
       proc.stderr?.on('data', (d: Buffer) => {
+        if (!mine()) return;
         const s = d.toString().trim();
         if (s) log(dim(s.length > 300 ? `${s.slice(0, 300)}…` : s));
       });
       proc.on('error', (e) => {
+        if (!mine()) return;
         log(dim(`codex spawn error: ${e.message}`));
         if (!finished) {
           finished = true;
@@ -587,6 +604,7 @@ export function createCodexBackend(
         }
       });
       proc.on('close', (code) => {
+        if (!mine()) return;
         if (interrupted || closed) {
           // User Stop (or shutdown): mirror Claude — a deliberate interrupt is a
           // CLEAN finish (ok:true), not a red error. `closed` also blocks the

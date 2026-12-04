@@ -397,9 +397,24 @@ export function createCursorBackend(
         stdio: ['ignore', 'pipe', 'pipe'],
       });
       child = proc;
+      /** A CHILD THAT HAS BEEN SUPERSEDED STOPS BEING HEARD.
+       *
+       * `child` is reassigned the moment the next turn spawns, so identity is
+       * the test. Without it a previous turn's late `close` — a process that
+       * emitted its result and took another second to exit, or one the stall
+       * watchdog SIGTERMed — lands after the NEXT turn has started and
+       * finishes that turn out from under it: `turn-done` for work still
+       * running, and the chat goes quiet with the agent still going.
+       *
+       * Found by an adversarial read of all four backends against each other:
+       * antigravity grew this guard when the fresh-start respawn made the
+       * race easy to hit, and these two were left with the same shape and no
+       * guard. */
+      const mine = () => child === proc;
       let buf = '';
       const decoder = new StringDecoder('utf8'); // avoid multibyte corruption across chunks
       proc.stdout?.on('data', (d: Buffer) => {
+        if (!mine()) return;
         armStallWatch(); // any NDJSON activity resets the quiet-period timer
         buf += decoder.write(d);
         let nl: number;
@@ -421,10 +436,12 @@ export function createCursorBackend(
         }
       });
       proc.stderr?.on('data', (d: Buffer) => {
+        if (!mine()) return;
         const s = d.toString().trim();
         if (s) log(dim(s.length > 300 ? `${s.slice(0, 300)}…` : s));
       });
       proc.on('error', (e) => {
+        if (!mine()) return;
         log(dim(`cursor spawn error: ${e.message}`));
         if (!finished) {
           finished = true;
@@ -432,6 +449,7 @@ export function createCursorBackend(
         }
       });
       proc.on('close', (code) => {
+        if (!mine()) return;
         if (interrupted || closed) {
           // Deliberate Stop/shutdown → clean finish (ok:true), mirror Claude;
           // `closed` also blocks a post-shutdown fresh-fallback respawn.

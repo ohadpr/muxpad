@@ -76,6 +76,55 @@ describe('cursor backend', () => {
     rmSync(dataDir, { recursive: true, force: true });
   });
 
+  /**
+   * ── A SUPERSEDED CHILD MUST STOP BEING HEARD ────────────────────────────
+   *
+   * A process that has been replaced can still emit. `child` is reassigned
+   * the moment the next turn spawns, so identity is the test — and the
+   * closure's own `finished` flag is NOT enough, because the paths that end a
+   * turn WITHOUT a `result` (Stop, the stall watchdog) leave it false. The
+   * old child's `close` then arrives while the next turn is live, sees
+   * `!finished`, and finishes the turn that is currently running: `turn-done`
+   * for work still in flight, and the chat goes quiet with the agent still
+   * going.
+   *
+   * Stop is the fast way to reach it; the stall watchdog is the same path
+   * three minutes later. Found by an adversarial read of the four backends
+   * against each other — antigravity grew this guard when its fresh-start
+   * respawn made the race easy to hit, and codex and cursor were left with
+   * the same shape and no guard.
+   */
+  it('a stalled turn’s child cannot end the NEXT turn when it finally exits', async () => {
+    const { b, frames, calls } = await boot();
+    b.send('hang');
+    b.send('next'); // queued behind it
+    await tick();
+    const first = calls[1]!.child;
+    line(first, { type: 'system', subtype: 'init', session_id: 'sess-stall' });
+    await tick();
+    vi.useFakeTimers();
+    try {
+      // The watchdog ends turn 1 WITHOUT a result, so turn 1's `finished`
+      // stays false — and it immediately starts turn 2 on a new child while
+      // the SIGTERMed first process is still alive.
+      first.stdout.emit('data', Buffer.from('\n'));
+      await vi.advanceTimersByTimeAsync(3 * 60_000);
+      expect(frames.filter((f) => f.t === 'turn-done')).toHaveLength(1);
+      expect(calls).toHaveLength(3);
+      const doneBefore = frames.filter((f) => f.t === 'turn-done').length;
+      // …and only now does the old process actually exit.
+      closeChild(first, 0);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(frames.filter((f) => f.t === 'turn-done')).toHaveLength(doneBefore);
+      // The live turn still ends on its own events, exactly once.
+      line(calls[2]!.child, { type: 'result', subtype: 'success' });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(frames.filter((f) => f.t === 'turn-done')).toHaveLength(doneBefore + 1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   async function boot(requestedSid: string | null = null) {
     const { host, frames } = makeHost();
     const { spawn, calls } = fakeSpawner();
