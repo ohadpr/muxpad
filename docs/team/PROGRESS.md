@@ -626,3 +626,44 @@ clean, and every suite passes:
 - the Slack app needs `users:read.email` (private-channel membership checks)
 - existing checkouts re-run `muxpad github setup-git` (repo-scoped tokens)
 - check an App-approved PR still shows "review required" on `main`
+
+## Review round 3
+
+**What**: two reviews of the round-2 result. `fix-bypass` (static) found 11
+issues and `live` (a black-box run against an isolated team instance) found
+11. One more was found while fixing: X1, a schedule's `--watch` command ran
+in the server process. That makes 22 distinct issues. Each decision (finding
+→ decision → test → commit) is in `docs/team/REVIEW-R3.md`.
+
+- **Fixed:** 19. **Not a bug:** 1 (L11, members creating chats in a
+  teammate's team workspace, by decision).
+- **Not done:** 2. L1 (a member's terminal runs as the server's account) is
+  sized at 5–7 days plus a Linux VM (`docs/team/UID-SPLIT-PLAN.md`), so it was
+  stopped and reported per the instruction. L6 (terminals not metered) has the
+  same fix. SETUP now says a member with a terminal is trusted like an admin.
+
+The highlights:
+
+- **Publish / attach by path**: roots are the artifacts dir or an admin
+  allowlist, never a working folder; a missing path gets the same 403 as a
+  forbidden one; the copy goes through one pinned handle; the staged bytes are
+  scanned and refused unless fully inspected. The CLI and `show_files` stage
+  into the artifacts dir first.
+- **Schedules**: `--watch` is admin-only; suspended schedules do nothing;
+  queued schedule work is re-authorized; a private chat's schedules are
+  private; per-person count and minimum interval.
+- **Identity**: the name comes from the verified email only; the say key is
+  not given to browsers.
+- **Data dir**: umask 077, 0700/0600, `UMask=0077` in both units.
+- **GitHub** mints by repository ID. **Costs**: the spawn tree has a durable
+  root. **Turn limit** covers /compact and reconnects. **Archive** scope is
+  applied in SQL, also on nodes. **Browser proxy** uses an exact allowlist,
+  and viewers are re-checked per frame.
+- **Live harness** is in `test/live-team/` and is a mandatory step in
+  UPSTREAM.md. On this commit it reports 261 PASS, 6 FAIL, 0 new; all 6 are
+  the known L1/L6 terminal findings.
+
+**Upgrade notes**: on the first team boot the data dir is tightened once (the
+`.perms-0700` marker). Display names stored from headers are cleared. Agents
+publish through `$MUXPAD_ARTIFACTS_DIR` (the CLI does this itself). A
+publish script that passed a working-folder path from a browser now gets 403.

@@ -304,14 +304,20 @@ Restart muxpad. To check it, publish a file from a pane
 (`echo hi > "$MUXPAD_ARTIFACTS_DIR/x.html"; muxpad publish "$MUXPAD_ARTIFACTS_DIR/x.html"`);
 the link should start with `https://pub.trayo.ai/`.
 
-**What may be published (review R2).** In team mode a publish source must be
-the caller's own: inside the working folder of one of their chats, or their
-artifacts folder (`$MUXPAD_ARTIFACTS_DIR` in every pane,
-`<tmp>/muxpad-artifacts/<user-id>`). Never the data dir, `~/.config`,
-`~/.claude`, `~/.codex`, `~/.ssh`, `~/.gnupg`, `~/.aws`, the service env file
-or the GitHub key, and never a file containing a connector secret or a
-private key. Every file of a directory is checked after resolving symlinks.
-An admin can add shared roots with `MUXPAD_PUBLISH_ROOTS=/srv/a:/srv/b`.
+**What may be published or attached by path (reviews R2, R3).** In team
+mode the server reads a file on someone's behalf only from a folder IT
+assigned: the owner's artifacts folder (`$MUXPAD_ARTIFACTS_DIR` in every pane,
+`<tmp>/muxpad-artifacts/<user-id>`), or an admin's shared roots
+(`MUXPAD_PUBLISH_ROOTS=/srv/a:/srv/b`). A chat's working folder is NOT a root
+(a member chooses it). `muxpad publish` and an agent's `show_files` copy the
+file into the artifacts folder first, so agents publish anything they can
+read. A browser cannot attach by path at all (it uploads). Never the data dir,
+any dot-folder in the home dir, the service env file or the GitHub key; only
+regular files with one name (no hard links); never a file named like a
+credential (`.env`, `*.pem`, `id_rsa`…); and the staged copy is scanned
+before it goes public — anything that cannot be fully inspected (over 8 MB,
+a zip/tar/gz/7z archive, unreadable) is refused. A missing path and a
+forbidden one get the same 403.
 Artifacts with no recorded publisher (published before this change, or
 restored from an older database) can be managed by admins only.
 
@@ -382,3 +388,17 @@ What happens over a cap:
 
 A turn already running is not stopped. `muxpad usage` and Settings → Team show
 spend per person and per chat.
+
+**What the caps do NOT cover (review R3, L6).** A member's own TERMINAL. A
+person over their cap can still run `claude` in a terminal on the shared
+model account, unmetered — and, more seriously, a terminal runs as the same
+Linux account as the server and can read its secrets (L1). Until the
+server/agent account split (`docs/team/UID-SPLIT-PLAN.md`) lands, treat a
+member with a terminal as trusted like an admin.
+
+**Schedules (review R3).** A member may have `MUXPAD_MAX_CRONS_PER_USER`
+schedules (default 25), none firing more often than every
+`MUXPAD_CRON_MIN_INTERVAL_MIN` minutes (default 5). A schedule that touches a
+private chat is private. A `--watch` command runs inside the SERVER process,
+so only a signed-in admin can create one, and it runs only while its owner is
+still an active admin.

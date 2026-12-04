@@ -109,7 +109,8 @@ const ANSI_RE = /\x1b\[[0-9;]*m/g;
 let logFile: string | null = null;
 try {
   const dir = join(process.env.MUXPAD_DATA_DIR ?? join(homedir(), '.muxpad'), 'agent-logs');
-  mkdirSync(dir, { recursive: true });
+  // Private to this account whatever the umask (review R3, L10).
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
   logFile = join(dir, `${paneId}.log`);
 } catch {
   logFile = null;
@@ -117,7 +118,9 @@ try {
 const fileLog = (line: string) => {
   if (!logFile) return;
   try {
-    appendFileSync(logFile, `${new Date().toISOString()} ${line.replace(ANSI_RE, '')}\n`);
+    appendFileSync(logFile, `${new Date().toISOString()} ${line.replace(ANSI_RE, '')}\n`, {
+      mode: 0o600,
+    });
   } catch {
     logFile = null; // disk gone/unwritable — don't retry per line
   }

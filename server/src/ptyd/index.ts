@@ -324,6 +324,11 @@ if (import.meta.url === pathToFileURL(invokedAs).href) {
   // Review R1: ptyd shares the server's EnvironmentFile on Linux but never
   // needs its secrets; drop them so no pane can inherit one.
   dropServiceSecrets();
+  // Review R3 (L10): in team mode what panes write — including into the data
+  // dir (agent logs, session files) — is 0600/0700, as the systemd unit's
+  // UMask=0077 says; this covers a ptyd started any other way.
+  const mode = (process.env.MUXPAD_AUTH_MODE ?? '').trim().toLowerCase();
+  if (mode && mode !== 'off') process.umask(0o077);
   const socketPath = process.env.MUXPAD_PTYD_SOCKET ?? `${process.env.HOME}/.muxpad/ptyd.sock`;
   const started = startPtyd({ socketPath }).then((h) => {
     console.log(`ptyd listening on ${socketPath}`);

@@ -58,6 +58,14 @@ pnpm --filter web test
 # serial: ~10 min, in the background, before committing
 cd server && npx vitest run --project serial --no-file-parallelism --reporter=dot > /tmp/serial.log 2>&1; echo EXIT $? >> /tmp/serial.log
 
+# MANDATORY (review R3): the live black-box harness against an ISOLATED
+# team-mode instance (port 7811, /tmp/muxpad-live-team; never :7777). It boots
+# its own ptyd + server from src, attacks them as a browser person, an
+# attacker and an agent, and stops only what it started. Exit 0 = no FAIL
+# beyond the known open ones it names (KNOWN lines); any NEW line is a
+# regression the merge brought in. ~3 min.
+test/live-team/run-all.sh
+
 git commit            # keep the default "Merge remote-tracking branch 'upstream/main'" subject;
                       # list conflicts and how each was resolved in the body
 ```

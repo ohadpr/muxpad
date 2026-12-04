@@ -22,7 +22,11 @@ server starts ptyd, but stopping/restarting/crashing the server never touches
 ptyd. Deploys therefore restart `muxpad.service` only.
 
 Data lives in `~muxpad/.muxpad` (sqlite DB, ptyd socket, transcripts archive,
-published artifacts). Keep it on local disk, and START IT FRESH: do not copy
+published artifacts). In team mode it is 0700 and everything in it 0600/0700:
+both units set `UMask=0077`, and the server tightens anything older once on
+boot (review R3, L10). The account split that would keep panes away from it
+entirely is sized in `UID-SPLIT-PLAN.md` and NOT built: today a terminal or an
+agent runs as `muxpad` and can read it. Keep it on local disk, and START IT FRESH: do not copy
 a personal muxpad's `~/.muxpad` onto the VM. If one is reused anyway, the
 first boot moves its `agent-notes.md` aside to `agent-notes.imported-*.md`
 (out of every agent's prompt) and deletes help pages for retired topics;
