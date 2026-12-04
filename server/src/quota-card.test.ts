@@ -39,7 +39,7 @@ function render(cooldowns: unknown[] = []) {
 }
 it('shows normalized weekly usage without marking a partially-used window as blocked', () => {
   const html = render();
-  expect(html).toContain('claude 2 · 7d 54%');
+  expect(html).toContain('claude-2 · 7d 54%');
   expect(html).toContain('width:54%');
   expect(html).not.toContain(' · blocked');
 });
@@ -52,6 +52,6 @@ it('labels an all-model five-hour cooldown as 5h rather than weekly', () => {
       reason: 'five_hour usage limit',
     },
   ]);
-  expect(html).toContain('claude 2 · 5h 100%');
+  expect(html).toContain('claude-2 · 5h 100%');
   expect(html).toContain(' · blocked');
 });
