@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { WebSocket, WebSocketServer } from 'ws';
 import { PaneManager } from '../runtime/PaneManager.js';
 import type { PaneRuntimeSpec } from '../runtime/PaneRuntime.js';
+import { dropServiceSecrets } from '../team/service-secrets.js';
 import {
   type CtrlMessage,
   type CtrlPushEvent,
@@ -314,6 +315,9 @@ const invokedAs = (() => {
   }
 })();
 if (import.meta.url === pathToFileURL(invokedAs).href) {
+  // Review R1: ptyd shares the server's EnvironmentFile on Linux but never
+  // needs its secrets; drop them so no pane can inherit one.
+  dropServiceSecrets();
   const socketPath = process.env.MUXPAD_PTYD_SOCKET ?? `${process.env.HOME}/.muxpad/ptyd.sock`;
   startPtyd({ socketPath }).then(() => {
     console.log(`ptyd listening on ${socketPath}`);

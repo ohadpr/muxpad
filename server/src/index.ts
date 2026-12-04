@@ -83,6 +83,7 @@ import { ChatClockSweeper } from './tab-clock.js';
 import { ChatRetirer, clearReadyMarks, reconcileDeadChats } from './tab-retire.js';
 import { tailnetHostname } from './tailnet-hostname.js';
 import { teamAuthStartupError } from './team/identity.js';
+import { captureServiceSecrets } from './team/service-secrets.js';
 import { clearOrphanedTunnelBase, ensureTunnelApp } from './tunnel/TunnelApp.js';
 import { readNamedTunnel } from './tunnel/named.js';
 import { VoiceSessionManager, glossaryInstructions } from './voice/VoiceSessionManager.js';
@@ -90,6 +91,9 @@ import { openAiVoiceTransport } from './voice/live.js';
 import { attachWsServer } from './ws.js';
 
 const config = loadConfig();
+// team-muxpad (review R1): connector and proxy secrets leave process.env
+// before anything is spawned, so no child of this server inherits them.
+captureServiceSecrets();
 // team-muxpad (review R1): a team install with a broken auth configuration
 // refuses to start rather than running open.
 const teamAuthProblem = teamAuthStartupError();

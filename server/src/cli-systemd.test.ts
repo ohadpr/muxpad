@@ -1,5 +1,13 @@
 import { execFile } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -111,5 +119,55 @@ describe('muxpad service print', () => {
     expect(server).toContain('/server/dist/index.js');
     expect(server).toContain('Environment=MUXPAD_HOST=127.0.0.1');
     expect(server).toContain('KillMode=process');
+  });
+});
+
+describe('service install and the env file (review R1, L7)', () => {
+  function installHost() {
+    const h = linuxHost();
+    const bin = join(h.home, 'bin');
+    writeFileSync(join(bin, 'loginctl'), '#!/bin/sh\nexit 0\n');
+    chmodSync(join(bin, 'loginctl'), 0o755);
+    const envfile = join(h.home, '.config', 'muxpad', 'env');
+    mkdirSync(dirname(envfile), { recursive: true });
+    return { ...h, envfile };
+  }
+  const install = (env: NodeJS.ProcessEnv) =>
+    execFileAsync(MUXPAD_BIN, ['service', 'install'], { env }).then(
+      (r) => ({ code: 0, err: r.stderr }),
+      (e: { code?: number; stderr?: string }) => ({ code: e.code ?? 1, err: e.stderr ?? '' }),
+    );
+
+  it('tightens an existing world-readable env file without touching its bytes', async () => {
+    const h = installHost();
+    writeFileSync(h.envfile, 'MUXPAD_SLACK_BOT_TOKEN=xoxb-fake\n', { mode: 0o644 });
+    chmodSync(h.envfile, 0o644);
+    const r = await install(h.env);
+    expect(r.code, r.err).toBe(0);
+    expect(statSync(h.envfile).mode & 0o777).toBe(0o600);
+    expect(readFileSync(h.envfile, 'utf8')).toBe('MUXPAD_SLACK_BOT_TOKEN=xoxb-fake\n');
+  });
+
+  it('creates a fresh one as 600 even under umask 022', async () => {
+    const h = installHost();
+    const r = await install(h.env);
+    expect(r.code, r.err).toBe(0);
+    expect(statSync(h.envfile).mode & 0o777).toBe(0o600);
+  });
+
+  it('refuses a symlinked env file before enabling anything', async () => {
+    const h = installHost();
+    writeFileSync(join(h.home, 'elsewhere'), 'X=1\n');
+    symlinkSync(join(h.home, 'elsewhere'), h.envfile);
+    const r = await install(h.env);
+    expect(r.code).not.toBe(0);
+    expect(r.err).toMatch(/symlink/);
+    let calls = '';
+    try {
+      calls = readFileSync(h.calls, 'utf8');
+    } catch {
+      /* systemd never asked */
+    }
+    expect(calls).not.toMatch(/enable|start/);
   });
 });

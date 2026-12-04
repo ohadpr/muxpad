@@ -5396,12 +5396,30 @@ cmd_service() {
       local nodebin
       nodebin="$(command -v node)"
       mkdir -p "$unitdir" "$(dirname "$envfile")"
-      service_render_units "$unitdir" "$nodebin" "$envfile"
-      if [ ! -f "$envfile" ]; then
-        service_env_template > "$envfile"
-        chmod 600 "$envfile"
+      # The env file holds the proxy secret and connector credentials (review
+      # R1, L7): a symlink or someone else's file is refused; an existing file
+      # readable by others is tightened in place (contents untouched); a new
+      # one is created under umask 077, never briefly world-readable.
+      if [ -L "$envfile" ]; then
+        echo "muxpad service install: refusing — $envfile is a symlink; make it a regular file you own" >&2
+        exit 1
+      fi
+      if [ -e "$envfile" ]; then
+        if [ ! -f "$envfile" ] || [ ! -O "$envfile" ]; then
+          echo "muxpad service install: refusing — $envfile is not a regular file owned by $(id -un)" >&2
+          exit 1
+        fi
+        local envmode
+        envmode="$(stat -c %a "$envfile" 2>/dev/null || stat -f %Lp "$envfile")"
+        if [ "${envmode: -2}" != "00" ]; then
+          chmod 600 "$envfile"
+          echo "tightened $envfile from mode $envmode to 600 (it holds secrets)" >&2
+        fi
+      else
+        (umask 077 && service_env_template > "$envfile")
         echo "wrote $envfile (edit it, then: systemctl --user restart muxpad)"
       fi
+      service_render_units "$unitdir" "$nodebin" "$envfile"
       systemctl --user daemon-reload
       systemctl --user enable muxpad-ptyd.service muxpad.service
       # Without lingering a user service dies at logout and never comes back

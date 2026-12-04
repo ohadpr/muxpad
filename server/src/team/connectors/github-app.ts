@@ -6,6 +6,7 @@ import { ChatActionStore } from '../../store/ChatActionStore.js';
 import { PaneStore } from '../../store/PaneStore.js';
 import { currentPrincipal } from '../actor.js';
 import { recordAudit } from '../audit.js';
+import { serviceSecret } from '../service-secrets.js';
 import { attributionFor, attributionLine } from './attribution.js';
 
 /**
@@ -35,8 +36,8 @@ export interface GithubConfig {
 export function githubConfig(env: NodeJS.ProcessEnv = process.env): GithubConfig | null {
   const appId = env.MUXPAD_GITHUB_APP_ID?.trim();
   const installationId = env.MUXPAD_GITHUB_APP_INSTALLATION_ID?.trim();
-  const keyFile = env.MUXPAD_GITHUB_APP_PRIVATE_KEY_FILE?.trim();
-  const inlineKey = env.MUXPAD_GITHUB_APP_PRIVATE_KEY?.trim();
+  const keyFile = serviceSecret('MUXPAD_GITHUB_APP_PRIVATE_KEY_FILE', env)?.trim();
+  const inlineKey = serviceSecret('MUXPAD_GITHUB_APP_PRIVATE_KEY', env)?.trim();
   if (!appId || !installationId || (!keyFile && !inlineKey)) return null;
   let privateKey = inlineKey ?? '';
   if (keyFile) {

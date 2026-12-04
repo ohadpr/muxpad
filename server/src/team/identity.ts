@@ -5,6 +5,7 @@ import { apiCredential, isExempt } from '../api-auth.js';
 import { verifyPaneKey } from '../pane-key.js';
 import { type UserRow, UserStore } from './UserStore.js';
 import { runAs } from './actor.js';
+import { serviceSecret } from './service-secrets.js';
 
 /**
  * WHO IS CALLING — team edition (milestone 3).
@@ -90,7 +91,7 @@ export function teamAuthConfig(env: NodeJS.ProcessEnv = process.env): TeamAuthCo
     allowedDomains: list(env.MUXPAD_AUTH_ALLOWED_DOMAIN).map((d) => d.replace(/^@/, '')),
     allowedEmails: list(env.MUXPAD_AUTH_ALLOWED_EMAILS),
     admins: list(env.MUXPAD_ADMINS),
-    proxySecret: env.MUXPAD_AUTH_PROXY_SECRET?.trim() || null,
+    proxySecret: serviceSecret('MUXPAD_AUTH_PROXY_SECRET', env)?.trim() || null,
     devUser: env.MUXPAD_DEV_USER?.trim().toLowerCase() || null,
   };
 }

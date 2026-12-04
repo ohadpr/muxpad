@@ -3,6 +3,7 @@ import { Hono } from 'hono';
 import { ChatActionStore } from '../../store/ChatActionStore.js';
 import { PaneStore } from '../../store/PaneStore.js';
 import { recordAudit } from '../audit.js';
+import { serviceSecret } from '../service-secrets.js';
 import { attributionFor, attributionLine } from './attribution.js';
 
 /**
@@ -27,7 +28,7 @@ export interface SlackDeps {
 }
 
 export function slackToken(env: NodeJS.ProcessEnv = process.env): string | null {
-  const t = env.MUXPAD_SLACK_BOT_TOKEN?.trim();
+  const t = serviceSecret('MUXPAD_SLACK_BOT_TOKEN', env)?.trim();
   return t ? t : null;
 }
 
