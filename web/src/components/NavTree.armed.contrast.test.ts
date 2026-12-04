@@ -12,8 +12,11 @@ import { describe, expect, it } from 'vitest';
  * than what it replaced, and nothing else in the app would notice.
  *
  * The fill is `--armed-fill` (--danger mixed with 12% --fg) and the ink is
- * `--bg`. Raw --danger does NOT pass here: acme sits at 4.18:1 and dracula at
- * 4.53:1 against their own backgrounds, which is why the mix exists. Computed
+ * `--bg`. Raw --danger did NOT pass here when the mix was added: acme sat at
+ * 4.18:1. acme's --danger has since been deepened so that it reads as TEXT on
+ * its own cream (themes.test.ts, the semantic-ink sweep), and raw now clears
+ * 4.5 everywhere — dracula is the floor at 4.53:1, a hair over. The mix stays
+ * for that hair: it is the margin, not the pass. Computed
  * from the stylesheet rather than asserted, so a theme added later fails here
  * instead of on somebody's screen.
  */
@@ -78,10 +81,14 @@ describe('the armed destructive control, on every theme that ships', () => {
     for (const m of measured) expect(m.r, `${m.name} armed label`).toBeGreaterThanOrEqual(4.5);
   });
 
-  it('records why the mix is there: raw --danger would fail', () => {
-    // Not decoration. If a later change points --armed-fill back at --danger,
-    // the test above goes red and this says what the mix was buying.
+  it('records what the mix buys: margin over raw --danger on the worst theme', () => {
+    // Raw --danger passes by 0.03 on dracula and failed outright on acme until
+    // acme's danger was deepened. If a later change points --armed-fill back at
+    // --danger, this goes red and says what the mix was buying.
+    const pct = armedMixPercent();
     const raw = themes().map((t) => ratio(rgb(t.danger), rgb(t.bg)));
-    expect(Math.min(...raw)).toBeLessThan(4.5);
+    const mixed = themes().map((t) => ratio(mix(t.danger, t.fg, pct), rgb(t.bg)));
+    expect(Math.min(...raw)).toBeLessThan(4.75);
+    expect(Math.min(...mixed)).toBeGreaterThan(Math.min(...raw) + 0.25);
   });
 });
