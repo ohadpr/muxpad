@@ -362,8 +362,10 @@ can promote others in Settings → Team. That same page holds the audit log:
 The SQLite triggers refuse UPDATE and DELETE on `audit_log`. To keep a copy
 off the VM, back up `~/.muxpad/db.sqlite` (`sqlite3 ~/.muxpad/db.sqlite ".backup /path"`).
 
-**When someone leaves (review R2).** Removing them from the Google group stops
-new sign-ins and nothing else. Also press **Disable** next to their name in
+**When someone leaves (review R2).** There is no Google group: anyone in an
+allowed domain who can reach the tailnet URL can sign in. Suspending their
+Google Workspace account or removing them from the tailnet stops new sign-ins
+and nothing else. Also press **Disable** next to their name in
 Settings → Team (or `PATCH /api/users/<id> {"disabled":true}` as a signed-in
 admin). That refuses their sign-in and every one of their agents' pane keys,
 closes their open sockets, stops their schedules from firing, switches their
