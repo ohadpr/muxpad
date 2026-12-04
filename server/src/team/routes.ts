@@ -11,7 +11,7 @@ import { resolveCronId, viewerTabFilter } from './access.js';
 import { actorUserId } from './actor.js';
 import { listAudit } from './audit.js';
 import { usageSummary } from './costs.js';
-import { cronTargetRefusal, tabIsPrivate } from './cron-access.js';
+import { cronTargetRefusal, cronTouchesPrivate, tabIsPrivate } from './cron-access.js';
 import {
   isAdmin,
   isConfiguredAdmin,
@@ -220,6 +220,18 @@ export function teamUserRoutes(deps: {
            UPDATE tabs SET visibility = 'private' WHERE id IN (SELECT id FROM sub)`,
         )
         .run(tab.id);
+    // Review R3 (live #4): schedules that run in or report to a chat that is
+    // now private (or its sub-chats) become private with it.
+    if (v === 'private')
+      deps.db
+        .prepare(
+          `WITH RECURSIVE sub(id) AS (
+             SELECT ? UNION SELECT t.id FROM tabs t JOIN sub ON t.spawned_by = sub.id)
+           UPDATE crons SET visibility = 'private'
+            WHERE target_pane IN (SELECT p.id FROM panes p WHERE p.tab_id IN (SELECT id FROM sub))
+               OR result_tab IN (SELECT id FROM sub)`,
+        )
+        .run(tab.id);
     const fresh = tabs.getById(tab.id);
     if (fresh && deps.events && deps.cache) {
       deps.events.emit({ type: 'tab.updated', tab: decorateTab(deps.cache, deps.db, fresh) });
@@ -255,6 +267,24 @@ export function teamUserRoutes(deps: {
     // Exactly the row the guard authorized — never every same-named one (V10).
     const id = resolveCronId(deps.db, ref);
     if (!id) return c.json(missing, 404);
+    // Review R3 (live #4): a schedule touching anything private stays private.
+    if (v === 'team') {
+      const row = deps.db
+        .prepare('SELECT target_pane, result_tab, workspace_id FROM crons WHERE id = ?')
+        .get(id) as
+        | { target_pane: string | null; result_tab: string | null; workspace_id: string | null }
+        | undefined;
+      if (row && cronTouchesPrivate(deps.db, row))
+        return c.json(
+          {
+            error: {
+              code: 'conflict',
+              message: 'this schedule runs in or reports to a private chat, so it stays private',
+            },
+          },
+          409,
+        );
+    }
     // A private schedule's prompt lands in its chat: that chat must be
     // private too (review R2, F6). The fire path refuses it as well.
     if (v === 'private') {

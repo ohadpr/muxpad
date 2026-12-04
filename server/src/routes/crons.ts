@@ -18,8 +18,10 @@ import { PaneStore } from '../store/PaneStore.js';
 import { TabStore } from '../store/TabStore.js';
 import { WorkspaceStore } from '../store/WorkspaceStore.js';
 import { cronVisibleTo } from '../team/access.js';
-import { cronTargetRefusal } from '../team/cron-access.js';
-import { principalOf, teamAuthConfig } from '../team/identity.js';
+import { cronLimitRefusal, cronTargetRefusal, cronTouchesPrivate } from '../team/cron-access.js';
+import { isSignedInAdmin, principalOf, teamAuthConfig } from '../team/identity.js';
+
+const teamMode = () => teamAuthConfig().mode !== 'off';
 
 /**
  * REST for `muxpad cron`. Thin: every scheduling decision lives in
@@ -171,6 +173,20 @@ export function cronsRoutes(deps: {
     // report to what its creator may.
     const refused = cronTargetRefusal(deps.db, principalOf(c), body);
     if (refused) return c.json({ error: { code: 'forbidden', message: refused } }, 403);
+    // Review R3: a watch command runs AS THE SERVER — admins only in team mode.
+    if (body.watch_cmd !== undefined && teamMode() && !isSignedInAdmin(principalOf(c)))
+      return c.json(
+        {
+          error: {
+            code: 'forbidden',
+            message: 'watch commands run as the server; in team mode only an admin may set one',
+          },
+        },
+        403,
+      );
+    // Review R3 (live #8): per-person count and minimum interval.
+    const limited = cronLimitRefusal(deps.db, principalOf(c), { schedule, tz }, true);
+    if (limited) return c.json(bad(limited[1]), limited[0]);
 
     if (s.countEnabled() >= MAX_ENABLED_CRONS)
       return c.json(
@@ -216,6 +232,12 @@ export function cronsRoutes(deps: {
       ...(body.watch_cmd === undefined ? {} : { watch_cmd: body.watch_cmd }),
       next_due_at: nextAfter(schedule, tz, now),
     });
+    // Review R3 (live #4): a schedule that runs in, reports to or opens into
+    // something private is private.
+    if (teamMode() && cronTouchesPrivate(deps.db, body)) {
+      deps.db.prepare("UPDATE crons SET visibility = 'private' WHERE id = ?").run(cron.id);
+      cron.visibility = 'private';
+    }
     emitCronTabUpdate(deps, cron.target_pane);
     return c.json(cron, 201);
   });
@@ -278,6 +300,23 @@ export function cronsRoutes(deps: {
       result_tab: body.result_tab,
     });
     if (refused) return c.json({ error: { code: 'forbidden', message: refused } }, 403);
+    if (body.schedule !== undefined || body.tz !== undefined || body.enabled === true) {
+      const limited = cronLimitRefusal(
+        deps.db,
+        principalOf(c),
+        { schedule, tz, excludeId: cron.id },
+        body.enabled === true && !cron.enabled,
+      );
+      if (limited) return c.json(bad(limited[1]), limited[0]);
+    }
+    if (
+      teamMode() &&
+      cronTouchesPrivate(deps.db, {
+        workspace_id: body.workspace_id,
+        result_tab: body.result_tab ?? undefined,
+      })
+    )
+      deps.db.prepare("UPDATE crons SET visibility = 'private' WHERE id = ?").run(cron.id);
     if (body.workspace_id !== undefined) {
       if (cron.target_kind !== 'new-tab')
         return c.json(bad('only a --new-tab cron has a workspace to move'), 400);

@@ -44,6 +44,7 @@ import {
   cronSuspended,
   cronTargetRefusal,
   tabIsPrivate,
+  watchMayRun,
 } from '../team/cron-access.js';
 import type { Principal } from '../team/identity.js';
 import { CronStore } from './CronStore.js';
@@ -291,6 +292,14 @@ export class CronScheduler {
     const cron = this.store.getById(cronId);
     if (!cron) return null;
     const at = this.now();
+    if (cronSuspended(cron, this.deps.db)) {
+      const result: CronFireResult = {
+        outcome: 'error',
+        detail: 'suspended — unowned, or its owner is disabled',
+      };
+      this.record(cron, at, at, result, { manual: true });
+      return result;
+    }
     const result = await this.fire(cron, at, 0, at);
     this.record(cron, at, at, result, { manual: true });
     return result;
@@ -299,6 +308,14 @@ export class CronScheduler {
   // ── Due handling ─────────────────────────────────────────────────────────
 
   private async runDue(cron: Cron, now: number): Promise<void> {
+    // Review R3 (F10): a suspended schedule (unowned in team mode, or its
+    // owner disabled) does NO work — no watch subprocess, no fire, no cap
+    // bookkeeping. It only moves on to its next slot.
+    if (cronSuspended(cron, this.deps.db)) {
+      this.store.recordOutcome(cron.id, { at: now, status: 'suspended', ok: false });
+      this.store.setNextDue(cron.id, this.store.nextFireAfter(cron.id, now));
+      return;
+    }
     // Enumerate NOMINAL slots. `next_due_at` carries this cron's deterministic
     // jitter, so the nominal anchor is exactly next_due_at - jitter_ms, and a
     // nominal slot S is due once now >= S + jitter — i.e. S <= now - jitter.
@@ -344,8 +361,21 @@ export class CronScheduler {
     // only once a fire has actually been delivered (below).
     let seen = false;
     let watched: WatchReading | null = null;
+    if (cron.watch_cmd && !watchMayRun(this.deps.db, cron)) {
+      // Review R3: the command would run as the server; only an admin's may.
+      this.store.recordOutcome(cron.id, {
+        at: now,
+        status: 'watch:refused (team mode: only an admin’s schedule may run a watch command)',
+        ok: false,
+      });
+      this.store.setNextDue(cron.id, this.store.nextFireAfter(cron.id, now));
+      return;
+    }
     if (cron.watch_cmd) {
       watched = await this.readWatch(cron);
+      // The owner or the row may have changed while the command ran.
+      const live = this.store.getById(cron.id);
+      if (!live || cronSuspended(live, this.deps.db) || !watchMayRun(this.deps.db, live)) return;
       if (watched.hash === cron.watch_hash) {
         this.store.setWatchHash(cron.id, watched.hash);
         // Not a run. One row per check would bury the fires that matter in a

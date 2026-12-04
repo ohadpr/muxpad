@@ -90,6 +90,7 @@ import { runAs } from './team/actor.js';
 import { recordAudit } from './team/audit.js';
 import { browserAccess } from './team/browser-access.js';
 import { capBreachForPane, onSpend, recordUsage, turnLimitBreach } from './team/costs.js';
+import { queuedCronRefused } from './team/cron-access.js';
 import { filterEventFor, subscriberView } from './team/event-filter.js';
 import { type Principal, principalForNodeHeaders, teamAuthConfig } from './team/identity.js';
 import { freshPrincipal, mayAct, recheckLiveSockets, trackLiveSocket } from './team/live-access.js';
@@ -663,6 +664,13 @@ export function attachWsServer(deps: {
     queueMicrotask(() => {
       recheckQueued = false;
       recheckLiveSockets();
+      // Review R3 (F11): and queued schedule work is re-authorized too, so a
+      // private schedule's pending prompt never shows in a chat just shared.
+      try {
+        purgeAllRefusedCronWork();
+      } catch {
+        /* best effort; dispatch re-checks anyway */
+      }
     });
   });
   // Which machine owns a pane. One resolver, so no two call sites can
@@ -1838,9 +1846,26 @@ export function attachWsServer(deps: {
     for (const [id, c] of agentRunners)
       if (id !== except && !c.turnActive && queue.count(id) > 0) drainQueue(id);
   };
+  // Review R3 (F11): queued text from a schedule is dropped once that
+  // schedule may no longer drive this chat (deleted, owner disabled, or a
+  // private schedule whose chat is now shared). Returns true if any went.
+  const purgeRefusedCronWork = (paneId: string): boolean => {
+    let dropped = false;
+    for (const r of queue.list(paneId))
+      if (queuedCronRefused(deps.db, r.text, paneId) && queue.remove(r.id, paneId)) dropped = true;
+    if (dropped) broadcastQueue(paneId);
+    return dropped;
+  };
+  const purgeAllRefusedCronWork = () => {
+    const ids = deps.db.prepare('SELECT DISTINCT pane_id FROM agent_queue').all() as {
+      pane_id: string;
+    }[];
+    for (const { pane_id } of ids) purgeRefusedCronWork(pane_id);
+  };
   const drainQueue = (paneId: string) => {
     const conn = agentRunners.get(paneId);
     if (!conn || conn.turnActive) return; // no runner, or busy → wait
+    purgeRefusedCronWork(paneId);
     const next = queue.peek(paneId);
     if (!next) return;
     // team-muxpad (review R1, A5): the cap is checked at DISPATCH, not only at
