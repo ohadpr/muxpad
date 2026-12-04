@@ -936,3 +936,86 @@ it('pauses the 2s pending poll while the document is hidden and resumes on retur
     spy.mockRestore();
   }
 });
+
+it('shows later approval requests after a cancelled passkey is retried and succeeds', async () => {
+  vi.mocked(passkeyCeremony).mockRejectedValueOnce(
+    Object.assign(Error('cancelled'), { name: 'NotAllowedError' }),
+  );
+  await render();
+  // First attempt fails (sets blocked=true); dialog reopens so the human can retry.
+  await click('Approve with passkey');
+  expect(host.querySelector('dialog')!.open).toBe(true);
+  // Second attempt succeeds and empties the pending list.
+  await click('Approve with passkey');
+  expect(host.querySelector('dialog')!.open).toBe(false);
+  // A fresh request arrives later on the same chat. Without clearing `blocked`
+  // on the confirmed terminal result, poll() skips every future request forever.
+  const later = {
+    ...request,
+    id: 'request-later',
+    fingerprint: 'immutable-later',
+    payload: { ...request.payload, text: 'second message after retry' },
+  };
+  pending = [later];
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2000);
+  });
+  expect(host.querySelector('dialog')!.open).toBe(true);
+  expect(host.textContent).toContain('second message after retry');
+});
+
+it('advances to a queued request when a blocked/cancelled-Deny request disappears at the broker', async () => {
+  vi.mocked(passkeyCeremony).mockRejectedValueOnce(new Error('Confirmation cancelled'));
+  await render();
+  // Deny closes the dialog and latches `blocked` when the ceremony is cancelled.
+  await click('Deny');
+  expect(host.querySelector('dialog')!.open).toBe(false);
+  // Request A expires/leaves the broker while request B is already queued.
+  const next = {
+    ...request,
+    id: 'request-queued',
+    fingerprint: 'immutable-queued',
+    payload: { ...request.payload, text: 'queued behind cancelled deny' },
+  };
+  pending = [next];
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2000);
+  });
+  expect(host.querySelector('dialog')!.open).toBe(true);
+  expect(host.textContent).toContain('queued behind cancelled deny');
+});
+
+it('does not resurrect a dismissed request when a later request finishes', async () => {
+  vi.mocked(passkeyCeremony).mockRejectedValueOnce(
+    Object.assign(Error('cancelled'), { name: 'NotAllowedError' }),
+  );
+  const second = {
+    ...request,
+    id: 'request-b',
+    fingerprint: 'immutable-b',
+    payload: { ...request.payload, text: 'second request' },
+  };
+  pending = [request, second];
+  await render();
+  // Fail once so Close appears, then dismiss request A without deciding it.
+  await click('Approve with passkey');
+  await click('Close');
+  expect(host.querySelector('dialog')!.open).toBe(false);
+  // Next poll surfaces request B; approving B refreshes pending (where A still
+  // sits undecided at the broker) and must not reopen A.
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2000);
+  });
+  expect(host.querySelector('dialog')!.open).toBe(true);
+  expect(host.textContent).toContain('second request');
+  const api = vi.mocked(passkeyAPI).getMockImplementation()!;
+  vi.mocked(passkeyAPI).mockImplementation(async (path, body) => {
+    if (path === 'decision') {
+      pending = [request];
+      return { ...second, state: 'complete' };
+    }
+    return api(path, body);
+  });
+  await click('Approve with passkey');
+  expect(host.querySelector('dialog')!.open).toBe(false);
+});

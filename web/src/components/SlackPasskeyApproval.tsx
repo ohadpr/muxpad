@@ -232,7 +232,11 @@ export function SlackPasskeyApproval({
     current.current = null;
     setRequest(null);
     setDuration('once');
+    setHint('');
+    setDismissed(false);
+    setAwaitingPasskey(false);
     setError('');
+    setSecureURL('');
     setOutcome('');
     dialog.current?.close();
     alive.current = true;
@@ -257,14 +261,33 @@ export function SlackPasskeyApproval({
             const waiting = r.requests.filter(
               (item: RequestView) => !finished.current.has(item.id) && !hidden.current.has(item.id),
             );
-            const next = (waiting.find((item: RequestView) => item.id === current.current?.id) ??
-              waiting[0]) as RequestView | undefined;
-            if (!next && !r.more && current.current) {
-              current.current = null;
-              setRequest(null);
-              setError('');
+            const stillCurrent = current.current
+              ? (waiting.find((item: RequestView) => item.id === current.current?.id) as
+                  | RequestView
+                  | undefined)
+              : undefined;
+            const next = (stillCurrent ?? waiting[0]) as RequestView | undefined;
+            if (current.current && !stillCurrent && !r.more) {
+              // The request we were holding (or blocked on after a failed or
+              // cancelled ceremony) is no longer pending at the broker. Clear
+              // the block even when another request is already waiting behind
+              // it: gating only on `!next` left `blocked` latched whenever a
+              // second request was queued, wedging the dialog on the vanished
+              // request (or closed after a cancelled Deny) forever.
               blocked.current = false;
-              dialog.current?.close();
+              if (next) {
+                current.current = next;
+                setRequest(next);
+                const carried = takeCarried(next.id);
+                setDuration(carried ?? 'once');
+                setError('');
+                setHint(carried ? 'Tap Approve to confirm with your passkey.' : '');
+              } else {
+                current.current = null;
+                setRequest(null);
+                setError('');
+                dialog.current?.close();
+              }
             } else if (!blocked.current && next && next.id !== current.current?.id) {
               current.current = next;
               setRequest(next);
@@ -433,6 +456,12 @@ export function SlackPasskeyApproval({
       if (!['complete', 'rejected', 'failed', 'expired'].includes(result.state))
         throw Error('Approval status is uncertain. Check the request before trying again.');
       finished.current.add(selected.id);
+      // A confirmed terminal result clears any `blocked` latch from an earlier
+      // cancelled attempt on this same request: once `current.current` is
+      // nulled below, poll() can no longer enter its cleanup arm, so leaving
+      // `blocked` true silently suppressed every subsequent approval request
+      // in this chat.
+      blocked.current = false;
       // A confirmed terminal result is finished even when Slack itself failed.
       // Close immediately: a later pending-status outage must not trap the modal.
       current.current = null;
@@ -470,7 +499,9 @@ export function SlackPasskeyApproval({
       const snapshot = await refresh();
       if (!live()) return;
       setStatus(snapshot.status);
-      const next = snapshot.requests.find((item: RequestView) => !finished.current.has(item.id));
+      const next = snapshot.requests.find(
+        (item: RequestView) => !finished.current.has(item.id) && !hidden.current.has(item.id),
+      );
       if (next) {
         current.current = next;
         setRequest(next);
