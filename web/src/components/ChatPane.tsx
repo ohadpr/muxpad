@@ -1004,9 +1004,15 @@ export const ChatPane = memo(function ChatPane({
   // The keep-alive LRU (lib/tab-keepalive) unmounts older chats, and a cold
   // mount restores only onto a row inside the opening snapshot — `canSeek`
   // deliberately does not page for restores. While the reader's anchor is a
-  // row paged in beyond the opening snapshot, hold this chat mounted so
-  // switching away cannot drop them back to the bottom.
-  const openingIds = useRef<ReadonlySet<string>>(new Set());
+  // row paged in via `phase === 'older'` (beyond the opening snapshot), hold
+  // this chat mounted so switching away cannot drop them back to the bottom.
+  //
+  // Tracks PAGED-IN ids positively rather than negating an opening snapshot
+  // set: live messages arriving after connect (`phase === 'live'`) are part
+  // of the recent tail and WILL be in a cold mount's opening snapshot, so
+  // negating `openingIds` falsely acquired a `'history'` hold whenever a user
+  // scrolled up slightly on an active chat without ever paging older history.
+  const pagedIds = useRef<Set<string>>(new Set());
   const [parkedInPaged, setParkedInPaged] = useState(false);
   useKeepAliveHold('history', parkedInPaged);
 
@@ -1026,7 +1032,7 @@ export const ChatPane = memo(function ChatPane({
     setParkedInPaged(
       c.phase(hasMoreOlderRef.current) === 'ANCHORED' &&
         !!rec?.anchorId &&
-        !openingIds.current.has(rec.anchorId),
+        pagedIds.current.has(rec.anchorId),
     );
   }, [paneId]);
 
@@ -2384,13 +2390,14 @@ export const ChatPane = memo(function ChatPane({
           // appending through `byId` leaves behind.
           const merged = mergeHistorySnapshot(ordered.current, msg.events);
           if (!merged) return;
-          openingIds.current = new Set(msg.events.map((e) => e.id));
+          for (const e of msg.events) pagedIds.current.delete(e.id);
           ordered.current = merged.events;
           byId.current = new Set(merged.events.map((e) => e.id));
           if (merged.reset) {
             // Everything the reader had paged in is gone with the old list, so
             // the paging cursor has to go back to "there may be more" and any
             // paged-history hold lifts immediately.
+            pagedIds.current.clear();
             setParkedInPaged(false);
             setHasMoreOlder(true);
             hasMoreOlderRef.current = true;
@@ -2410,6 +2417,7 @@ export const ChatPane = memo(function ChatPane({
         if (fresh.length) {
           for (const e of fresh) byId.current.add(e.id);
           if (msg.phase === 'older') {
+            for (const e of fresh) pagedIds.current.add(e.id);
             // ── NOT WHILE THE READER IS STILL MOVING ──────────────────────
             // A momentum glide fires no input of any kind — only `scroll` —
             // so a prepend landing inside one cannot be told apart from the
