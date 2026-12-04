@@ -1167,42 +1167,42 @@ export function decorateWorkspace(
    *  same pre-read discipline (and same reason) as decorateTab's. */
   clocks: ClockSnapshot = clockSnapshot(db),
 ): Workspace {
-  const panes = new PaneStore(db);
-  const tabs = new TabStore(db);
-  const manualUnreadIds = tabs.unreadIdsByWorkspace(workspace.id);
-  // ─── ONE QUERY FOR THE PANES, NOT ONE PER TAB ──────────────────────────
-  // This loop called `listByTab` per tab, which on this install is 1,454
-  // prepared-statement round trips to answer a 763-byte question — on a route
-  // every connected device re-polls on every `pane.updated` edge, and the
-  // edges never stop while forty agents are working. Measured during an
-  // outage report: the route took 0.4–2.7s, the event loop sat at p50 297ms /
-  // p90 972ms, and a 10s sample of the main thread was dominated by
-  // `sqlite3VdbeExec` and `Statement::JS_all` — rows being turned into JS.
-  //
-  // `byTabForWorkspace` already existed for exactly this, written for
-  // `decorateTab` when the same mistake was found one scale down on
-  // `/api/tabs/all`. This path simply never used it. NOTHING about what is
-  // counted changes — same tabs, same panes, same rollup — which is why this
-  // is the safe half of the fix and the "list only live chats" half is not.
-  const panesByTab = panes.byTabForWorkspace(workspace.id);
+  // ─── SCALAR ROLLUP ONLY — NO `SELECT *` ON TABS OR PANES ───────────────
+  // This previously called `tabs.listByWorkspace` and `panes.byTabForWorkspace`,
+  // which selected every column (including hundreds of KB of `spawn_report` TEXT)
+  // and JSON.parsed `layout`, `spawn_artifacts`, and `env` for every historical
+  // tab and pane on the install just to read `(id, unread)`. Measured at 23.9ms
+  // in-memory (26ms live, even on 304) for a 1 KB, 4-workspace response on a
+  // route polled every 5s and on every coalesced `tab.updated`.
+  const tabRows = db
+    .prepare('SELECT id, unread FROM tabs WHERE workspace_id = ?')
+    .all(workspace.id) as { id: string; unread: number }[];
+  const paneRows = db
+    .prepare(
+      `SELECT p.id, p.unread FROM panes p
+         JOIN tabs t ON t.id = p.tab_id
+        WHERE t.workspace_id = ?`,
+    )
+    .all(workspace.id) as { id: string; unread: number }[];
   let attention = false;
   let unread = false;
   let agents = 0;
   const statuses: PaneStatus[] = [];
-  for (const t of tabs.listByWorkspace(workspace.id)) {
-    if (manualUnreadIds.has(t.id)) {
+  for (const t of tabRows) {
+    if (t.unread) {
       unread = true;
       statuses.push('ready');
     }
     // A collapsed workspace has nothing mounted to observe its tabs, so the
     // children spawned under them are exactly the work it cannot otherwise see.
     agents += liveChildCount(clocks.index, t.id, clocks.now, clocks.childrenOf);
-    for (const p of panesByTab.get(t.id) ?? []) {
-      if (cache.getAttention(p.id)) attention = true;
-      if (p.unread) unread = true;
-      statuses.push(cache.getStatus(p.id, p.unread === true));
-      agents += cache.getSubagentCount(p.id);
-    }
+  }
+  for (const p of paneRows) {
+    if (cache.getAttention(p.id)) attention = true;
+    const paneUnread = p.unread === 1;
+    if (paneUnread) unread = true;
+    statuses.push(cache.getStatus(p.id, paneUnread));
+    agents += cache.getSubagentCount(p.id);
   }
   // No `busy` alias here: WorkspaceSchema never carried one (the deprecated
   // alias exists on panes and tabs only), and inventing it would ship a field

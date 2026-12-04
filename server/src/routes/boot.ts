@@ -65,11 +65,14 @@ export interface BootPayload {
   prefs: Record<string, string>;
 }
 
-export function bootRoutes(deps: {
+export function bootRoutes<S = undefined>(deps: {
+  /** Optional per-request snapshot shared across listWorkspaces and listTabs
+   *  so boot does not scan the whole tabs table twice in one response. */
+  snapshot?: () => S;
   /** The same list `GET /api/workspaces` returns, decorated identically. */
-  listWorkspaces: (opts: { all: boolean }) => Workspace[];
+  listWorkspaces: (opts: { all: boolean }, shared?: S) => Workspace[];
   /** The same list `GET /api/tabs?workspaceId=` returns, in the same order. */
-  listTabs: (workspaceId: string) => Tab[];
+  listTabs: (workspaceId: string, shared?: S) => Tab[];
   /** The install's settings, exactly as `GET /api/prefs` answers. */
   prefs: () => Record<string, string>;
 }): Hono {
@@ -80,13 +83,14 @@ export function bootRoutes(deps: {
     // omitted the hidden system workspaces would be a DIFFERENT list from the
     // one it is standing in for. A prefetch that is subtly not the real answer
     // is worse than no prefetch.
-    const workspaces = deps.listWorkspaces({ all: true });
+    const shared = deps.snapshot?.();
+    const workspaces = deps.listWorkspaces({ all: true }, shared);
     const slug = c.req.query('w')?.trim();
     const match = slug ? workspaces.find((w) => w.slug === slug) : undefined;
     const payload: BootPayload = {
       workspaces,
       workspaceId: match?.id ?? null,
-      tabs: match ? deps.listTabs(match.id) : [],
+      tabs: match ? deps.listTabs(match.id, shared) : [],
       prefs: deps.prefs(),
     };
     return c.json(payload);

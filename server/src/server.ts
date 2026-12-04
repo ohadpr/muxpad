@@ -389,22 +389,23 @@ export function createApp(deps: AppDeps): Hono {
   app.route(
     '/api/boot',
     bootRoutes({
+      snapshot: () => clockSnapshot(resolved.db),
       prefs: () => new PrefStore(resolved.db).all(),
       // DECORATED THE SAME WAY `/api/workspaces` decorates them — the whole
       // value of a prefetch is that the app can use it verbatim.
-      listWorkspaces: (opts) => {
-        const clocks = clockSnapshot(resolved.db);
+      listWorkspaces: (opts, clocks) => {
+        const snap = clocks ?? clockSnapshot(resolved.db);
         return new WorkspaceStore(resolved.db)
           .list(opts)
-          .map((w) => decorateWorkspace(resolved.cache, resolved.db, w, clocks));
+          .map((w) => decorateWorkspace(resolved.cache, resolved.db, w, snap));
       },
       // SAME SHAPE AS THE ROUTE IT STANDS IN FOR, report text included —
       // which here means excluded. `GET /api/boot` prefetches the sidebar's
       // first rungs, and tab-list.ts's whole reason for existing is that a
       // prefetch disagreeing with its endpoint makes the sidebar render one
       // thing and then change it.
-      listTabs: (workspaceId) =>
-        orderedTabsForWorkspace(resolved.db, resolved.cache, workspaceId, undefined, {
+      listTabs: (workspaceId, clocks) =>
+        orderedTabsForWorkspace(resolved.db, resolved.cache, workspaceId, clocks, {
           omitReportText: true,
         }),
     }),

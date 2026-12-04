@@ -1,8 +1,9 @@
 import type { Workspace } from '@muxpad/shared';
 import Database from 'better-sqlite3';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PtydCache, decorateWorkspace } from './ptyd-cache.js';
 import { runMigrations } from './store/migrations.js';
+import { orderedTabsForWorkspace } from './tab-list.js';
 
 /**
  * THE WORKSPACE ROLLUP — "is anything running in here?" for a collapsed
@@ -122,5 +123,56 @@ describe('decorateWorkspace', () => {
   it('a manually unread tab counts even with no pane to speak for it', () => {
     mkTab('t1', 'w1', 1);
     expect(decorateWorkspace(new PtydCache(), db, ws('w1')).unread).toBe(true);
+  });
+
+  it('reads only scalar rollup columns, never SELECT * on tabs or panes', () => {
+    mkTab('t1', 'w1', 1);
+    mkPane('p1', 't1');
+    const sqls: string[] = [];
+    const origPrepare = db.prepare.bind(db);
+    const spy = vi.spyOn(db, 'prepare').mockImplementation(((sql: string) => {
+      sqls.push(sql);
+      return origPrepare(sql);
+    }) as typeof db.prepare);
+    try {
+      const out = decorateWorkspace(new PtydCache(), db, ws('w1'));
+      expect(out.unread).toBe(true);
+      expect(sqls.some((s) => /SELECT\s+\*\s+FROM\s+tabs/i.test(s))).toBe(false);
+      expect(sqls.some((s) => /SELECT\s+p\.\*\s+FROM\s+panes/i.test(s))).toBe(false);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
+describe('orderedTabsForWorkspace', () => {
+  it('excludes spawn_report in SQL when omitReportText is set', () => {
+    mkTab('t1', 'w1');
+    db.prepare('UPDATE tabs SET spawn_report = ?, spawn_report_state = ? WHERE id = ?').run(
+      'long historical report body',
+      'ok',
+      't1',
+    );
+    const sqls: string[] = [];
+    const origPrepare = db.prepare.bind(db);
+    const spy = vi.spyOn(db, 'prepare').mockImplementation(((sql: string) => {
+      sqls.push(sql);
+      return origPrepare(sql);
+    }) as typeof db.prepare);
+    try {
+      const list = orderedTabsForWorkspace(db, new PtydCache(), 'w1', undefined, {
+        omitReportText: true,
+      });
+      expect(list).toHaveLength(1);
+      expect(list[0]?.spawn_report).toBeUndefined();
+      expect(sqls.some((s) => /SELECT\s+\*\s+FROM\s+tabs/i.test(s))).toBe(false);
+      expect(
+        sqls.some(
+          (s) => /FROM\s+tabs\s+WHERE\s+workspace_id/i.test(s) && /\bspawn_report\b/.test(s),
+        ),
+      ).toBe(false);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
