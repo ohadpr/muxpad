@@ -30,7 +30,7 @@
 
 import { act } from 'react';
 import { type Root, createRoot } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentLink } from './session';
 import { type UseVoiceResult, useVoice } from './use-voice';
 
@@ -433,5 +433,85 @@ describe('useVoice: the window between the tap and the session', () => {
     expect(calls.some((c) => c.method === 'POST' && c.url === '/api/voice/session')).toBe(true);
     expect(deletes()).toHaveLength(1);
     expect(FakePeerConnection.instances[0]?.closed).toBe(true);
+  });
+
+  it('an abandoned start settling does not clear starting for a newer in-flight start', async () => {
+    holdSession = true;
+    await mount();
+    // Start #1 enters SDP negotiation (sessionId = sess_leaky).
+    await act(async () => {
+      latest?.start();
+    });
+    await settle();
+    // User stops Start #1, then immediately starts Start #2 (sess_leaky_1).
+    await act(async () => {
+      latest?.stop();
+    });
+    await act(async () => {
+      latest?.start();
+    });
+    await settle();
+    expect(calls.filter((c) => c.method === 'POST' && c.url === '/api/voice/session')).toHaveLength(
+      2,
+    );
+
+    // Now Start #1's abandoned POST resolves. It must hang up its own session
+    // WITHOUT clobbering `starting.current` for Start #2.
+    const [releaseFirst, releaseSecond] = releaseSession;
+    releaseFirst?.();
+    await settle();
+
+    // A third tap while Start #2 is still in flight must be rejected by the
+    // guard, NOT buy a concurrent third paid session.
+    await act(async () => {
+      latest?.start();
+    });
+    await settle();
+    expect(calls.filter((c) => c.method === 'POST' && c.url === '/api/voice/session')).toHaveLength(
+      2,
+    );
+
+    // And unmounting while Start #2 is still in flight must still see
+    // `starting.current === true`, bump generation, and hang up Start #2 when
+    // its POST arrives instead of leaving it billing on a dead component.
+    await act(() => {
+      root?.unmount();
+      root = null;
+    });
+    releaseSecond?.();
+    await act(async () => {
+      for (let i = 0; i < 12; i++) await Promise.resolve();
+    });
+    expect(
+      calls.filter((c) => c.method === 'DELETE' && c.url.includes('/api/voice/session/')),
+    ).toHaveLength(2);
+    expect(FakePeerConnection.instances.every((pc) => pc.closed)).toBe(true);
+  });
+
+  it('clears the 2.5s sound-check timer when microphone access is denied', async () => {
+    vi.useFakeTimers();
+    try {
+      Object.defineProperty(navigator, 'mediaDevices', {
+        configurable: true,
+        value: {
+          getUserMedia: async () => {
+            const e = new Error('denied');
+            e.name = 'NotAllowedError';
+            throw e;
+          },
+        },
+      });
+      await mount();
+      await act(async () => {
+        latest?.start();
+      });
+      await settle();
+      expect(latest?.state).toBe('error');
+      // Without clearSoundCheck() in the mic catch, the 2.5s timer stays armed
+      // on the failed call.
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

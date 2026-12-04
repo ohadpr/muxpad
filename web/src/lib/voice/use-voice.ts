@@ -181,37 +181,40 @@ export function useVoice(opts: UseVoiceOpts): UseVoiceResult {
     (reason: EndReason = 'user', detailOverride?: string) => {
       if (ending.current) return;
       ending.current = true;
-      // Abandon any start still in flight. It will find its generation stale,
-      // close whatever it managed to create and hang up its own session — the
-      // refs below cannot do it, because nothing has been written to them yet.
-      generation.current += 1;
-      starting.current = false;
-      // The sound check was armed by `start()` and has a 2.5s fuse. A session
-      // ended inside that window left it burning, and it fires into a dead
-      // session: `isSilentlyBlocked` is true of a stopped element, so the UI
-      // raises "tap to hear sound" on a call that is already over.
-      clearSoundCheck();
-      setMuted(false);
-      if (expiryTimer.current !== undefined) window.clearTimeout(expiryTimer.current);
-      expiryTimer.current = undefined;
-      deadline.current = null;
-      unBackground.current?.();
-      unBackground.current = null;
-      wakeLock.current?.release();
-      wakeLock.current = null;
-      sessionRef.current?.dispose(reason);
-      sessionRef.current = null;
-      closeTransport.current?.();
-      closeTransport.current = null;
-      const id = remoteId.current;
-      remoteId.current = null;
-      if (id) void endVoiceSession(id);
-      setStartedAt(null);
-      setElapsedMs(0);
-      setState('off');
-      setDetail(detailOverride ?? (reason === 'user' ? null : endReasonMessage(reason)));
-      void fetchVoiceStatus().then(setStatus);
-      ending.current = false;
+      try {
+        // Abandon any start still in flight. It will find its generation stale,
+        // close whatever it managed to create and hang up its own session — the
+        // refs below cannot do it, because nothing has been written to them yet.
+        generation.current += 1;
+        starting.current = false;
+        // The sound check was armed by `start()` and has a 2.5s fuse. A session
+        // ended inside that window left it burning, and it fires into a dead
+        // session: `isSilentlyBlocked` is true of a stopped element, so the UI
+        // raises "tap to hear sound" on a call that is already over.
+        clearSoundCheck();
+        setMuted(false);
+        if (expiryTimer.current !== undefined) window.clearTimeout(expiryTimer.current);
+        expiryTimer.current = undefined;
+        deadline.current = null;
+        unBackground.current?.();
+        unBackground.current = null;
+        wakeLock.current?.release();
+        wakeLock.current = null;
+        sessionRef.current?.dispose(reason);
+        sessionRef.current = null;
+        closeTransport.current?.();
+        closeTransport.current = null;
+        const id = remoteId.current;
+        remoteId.current = null;
+        if (id) void endVoiceSession(id);
+        setStartedAt(null);
+        setElapsedMs(0);
+        setState('off');
+        setDetail(detailOverride ?? (reason === 'user' ? null : endReasonMessage(reason)));
+        void fetchVoiceStatus().then(setStatus);
+      } finally {
+        ending.current = false;
+      }
     },
     [clearSoundCheck],
   );
@@ -262,7 +265,7 @@ export function useVoice(opts: UseVoiceOpts): UseVoiceResult {
     // play()'s several rejection paths fired. `paused` alone was not enough:
     // the failure that actually shipped left the element playing and muted.
     const soundCheck = window.setTimeout(() => {
-      if (isSilentlyBlocked(audioEl)) setMuted(true);
+      if (current() && isSilentlyBlocked(audioEl)) setMuted(true);
     }, 2500);
     soundCheckRef.current = soundCheck;
     const micPromise = requestMic();
@@ -277,8 +280,13 @@ export function useVoice(opts: UseVoiceOpts): UseVoiceResult {
       try {
         stream = await micPromise;
       } catch (e) {
-        starting.current = false;
+        // NEVER clear `starting.current` when superseded: `stop()` already
+        // cleared it for us, and a newer `start()` may have set it true again.
+        // Clobbering it here drops both the double-tap guard and the unmount
+        // teardown guard for the newer in-flight attempt.
         if (!current()) return;
+        starting.current = false;
+        clearSoundCheck();
         setState('error');
         setDetail(
           isMicDenial(e) ? endReasonMessage('mic-denied') : 'Couldn’t open the microphone.',
@@ -287,8 +295,8 @@ export function useVoice(opts: UseVoiceOpts): UseVoiceResult {
       }
       if (!current()) {
         // Abandoned while the permission sheet was up. Nothing was paid for
-        // yet; just give the microphone back.
-        starting.current = false;
+        // yet; just give the microphone back — leave `starting.current` alone
+        // because it belongs to whichever newer start/stop bumped generation.
         for (const t of stream.getTracks()) t.stop();
         return;
       }
@@ -307,8 +315,8 @@ export function useVoice(opts: UseVoiceOpts): UseVoiceResult {
           // ABANDONED MID-NEGOTIATION, and by now a session EXISTS and is
           // billing. The component that would have owned it is gone, so this
           // closure is the last code that will ever hold its id: hang up here
-          // or nothing ever does.
-          starting.current = false;
+          // or nothing ever does. Leave `starting.current` untouched: a newer
+          // start() after stop() owns it now.
           transport.close();
           if (myRemoteId) void endVoiceSession(myRemoteId);
           return;
@@ -376,7 +384,6 @@ export function useVoice(opts: UseVoiceOpts): UseVoiceResult {
         starting.current = false;
         void fetchVoiceStatus().then(setStatus);
       } catch (e) {
-        starting.current = false;
         // ═══ HANG UP FIRST. A FAILED START CAN STILL HAVE A PAID SESSION. ═══
         //
         // `exchangeSdp` sets `remoteId` the instant the POST answers — which is
@@ -398,6 +405,7 @@ export function useVoice(opts: UseVoiceOpts): UseVoiceResult {
         for (const t of stream.getTracks()) t.stop();
         if (orphan) void endVoiceSession(orphan);
         if (!current()) return;
+        starting.current = false;
         clearSoundCheck();
         closeTransport.current?.();
         closeTransport.current = null;
