@@ -745,8 +745,13 @@ curl() {
     local k
     k="$(api_key)"
     [ -n "$k" ] && extra+=(-H "x-muxpad-key: $k")
-    if [ -n "${MUXPAD_PANE_ID:-}" ] && [ -n "${MUXPAD_PANE_KEY:-}" ]; then
-      extra+=(-H "x-muxpad-pane: $MUXPAD_PANE_ID" -H "x-muxpad-pane-key: $MUXPAD_PANE_KEY")
+    # Inside a pane, ALWAYS name it (review R1, I4). With team sign-in on, a
+    # named pane whose key is missing or wrong is refused outright — it is
+    # never quietly promoted to the install because the key file was readable.
+    if [ -n "${MUXPAD_PANE_ID:-}" ]; then
+      local pk="${MUXPAD_PANE_KEY:-${MUXPAD_PANE_PROOF:-}}"
+      extra+=(-H "x-muxpad-pane: $MUXPAD_PANE_ID")
+      [ -n "$pk" ] && extra+=(-H "x-muxpad-pane-key: $pk")
     fi
     command curl ${extra[@]+"${extra[@]}"} "$@"
   else

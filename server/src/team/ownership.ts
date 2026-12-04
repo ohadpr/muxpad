@@ -23,7 +23,10 @@ type Table = 'tabs' | 'workspaces' | 'crons' | 'apps';
 const columns = new WeakMap<Database.Database, Map<string, boolean>>();
 function hasOwnerColumn(db: Database.Database, table: Table): boolean {
   let m = columns.get(db);
-  if (!m) columns.set(db, (m = new Map()));
+  if (!m) {
+    m = new Map();
+    columns.set(db, m);
+  }
   let v = m.get(table);
   if (v === undefined) {
     v = (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).some(

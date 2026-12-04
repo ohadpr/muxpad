@@ -88,8 +88,12 @@ export function paneKeyFor(paneId: string): string | null {
  */
 export function verifyPaneKey(paneId: string, key: string | undefined | null): boolean {
   const want = paneKeyFor(paneId);
-  if (!want || !key || key.length !== want.length) return false;
-  return timingSafeEqual(Buffer.from(want), Buffer.from(key));
+  // Hex only: a non-ASCII string can match the JS length and still differ in
+  // BYTE length, which makes timingSafeEqual throw (review R1).
+  if (!want || !key || !/^[0-9a-f]+$/.test(key) || key.length !== want.length) return false;
+  const a = Buffer.from(want);
+  const b = Buffer.from(key);
+  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 /**

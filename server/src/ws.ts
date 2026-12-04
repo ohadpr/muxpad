@@ -89,7 +89,7 @@ import { runAs } from './team/actor.js';
 import { recordAudit } from './team/audit.js';
 import { capBreachForPane, onSpend, recordUsage } from './team/costs.js';
 import { filterEventFor } from './team/event-filter.js';
-import { principalForNodeHeaders } from './team/identity.js';
+import { type Principal, principalForNodeHeaders, teamAuthConfig } from './team/identity.js';
 
 export interface WsServerHandle {
   close(): Promise<void>;
@@ -404,6 +404,20 @@ export function evictOverflowEntries(subagents: Map<string, unknown>): string[] 
  * would be a far better attack than the one we are closing. Hence the no-op
  * listener before the write, and the try/catch around both calls.
  */
+/**
+ * May this caller open `/ws/agent-runner/:paneId`? The runner socket is
+ * newest-wins control of a live chat, so: never a signed-in PERSON, and a
+ * PANE credential speaks for that pane only (review R1, critical — before,
+ * any pane's key could displace any other pane's runner). The install key
+ * (system) and solo mode (no principal resolved) keep upstream behaviour.
+ * Returns why it is refused, or null.
+ */
+export function runnerUpgradeRefusal(p: Principal | null, paneId: string): string | null {
+  if (p?.kind === 'user') return 'agent-runner sockets are for runners';
+  if (p?.kind === 'pane' && p.paneId !== paneId) return 'a pane may only run its own agent';
+  return null;
+}
+
 function refuseUpgrade(socket: Duplex, why: string): void {
   socket.on('error', () => {
     // The peer is being refused; a reset mid-write is expected, not news.
@@ -2108,7 +2122,9 @@ export function attachWsServer(deps: {
     //
     // Default `off` installs nothing; see api-auth.ts on the rollout.
     const wsAuth = authMode();
-    if (wsAuth !== 'off' && !isExempt(url.pathname)) {
+    // Team sign-in supersedes the legacy shared-secret gate, exactly as the
+    // HTTP stack does (server.ts): browsers never hold the install key there.
+    if (wsAuth !== 'off' && teamAuthConfig().mode !== 'proxy' && !isExempt(url.pathname)) {
       const rawKey = req.headers['x-muxpad-key'];
       const headerBag = {
         get: (name: string): string | null => {
@@ -2211,11 +2227,14 @@ export function attachWsServer(deps: {
       // team-muxpad: the runner socket is newest-wins control of a live chat.
       // Runners present the install key or their pane's key; a signed-in
       // PERSON has no business here.
-      if (upgradePrincipal?.kind === 'user') {
-        refuseUpgrade(socket, 'agent-runner sockets are for runners');
+      const paneId = runnerMatch[1] as string;
+      // Review R1 (critical): checked before the registry is touched, so a
+      // refused attempt cannot displace the live runner.
+      const runnerRefusal = runnerUpgradeRefusal(upgradePrincipal, paneId);
+      if (runnerRefusal) {
+        refuseUpgrade(socket, runnerRefusal);
         return;
       }
-      const paneId = runnerMatch[1] as string;
       const runnerPane = panes.getById(paneId);
       if (!runnerPane) {
         socket.destroy();

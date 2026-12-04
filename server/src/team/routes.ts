@@ -9,7 +9,14 @@ import { canActOnTab, canSeeTab } from './access.js';
 import { actorUserId } from './actor.js';
 import { listAudit } from './audit.js';
 import { usageSummary } from './costs.js';
-import { isAdmin, principalOf, principalUser, teamAuthConfig } from './identity.js';
+import {
+  isAdmin,
+  isConfiguredAdmin,
+  isSignedInAdmin,
+  principalOf,
+  principalUser,
+  teamAuthConfig,
+} from './identity.js';
 import { isVisibility } from './ownership.js';
 
 /**
@@ -84,8 +91,13 @@ export function teamUserRoutes(deps: {
   });
 
   app.patch('/users/:id', async (c) => {
-    if (!isAdmin(principalOf(c))) {
-      return c.json({ error: { code: 'forbidden', message: 'admins only' } }, 403);
+    // Decisions about PEOPLE — roles and spending caps — are made by a
+    // signed-in admin, not by an agent acting for one or by the install key.
+    if (!isSignedInAdmin(principalOf(c))) {
+      return c.json(
+        { error: { code: 'forbidden', message: 'a signed-in admin must make this change' } },
+        403,
+      );
     }
     const body = (await c.req.json().catch(() => null)) as {
       role?: unknown;
@@ -116,6 +128,18 @@ export function teamUserRoutes(deps: {
           },
         },
         400,
+      );
+    }
+    const target = users.get(id);
+    if (role === 'member' && target && isConfiguredAdmin(target.email)) {
+      return c.json(
+        {
+          error: {
+            code: 'conflict',
+            message: `${target.email} is an admin by configuration (MUXPAD_ADMINS) and would be re-promoted on their next request; remove them there first`,
+          },
+        },
+        409,
       );
     }
     if (role !== undefined) users.setRole(id, role);

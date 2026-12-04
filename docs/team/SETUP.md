@@ -44,25 +44,65 @@ In Google Cloud console, in a project owned by the Trayo Workspace:
 ## 3. oauth2-proxy (the auth proxy)
 
 Install the static binary (https://github.com/oauth2-proxy/oauth2-proxy/releases)
-to `/usr/local/bin/oauth2-proxy`. As the `muxpad` user, create
-`~/.config/muxpad/oauth2-proxy.cfg` (mode 600):
+to `/usr/local/bin/oauth2-proxy`.
+
+**Do all of §3 before muxpad is reachable from the tailnet.** Since review R1,
+`MUXPAD_AUTH_MODE=proxy` refuses to start without a proxy secret, an allowed
+domain or email list, and a known mode spelling — a half-configured install
+stops instead of running open.
+
+First make the shared proxy secret (the proof that a request came through the
+proxy). You need it twice: plain for muxpad, base64 for oauth2-proxy.
+
+```sh
+S=$(openssl rand -hex 24)
+echo "MUXPAD_AUTH_PROXY_SECRET=$S"           # → ~/.config/muxpad/env
+printf %s "$S" | base64                      # → the alpha config below
+```
+
+As the `muxpad` user, create `~/.config/muxpad/oauth2-proxy.cfg` (mode 600):
 
 ```toml
-provider = "google"
-client_id = "<from step 2>"
-client_secret = "<from step 2>"
-cookie_secret = "<run: openssl rand -base64 32 | tr -- '+/' '-_'>"
 email_domains = ["trayo.ai"]
-http_address = "127.0.0.1:4180"
-upstreams = ["http://127.0.0.1:7777/"]
 redirect_url = "https://muxpad-team.<tailnet>.ts.net/oauth2/callback"
-reverse_proxy = true
-pass_user_headers = true      # X-Forwarded-Email / X-Forwarded-Preferred-Username
-pass_host_header = true
+cookie_secret = "<run: openssl rand -base64 32 | tr -- '+/' '-_'>"
 cookie_secure = true
 cookie_expire = "168h"
+reverse_proxy = true
 skip_provider_button = true
 ```
+
+and `~/.config/muxpad/oauth2-proxy.alpha.yaml` (mode 600). The alpha config is
+what lets the proxy inject a STATIC header; the legacy flags cannot:
+
+```yaml
+server:
+  BindAddress: 127.0.0.1:4180
+upstreamConfig:
+  upstreams:
+    - id: muxpad
+      path: /
+      uri: http://127.0.0.1:7777/
+      passHostHeader: true
+providers:
+  - id: google
+    provider: google
+    clientID: <from step 2>
+    clientSecret: <from step 2>
+injectRequestHeaders:
+  - name: X-Forwarded-Email
+    values:
+      - claim: email
+  - name: X-Forwarded-Preferred-Username
+    values:
+      - claim: preferred_username
+  - name: X-Muxpad-Proxy-Secret
+    values:
+      - value: <the base64 line from above>   # alpha `value` is base64-encoded
+```
+
+Check both files against the oauth2-proxy version you installed
+(`oauth2-proxy --version`; the alpha schema has moved between releases).
 
 Run it as a user unit next to muxpad, `~/.config/systemd/user/oauth2-proxy.service`:
 
@@ -72,7 +112,7 @@ Description=oauth2-proxy (Google sign-in in front of team-muxpad)
 After=network-online.target muxpad.service
 
 [Service]
-ExecStart=/usr/local/bin/oauth2-proxy --config=%h/.config/muxpad/oauth2-proxy.cfg
+ExecStart=/usr/local/bin/oauth2-proxy --config=%h/.config/muxpad/oauth2-proxy.cfg --alpha-config=%h/.config/muxpad/oauth2-proxy.alpha.yaml
 Restart=always
 RestartSec=2
 
@@ -80,19 +120,21 @@ RestartSec=2
 WantedBy=default.target
 ```
 
-```sh
-systemctl --user daemon-reload && systemctl --user enable --now oauth2-proxy
-sudo tailscale serve --bg --https=443 http://127.0.0.1:4180
-```
-
-Then in `~/.config/muxpad/env`:
+Then in `~/.config/muxpad/env` (mode 600 — it now holds a secret):
 
 ```sh
 MUXPAD_AUTH_MODE=proxy
 MUXPAD_AUTH_ALLOWED_DOMAIN=trayo.ai
 MUXPAD_ADMINS=first.admin@trayo.ai          # comma list; promoted on sign-in
-# Optional hardening, see below:
-#MUXPAD_AUTH_PROXY_SECRET=<random>
+MUXPAD_AUTH_PROXY_SECRET=<the hex value from above>
+```
+
+Only now expose it:
+
+```sh
+systemctl --user daemon-reload && systemctl --user restart muxpad
+systemctl --user enable --now oauth2-proxy
+sudo tailscale serve --bg --https=443 http://127.0.0.1:4180
 ```
 
 `systemctl --user restart muxpad`, open the ts.net URL, sign in with Google.
@@ -100,22 +142,27 @@ Your account is created on first sign-in; Settings → General shows who you are
 and a Sign out link (`/oauth2/sign_out`).
 
 **What the server trusts.** In `proxy` mode muxpad accepts the email in
-`X-Forwarded-Email` (or `X-Auth-Request-Email`) from any request that reaches
-127.0.0.1:7777, provided the address is in an allowed domain
-(`MUXPAD_AUTH_ALLOWED_DOMAIN`, comma list) or listed in
-`MUXPAD_AUTH_ALLOWED_EMAILS`. With neither set, nobody gets in (fails closed).
-oauth2-proxy overwrites those headers, so browsers cannot forge them; a process
-on the VM can, which is inside the agreed "trusted team on one shared account"
-model. To stop a stray local client from claiming an email, set
-`MUXPAD_AUTH_PROXY_SECRET` and have the proxy inject it — that needs
-oauth2-proxy's alpha config (`injectRequestHeaders` with a static value for
-`X-Muxpad-Proxy-Secret`, plus `X-Forwarded-Email` from the `email` claim).
+`X-Forwarded-Email` (or `X-Auth-Request-Email`) ONLY on a request that also
+carries `X-Muxpad-Proxy-Secret` equal to `MUXPAD_AUTH_PROXY_SECRET`, and only
+for an address in an allowed domain (`MUXPAD_AUTH_ALLOWED_DOMAIN`, comma list)
+or listed in `MUXPAD_AUTH_ALLOWED_EMAILS`. oauth2-proxy overwrites all three
+headers, so browsers cannot forge them. A process on the VM that READS the
+secret (env file, `/proc/<muxpad pid>/environ`) can — that is the agreed
+"trusted team on one shared account" limit; panes do not inherit it in their
+environment.
 
 **Agents and the CLI.** Inside a pane, the `muxpad` CLI sends
 `x-muxpad-pane` + `x-muxpad-pane-key` (the per-pane key every pane already
 has), so what an agent does is attributed to the chat's owner. Scripts on the VM
 shell outside a pane use the install secret (`~/.muxpad/api-secret`) and act as
-"system" (admin).
+"system" (admin). Inside a pane the CLI always names its pane: a missing or
+wrong pane key is refused, never promoted to the install. An agent's socket to
+its chat (`/ws/agent-runner/<pane>`) is accepted only for its own pane.
+
+**Switching an existing install to team mode.** If the install ever ran in
+single-user mode with a browser, that browser holds the install key as a
+cookie. The first boot in proxy mode rotates the key
+(`api-secret`), so the cookie stops working. Scripts re-read the file.
 
 **Cross-origin errors.** If the browser gets `cross-origin … refused`, add the
 ts.net origin: `MUXPAD_ALLOWED_ORIGINS=https://muxpad-team.<tailnet>.ts.net`.

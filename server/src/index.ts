@@ -82,6 +82,7 @@ import { TabActivity } from './tab-activity.js';
 import { ChatClockSweeper } from './tab-clock.js';
 import { ChatRetirer, clearReadyMarks, reconcileDeadChats } from './tab-retire.js';
 import { tailnetHostname } from './tailnet-hostname.js';
+import { teamAuthStartupError } from './team/identity.js';
 import { clearOrphanedTunnelBase, ensureTunnelApp } from './tunnel/TunnelApp.js';
 import { readNamedTunnel } from './tunnel/named.js';
 import { VoiceSessionManager, glossaryInstructions } from './voice/VoiceSessionManager.js';
@@ -89,6 +90,13 @@ import { openAiVoiceTransport } from './voice/live.js';
 import { attachWsServer } from './ws.js';
 
 const config = loadConfig();
+// team-muxpad (review R1): a team install with a broken auth configuration
+// refuses to start rather than running open.
+const teamAuthProblem = teamAuthStartupError();
+if (teamAuthProblem) {
+  console.error(`muxpad: refusing to start — ${teamAuthProblem}`);
+  process.exit(78); // EX_CONFIG
+}
 mkdirSync(config.dataDir, { recursive: true });
 const db = openDb(join(config.dataDir, 'db.sqlite'));
 // The prompt files (agent-files.ts). agent-instructions.md and chat-mode.md are

@@ -306,9 +306,16 @@ export function githubRoutes(deps: {
    */
   app.get('/credential', async (c) => {
     const p = currentPrincipal();
-    if (!p || p.kind === 'user') {
-      return c.json({ error: { code: 'forbidden', message: 'for agents and the CLI only' } }, 403);
+    // A PANE, proven by its key, that still exists. Not a person, and not the
+    // install key (in solo mode every browser is the install).
+    if (p?.kind !== 'pane' || !new PaneStore(deps.db).getById(p.paneId)) {
+      recordAudit(deps.db, { verb: 'github.credential', target: 'git', outcome: 'refused' });
+      return c.json(
+        { error: { code: 'forbidden', message: 'git credentials are for agents inside a pane' } },
+        403,
+      );
     }
+    c.header('cache-control', 'no-store');
     try {
       const t = await appFor(cfgOf() as GithubConfig, deps.fetch).installationToken();
       recordAudit(deps.db, {

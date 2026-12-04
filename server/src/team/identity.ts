@@ -28,9 +28,18 @@ import { runAs } from './actor.js';
  * "trusted team on one shared Linux account"). Anything running as that
  * account can read the install secret and forge any header on loopback.
  * This layer separates PEOPLE using the web UI and attributes agent actions;
- * it is not a wall between team members' processes. Setting
- * MUXPAD_AUTH_PROXY_SECRET (injected by the proxy) at least stops a stray
- * loopback client from claiming an email.
+ * it is not a wall between team members' processes.
+ *
+ * Review R1 hardening:
+ *   · proxy mode REQUIRES MUXPAD_AUTH_PROXY_SECRET, injected by the proxy on
+ *     every request. Without it the server refuses to start, and at request
+ *     time an email header with no (or a wrong) proof names nobody. A local
+ *     client can no longer claim a person just by sending a header; it would
+ *     have to read the secret off disk, which is the accepted same-UID limit.
+ *   · an unknown MUXPAD_AUTH_MODE fails CLOSED (refuse to start; refuse every
+ *     request), instead of silently meaning "off".
+ *   · a request that names a pane must prove it: a missing or wrong pane key
+ *     is refused in proxy mode, never upgraded to the install.
  */
 
 export type TeamAuthMode = 'off' | 'proxy';
@@ -41,7 +50,10 @@ export type Principal =
   | { kind: 'system' };
 
 export interface TeamAuthConfig {
+  /** `proxy` also for an UNKNOWN value — see `invalidMode`. */
   mode: TeamAuthMode;
+  /** The unrecognised MUXPAD_AUTH_MODE, if any. Everything is refused. */
+  invalidMode: string | null;
   emailHeaders: string[];
   nameHeaders: string[];
   allowedDomains: string[];
@@ -59,11 +71,16 @@ const list = (raw: string | undefined): string[] =>
     .filter(Boolean);
 
 export function teamAuthConfig(env: NodeJS.ProcessEnv = process.env): TeamAuthConfig {
-  const mode: TeamAuthMode =
-    (env.MUXPAD_AUTH_MODE ?? '').trim().toLowerCase() === 'proxy' ? 'proxy' : 'off';
+  const raw = (env.MUXPAD_AUTH_MODE ?? '').trim().toLowerCase();
+  // Unset and `off` are the upstream default. Anything else that is not
+  // `proxy` is a typo, and a typo must not be the thing that turns sign-in off:
+  // it behaves as proxy mode with nobody admitted (and boot refuses it).
+  const invalidMode = raw === '' || raw === 'off' || raw === 'proxy' ? null : raw;
+  const mode: TeamAuthMode = raw === '' || raw === 'off' ? 'off' : 'proxy';
   const emailHeaders = list(env.MUXPAD_AUTH_EMAIL_HEADER);
   return {
     mode,
+    invalidMode,
     emailHeaders: emailHeaders.length
       ? emailHeaders
       : ['x-forwarded-email', 'x-auth-request-email'],
@@ -76,6 +93,31 @@ export function teamAuthConfig(env: NodeJS.ProcessEnv = process.env): TeamAuthCo
     proxySecret: env.MUXPAD_AUTH_PROXY_SECRET?.trim() || null,
     devUser: env.MUXPAD_DEV_USER?.trim().toLowerCase() || null,
   };
+}
+
+/**
+ * Why this configuration must not boot, or null. Called before the server
+ * binds (index.ts): a misconfigured team install refuses to start rather than
+ * running open.
+ */
+export function teamAuthStartupError(env: NodeJS.ProcessEnv = process.env): string | null {
+  const cfg = teamAuthConfig(env);
+  if (cfg.invalidMode)
+    return `MUXPAD_AUTH_MODE=${cfg.invalidMode} is not a mode; use "proxy" (team sign-in) or "off" (single user).`;
+  if (cfg.mode !== 'proxy') return null;
+  if (!cfg.proxySecret)
+    return 'MUXPAD_AUTH_MODE=proxy needs MUXPAD_AUTH_PROXY_SECRET, injected by the auth proxy on every request (docs/team/SETUP.md §3). Without it any local process could claim to be anyone.';
+  if (cfg.proxySecret.length < 16)
+    return 'MUXPAD_AUTH_PROXY_SECRET must be at least 16 characters (openssl rand -hex 24).';
+  if (!cfg.allowedDomains.length && !cfg.allowedEmails.length)
+    return 'MUXPAD_AUTH_MODE=proxy needs MUXPAD_AUTH_ALLOWED_DOMAIN or MUXPAD_AUTH_ALLOWED_EMAILS; with neither, nobody can sign in.';
+  return null;
+}
+
+/** Emails listed in MUXPAD_ADMINS are admins by CONFIGURATION (re-promoted on
+ *  every sign-in), so a role change in the UI cannot demote them. */
+export function isConfiguredAdmin(email: string, cfg: TeamAuthConfig = teamAuthConfig()): boolean {
+  return cfg.admins.includes(email.toLowerCase());
 }
 
 /** Is this email allowed in at all? Fails CLOSED when nothing is configured. */
@@ -133,9 +175,12 @@ export function resolvePrincipal(get: HeaderGet, deps: ResolveDeps): Principal |
   const paneOwner = (id: string) =>
     deps.paneUser ? deps.paneUser(id) : (paneUserResolver?.(deps.db, id) ?? null);
 
+  if (cfg.invalidMode) return null;
+
   if (cfg.mode === 'proxy') {
+    // The proof is MANDATORY: no configured secret means no header is trusted.
     const proxyOk =
-      !cfg.proxySecret || eq(get('x-muxpad-proxy-secret')?.trim() ?? '', cfg.proxySecret);
+      !!cfg.proxySecret && eq(get('x-muxpad-proxy-secret')?.trim() ?? '', cfg.proxySecret);
     if (proxyOk) {
       const email = cfg.emailHeaders.map((h) => get(h)?.trim()).find(Boolean);
       if (email) {
@@ -151,10 +196,13 @@ export function resolvePrincipal(get: HeaderGet, deps: ResolveDeps): Principal |
   }
 
   const paneId = get('x-muxpad-pane')?.trim();
-  const paneKey = get('x-muxpad-pane-key')?.trim();
+  const paneKey = (get('x-muxpad-pane-key') ?? get('x-muxpad-pane-proof'))?.trim();
   if (paneId && paneKey && verifyPaneKey(paneId, paneKey)) {
     return { kind: 'pane', paneId, user: paneOwner(paneId) };
   }
+  // A caller that NAMES a pane and cannot prove it is refused in team mode —
+  // never quietly promoted to the install because it also sent the key.
+  if (cfg.mode === 'proxy' && paneId) return null;
 
   if (systemCredential(get)) return { kind: 'system' };
 
@@ -176,11 +224,25 @@ export function principalUser(p: Principal | null): UserRow | null {
   return null;
 }
 
-/** Admins, and the install itself, may act on anything. */
+/** Admins, and the install itself, may act on anything. With team sign-in
+ *  off (and no simulated person) there is ONE person, so a pane's caller is
+ *  as entitled as the install: team rules must not bite the solo install. */
 export function isAdmin(p: Principal | null): boolean {
   if (!p) return false;
   if (p.kind === 'system') return true;
+  if (p.kind === 'pane') {
+    const cfg = teamAuthConfig();
+    if (cfg.mode === 'off' && !cfg.devUser) return true;
+  }
   return principalUser(p)?.role === 'admin';
+}
+
+/** A signed-in PERSON who is an admin — what decisions about people
+ *  (roles, spending caps) need in team mode. An agent acting for an admin,
+ *  and the install key, are not that. */
+export function isSignedInAdmin(p: Principal | null): boolean {
+  if (teamAuthConfig().mode === 'off') return isAdmin(p);
+  return p?.kind === 'user' && p.user.role === 'admin';
 }
 
 const byRequest = new WeakMap<Request, Principal | null>();
@@ -227,11 +289,18 @@ export function principalForNodeHeaders(
   headers: Record<string, string | string[] | undefined>,
   db: Database.Database,
 ): Principal | null {
-  return resolvePrincipal(
-    (n) => {
-      const v = headers[n];
-      return (Array.isArray(v) ? v[0] : v) ?? null;
-    },
-    { db },
-  );
+  try {
+    return resolvePrincipal(
+      (n) => {
+        const v = headers[n];
+        return (Array.isArray(v) ? v[0] : v) ?? null;
+      },
+      { db },
+    );
+  } catch (e) {
+    // The raw upgrade listener has no framework error path: anything thrown
+    // here would take the daemon down. Malformed input is a refusal.
+    console.warn('[team] upgrade identity refused:', e instanceof Error ? e.message : e);
+    return null;
+  }
 }

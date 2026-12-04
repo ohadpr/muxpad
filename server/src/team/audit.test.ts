@@ -14,12 +14,14 @@ import { UserStore } from './UserStore.js';
 import { runAs } from './actor.js';
 import { auditRuleFor } from './audit-hooks.js';
 import { listAudit } from './audit.js';
+import { TEST_PROXY_SECRET, asPerson } from './test-support.js';
 
 afterEach(() => vi.unstubAllEnvs());
 
 /** M6: the audit log through the real app, and who-published-what. */
 function world() {
   vi.stubEnv('MUXPAD_AUTH_MODE', 'proxy');
+  vi.stubEnv('MUXPAD_AUTH_PROXY_SECRET', TEST_PROXY_SECRET);
   vi.stubEnv('MUXPAD_AUTH_ALLOWED_DOMAIN', 'trayo.ai');
   vi.stubEnv('MUXPAD_ADMINS', 'boss@trayo.ai');
   vi.stubEnv('MUXPAD_PUBLIC_BASE_URL', 'https://pub.trayo.ai');
@@ -46,7 +48,7 @@ function world() {
     return new TabStore(db).create({ name: 'chat', layout: 'x', workspace_id: w.id });
   });
   const as = (email: string, json = false) => ({
-    'x-forwarded-email': email,
+    ...asPerson(email),
     ...(json ? { 'content-type': 'application/json' } : {}),
   });
   return { db, app, ana, tab, as, dataDir };

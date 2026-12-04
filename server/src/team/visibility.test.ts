@@ -15,6 +15,7 @@ import { openDb } from '../store/db.js';
 import { UserStore } from './UserStore.js';
 import { runAs } from './actor.js';
 import { filterEventFor, resetEventFilterCache } from './event-filter.js';
+import { TEST_PROXY_SECRET, asPerson } from './test-support.js';
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -27,6 +28,7 @@ afterEach(() => {
  */
 function world() {
   vi.stubEnv('MUXPAD_AUTH_MODE', 'proxy');
+  vi.stubEnv('MUXPAD_AUTH_PROXY_SECRET', TEST_PROXY_SECRET);
   vi.stubEnv('MUXPAD_AUTH_ALLOWED_DOMAIN', 'trayo.ai');
   vi.stubEnv('MUXPAD_ADMINS', 'boss@trayo.ai');
   const db = openDb(':memory:');
@@ -48,7 +50,7 @@ function world() {
     const t = new TabStore(db).create({ name: 'chat', layout: 'x', workspace_id: w.id });
     return { ws: w, tab: t };
   });
-  const as = (email: string) => ({ 'x-forwarded-email': email });
+  const as = (email: string) => asPerson(email);
   return { db, app, events, ana, bo, ws, tab, as };
 }
 

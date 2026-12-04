@@ -22,6 +22,7 @@ import {
   spentByTab,
   spentByUser,
 } from './costs.js';
+import { TEST_PROXY_SECRET, asPerson } from './test-support.js';
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -124,6 +125,7 @@ describe('a breach', () => {
 describe('usage routes', () => {
   it('shows spend to the team; only admins set a person’s cap', async () => {
     vi.stubEnv('MUXPAD_AUTH_MODE', 'proxy');
+    vi.stubEnv('MUXPAD_AUTH_PROXY_SECRET', TEST_PROXY_SECRET);
     vi.stubEnv('MUXPAD_AUTH_ALLOWED_DOMAIN', 'trayo.ai');
     vi.stubEnv('MUXPAD_ADMINS', 'boss@trayo.ai');
     const { db, users, ana, pane } = world();
@@ -137,7 +139,7 @@ describe('usage routes', () => {
       events: new EventBus(),
     });
     const as = (email: string) => ({
-      'x-forwarded-email': email,
+      ...asPerson(email),
       'content-type': 'application/json',
     });
     const u = (await (

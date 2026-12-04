@@ -1,5 +1,5 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { MiddlewareHandler } from 'hono';
 
@@ -73,6 +73,45 @@ const FILE = 'api-secret';
 export type AuthMode = 'off' | 'observe' | 'enforce';
 
 let secret: string | null = null;
+let secretDir: string | null = null;
+
+/** Marker: this install's key has been given to a browser as a cookie. */
+const BROWSER_ISSUED = 'api-secret.browser-issued';
+
+/**
+ * Record that the install key went to a browser (static-assets.ts, solo mode).
+ * Written once; a team install that boots with the marker present rotates the
+ * key, so a cookie issued in single-user days carries no authority after the
+ * switch to team sign-in (review R1).
+ */
+export function markBrowserIssued(): void {
+  if (!secretDir) return;
+  const path = join(secretDir, BROWSER_ISSUED);
+  try {
+    writeFileSync(path, `${Date.now()}\n`, { flag: 'wx', mode: 0o600 });
+  } catch {
+    /* already marked */
+  }
+}
+
+/** Replace the install key if a browser ever held it. Returns true if rotated. */
+export function rotateIfBrowserIssued(dataDir: string): boolean {
+  const marker = join(dataDir, BROWSER_ISSUED);
+  try {
+    readFileSync(marker);
+  } catch {
+    return false;
+  }
+  const fresh = randomBytes(32).toString('hex');
+  writeFileSync(join(dataDir, FILE), `${fresh}\n`, { mode: 0o600 });
+  secret = fresh;
+  try {
+    unlinkSync(marker);
+  } catch {
+    /* rotated either way */
+  }
+  return true;
+}
 
 /**
  * Load the install secret, creating it on first boot.
@@ -82,6 +121,7 @@ let secret: string | null = null;
  * one syscall per boot.
  */
 export function initApiAuth(dataDir: string): void {
+  secretDir = dataDir;
   const path = join(dataDir, FILE);
   try {
     const existing = readFileSync(path, 'utf8').trim();
@@ -108,6 +148,7 @@ export function initApiAuth(dataDir: string): void {
 /** Test seam: forget the loaded secret. */
 export function resetApiAuthForTest(): void {
   secret = null;
+  secretDir = null;
 }
 
 /** The install secret, for the one in-process caller that must present it. */

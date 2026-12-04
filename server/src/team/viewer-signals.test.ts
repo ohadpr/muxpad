@@ -15,6 +15,7 @@ import { UserStore } from './UserStore.js';
 import { runAs } from './actor.js';
 import { filterEventFor, resetEventFilterCache } from './event-filter.js';
 import { pushRecipients, recordPushOwner } from './push-scope.js';
+import { TEST_PROXY_SECRET, asPerson } from './test-support.js';
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -28,6 +29,7 @@ afterEach(() => {
  */
 function world() {
   vi.stubEnv('MUXPAD_AUTH_MODE', 'proxy');
+  vi.stubEnv('MUXPAD_AUTH_PROXY_SECRET', TEST_PROXY_SECRET);
   vi.stubEnv('MUXPAD_AUTH_ALLOWED_DOMAIN', 'trayo.ai');
   vi.stubEnv('MUXPAD_ADMINS', 'boss@trayo.ai');
   const db = openDb(':memory:');
@@ -59,7 +61,7 @@ function world() {
   });
   db.prepare("UPDATE tabs SET visibility = 'private' WHERE id = ?").run(secret.id);
   new PaneStore(db).setUnread(secretPane.id, true);
-  const as = (email: string) => ({ 'x-forwarded-email': email });
+  const as = (email: string) => asPerson(email);
   return { db, app, cache, ana, bo, boss, ws, open, secret, openPane, secretPane, as };
 }
 

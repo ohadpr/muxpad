@@ -18,6 +18,7 @@ import { listAudit } from './audit.js';
 import { appJwt, githubRoutes } from './connectors/github-app.js';
 import { slackBotRoutes } from './connectors/slack-bot.js';
 import { setPaneUserResolver, teamAuth } from './identity.js';
+import { TEST_PROXY_SECRET, asPerson } from './test-support.js';
 
 /**
  * M5: the team's Slack bot and GitHub App go out with "Sent by <owner>'s
@@ -29,6 +30,7 @@ beforeEach(() => {
   initPaneKeys(mkdtempSync(join(tmpdir(), 'muxpad-conn-')));
   installPaneOwnerResolver();
   vi.stubEnv('MUXPAD_AUTH_MODE', 'proxy');
+  vi.stubEnv('MUXPAD_AUTH_PROXY_SECRET', TEST_PROXY_SECRET);
   vi.stubEnv('MUXPAD_AUTH_ALLOWED_DOMAIN', 'trayo.ai');
   vi.stubEnv('MUXPAD_ADMINS', 'boss@trayo.ai');
 });
@@ -72,7 +74,7 @@ function world() {
     'x-muxpad-pane': pane.id,
     'x-muxpad-pane-key': paneKeyFor(pane.id) as string,
   };
-  const as = (email: string) => ({ 'x-forwarded-email': email });
+  const as = (email: string) => asPerson(email);
   return { db, ana, bo, tab, pane, fromPane, as };
 }
 

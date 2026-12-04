@@ -8,6 +8,7 @@ import { __resetPaneKeys, initPaneKeys, paneKeyFor } from '../pane-key.js';
 import { openDb } from '../store/db.js';
 import { emailAllowed, teamAuth, teamAuthConfig } from './identity.js';
 import { teamUserRoutes } from './routes.js';
+import { TEST_PROXY_SECRET } from './test-support.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'muxpad-team-auth-'));
 beforeAll(() => {
@@ -29,13 +30,19 @@ function app() {
   a.get('/index.html', (c) => c.text('shell'));
   return { a, db };
 }
-const me = async (a: Hono, headers: Record<string, string> = {}) => {
-  const r = await a.request('/api/me', { headers });
+/** A request through the proxy carries its proof; pass `noProof` to omit it. */
+const withProof = (h: Record<string, string>) =>
+  ('x-forwarded-email' in h || 'x-auth-request-email' in h) && !('x-muxpad-proxy-secret' in h)
+    ? { ...h, 'x-muxpad-proxy-secret': TEST_PROXY_SECRET }
+    : h;
+const me = async (a: Hono, headers: Record<string, string> = {}, noProof = false) => {
+  const r = await a.request('/api/me', { headers: noProof ? headers : withProof(headers) });
   return { status: r.status, body: (await r.json()) as Record<string, any> };
 };
 const proxy = (extra: Record<string, string> = {}) => {
   vi.stubEnv('MUXPAD_AUTH_MODE', 'proxy');
   vi.stubEnv('MUXPAD_AUTH_ALLOWED_DOMAIN', 'trayo.ai');
+  vi.stubEnv('MUXPAD_AUTH_PROXY_SECRET', TEST_PROXY_SECRET);
   for (const [k, v] of Object.entries(extra)) vi.stubEnv(k, v);
 };
 
@@ -104,15 +111,14 @@ describe('auth proxy (Google via oauth2-proxy)', () => {
     expect(body.admin).toBe(true);
   });
 
-  it('ignores the email header without the proxy secret when one is configured', async () => {
-    proxy({ MUXPAD_AUTH_PROXY_SECRET: 's3cret' });
-    const { a } = app();
-    expect((await me(a, { 'x-forwarded-email': 'ana@trayo.ai' })).status).toBe(401);
-    const ok = await me(a, {
-      'x-forwarded-email': 'ana@trayo.ai',
-      'x-muxpad-proxy-secret': 's3cret',
-    });
-    expect(ok.status).toBe(200);
+  it('ignores the email header without the proxy secret', async () => {
+    proxy();
+    const { a, db } = app();
+    expect((await me(a, { 'x-forwarded-email': 'ana@trayo.ai' }, true)).status).toBe(401);
+    const wrong = { 'x-forwarded-email': 'ana@trayo.ai', 'x-muxpad-proxy-secret': 'x'.repeat(34) };
+    expect((await me(a, wrong)).status).toBe(401);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM users').get()).toEqual({ n: 0 });
+    expect((await me(a, { 'x-forwarded-email': 'ana@trayo.ai' })).status).toBe(200);
   });
 
   it('names a pane from its key, and the install from its secret', async () => {
@@ -143,7 +149,7 @@ describe('auth proxy (Google via oauth2-proxy)', () => {
     const patch = (who: string) =>
       a.request(`/api/users/${ana.id}`, {
         method: 'PATCH',
-        headers: { 'x-forwarded-email': who, 'content-type': 'application/json' },
+        headers: withProof({ 'x-forwarded-email': who, 'content-type': 'application/json' }),
         body: JSON.stringify({ role: 'admin' }),
       });
     expect((await patch('ana@trayo.ai')).status).toBe(403);

@@ -4,6 +4,7 @@ import { serveStatic } from '@hono/node-server/serve-static';
 import { buildIdFromHtml } from '@muxpad/shared';
 import type { Context, Hono } from 'hono';
 import { COOKIE_NAME, apiCredential } from './api-auth.js';
+import { markBrowserIssued } from './api-auth.js';
 import { teamAuthConfig } from './team/identity.js';
 
 /**
@@ -360,6 +361,9 @@ function setBrowserCredential(c: Context): void {
   if (teamAuthConfig().mode === 'proxy') return;
   const key = apiCredential();
   if (!key) return;
+  // Remember that a browser holds it: switching this install to team sign-in
+  // later rotates the key (api-auth.ts rotateIfBrowserIssued).
+  markBrowserIssued();
   const secure = new URL(c.req.url).protocol === 'https:' ? '; Secure' : '';
   c.header(
     'Set-Cookie',
