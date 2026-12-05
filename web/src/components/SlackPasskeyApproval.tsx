@@ -565,10 +565,37 @@ export function SlackPasskeyApproval({
   };
   return (
     <>
+      {/* ── THE DIALOG CLOSED, AND THAT USED TO LOOK LIKE "DONE" ────────
+          Clicking Approve closed the modal and left a 12px line in the page
+          flow, and then — a beat later — 1Password's picker appeared. The
+          owner: "i click approve i think i'm done and then the passkey thing
+          opens, it's a bit disorienting."
+
+          So the weight stays. This is the same centred panel over the same
+          dimmed page that the dialog was, and it holds until the ceremony
+          finishes. What it is NOT is a <dialog showModal()>, and that is the
+          entire point: the top layer paints above a password manager's
+          injected overlay, which is what made the picker visible and
+          unclickable before the dialog started closing here.
+
+          TWO RULES FOR WHOEVER TOUCHES THIS NEXT, both load-bearing:
+            · the z-index stays LOW (see the CSS). 1Password sits near the
+              top of the integer range; ours must lose to it on purpose.
+            · `pointer-events: none` throughout. This panel is a statement,
+              not a control, and nothing it draws may intercept a click meant
+              for the picker underneath the cursor. */}
       {awaitingPasskey && !outcome && (
-        <output className="slack-passkey-inline">
-          <span aria-hidden="true">🔑</span>
-          <span>Waiting for your passkey… nothing is approved until you confirm.</span>
+        <output className="slack-passkey-waiting" aria-live="assertive">
+          <div className="slack-passkey-waiting__panel">
+            <span className="slack-passkey-waiting__key" aria-hidden="true">
+              🔑
+            </span>
+            <p className="slack-passkey-waiting__title">Confirm with your passkey</p>
+            <p className="slack-passkey-waiting__body">
+              Your password manager should be asking now. Nothing is approved until you confirm it
+              there.
+            </p>
+          </div>
         </output>
       )}
       {outcome && (

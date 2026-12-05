@@ -477,20 +477,27 @@ it('says a passkey is coming, and holds a line while it is waited for', async ()
   // THE CONSTRAINT THAT MUST SURVIVE: the top layer is vacated for the
   // platform sheet and whatever the password manager wants to draw.
   expect(host.querySelector('dialog')!.open).toBe(false);
-  // …and the screen is not silent while that happens.
-  const strip = host.querySelector('.slack-passkey-inline');
-  expect(strip).not.toBeNull();
-  expect(strip?.textContent).toContain('passkey');
+  // …and the screen is not silent while that happens. NOR IS IT QUIET: this
+  // was a one-line notice in the page flow, and against a modal that had
+  // just vanished it read as "done" rather than "halfway" — "i click approve
+  // i think i'm done and then the passkey thing opens". It is now a panel of
+  // the same weight the dialog had.
+  const waiting = host.querySelector('.slack-passkey-waiting');
+  expect(waiting).not.toBeNull();
+  expect(waiting?.textContent).toContain('passkey');
   // It promises nothing: closing is never evidence of approval.
-  expect(strip?.textContent).toContain('nothing is approved');
+  expect(waiting?.textContent).toContain('Nothing is approved');
+  // AND IT CANNOT EAT THE CLICK THE PICKER NEEDS. The panel is drawn under
+  // the password manager's overlay on purpose; if it ever took pointer
+  // events it would be the unclickable-picker bug again, wearing a new
+  // class name.
+  expect(waiting?.className).not.toContain('dialog');
   await act(async () => {
     release({ id: 'cred', response: {} });
   });
   // The line is about the PASSKEY, and the passkey is done — what follows is
   // the signed submission, which the test below pins as unadorned.
-  expect(host.querySelector('.slack-passkey-inline')?.textContent ?? '').not.toContain(
-    'Waiting for your passkey',
-  );
+  expect(host.querySelector('.slack-passkey-waiting')).toBeNull();
 });
 
 it('says nothing extra when a passkey is CANCELLED — the dialog comes back instead', async () => {
@@ -500,9 +507,7 @@ it('says nothing extra when a passkey is CANCELLED — the dialog comes back ins
   await render();
   await click('Approve with passkey');
   expect(host.querySelector('dialog')!.open).toBe(true);
-  expect(host.querySelector('.slack-passkey-inline')?.textContent ?? '').not.toContain(
-    'Waiting for your passkey',
-  );
+  expect(host.querySelector('.slack-passkey-waiting')).toBeNull();
 });
 
 it('closes immediately after passkey returns while single signed submission is still pending', async () => {
