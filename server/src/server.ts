@@ -17,6 +17,7 @@ import { type Funnel, localFunnel } from './funnel.js';
 import { jsonCache } from './json-cache.js';
 import type { PaneOps } from './node-link/PaneRouter.js';
 import { initPaneKeys } from './pane-key.js';
+import { mountPersonalFeatures } from './personal-features.js';
 import { decorateWorkspace } from './ptyd-cache.js';
 import type { PtydCache } from './ptyd-cache.js';
 import type { PtydClient } from './ptyd-client/PtydClient.js';
@@ -42,7 +43,6 @@ import { pushRoutes } from './routes/push.js';
 import { reviewRoutes } from './routes/review.js';
 import { archiveRoutes, searchRoutes } from './routes/search.js';
 import { sessionForkRoutes } from './routes/session-fork.js';
-import { connectorRoutes } from './routes/slack.js';
 import { summaryRoutes } from './routes/summary.js';
 import { tabsRoutes } from './routes/tabs.js';
 import { tasksRoutes } from './routes/tasks.js';
@@ -373,17 +373,18 @@ export function createApp(deps: AppDeps): Hono {
   setSayKey(theSayKey);
   app.get('/api/say/key', (c) => c.json({ key: theSayKey }));
 
-  const connectors = connectorRoutes({
+  // THE SINGLE-PERSON FEATURES, from one place. Slack-as-the-user and the
+  // mail archive both rest on one human owning the account being acted on,
+  // which a team install does not have — see personal-features.ts for why
+  // this is a mount point rather than two `app.route` lines, and what the
+  // measured cost of the alternative was.
+  mountPersonalFeatures(app, {
     db: resolved.db,
     dataDir: resolved.dataDir,
     // A connector call relayed from a host can be PROVEN to come from that
     // host, which is what lets a remote machine hold a timed approval at all.
     ...(resolved.signOrigin ? { signOrigin: resolved.signOrigin } : {}),
   });
-  app.route('/api/slack', connectors.slack);
-  // Its own top-level path: the archive is not part of Slack, and the two
-  // only share the approval funnel behind them.
-  app.route('/api/msgvault', connectors.archive);
   // ONE request for the sidebar's first two rungs, fired by an inline script
   // in index.html while the bundle is still downloading. See routes/boot.ts
   // for the cold-load trace that justifies it.
