@@ -659,6 +659,13 @@ describe('the frames cannot double-render a reply', () => {
     // pane title. Neither can put a bubble in the thread.
     kinds.delete('status');
     kinds.delete('title');
+    // team-muxpad M7: cost accounting for the caps — never rendered, but it
+    // must carry the session and its running total.
+    expect(fx.sent.find((f) => f.t === 'usage')).toMatchObject({
+      session: expect.any(String),
+      total_usd: expect.any(Number),
+    });
+    kinds.delete('usage');
     expect(kinds).toEqual(new Set(['turn-start', 'speak-delta', 'speak', 'turn-done']));
     await fx.stop();
   });

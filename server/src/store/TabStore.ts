@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import type { LayoutNode, Tab } from '@muxpad/shared';
 import type Database from 'better-sqlite3';
 import { monotonicFactory } from 'ulid';
+import { ownerFields, readOwnerFields, stampNewRow } from '../team/ownership.js';
 
 const ulid = monotonicFactory();
 
@@ -20,6 +21,8 @@ export function generateShortId(): string {
 }
 
 interface TabRow {
+  owner_id?: string | null;
+  visibility?: string | null;
   id: string;
   slug: string;
   name: string;
@@ -332,7 +335,11 @@ export class TabStore {
         // decides nothing on screen.
         now,
       );
+    // team-muxpad: owned by whoever created it; private if its parent is.
+    stampNewRow(this.db, 'tabs', id, { parentTabId: spawned_by });
+    const own = readOwnerFields(this.db, 'tabs', id);
     return {
+      ...own,
       id,
       slug,
       name: input.name,
@@ -1182,6 +1189,7 @@ export class TabStore {
     if (!r) return null;
     const x = r as TabRow;
     return {
+      ...ownerFields(x),
       id: x.id,
       slug: x.slug,
       name: x.name,

@@ -2686,3 +2686,50 @@ select:focus {
   font-size: 0.9375rem;
   text-decoration: none;
 }
+
+/* ── team-muxpad (identity batch): a team server is not a personal muxpad ──
+   The shell is marked `data-team="1"` by the server in team mode. The team
+   accent is a BRAND colour — the mark, the "Trayo team" pill, the strip over
+   the sidebar, people's chips and names — layered over whichever theme is in
+   force rather than replacing eleven themes' `--accent`, so every theme keeps
+   its own contrast-tested palette. */
+html[data-team="1"] {
+  --team-accent: #10b981;
+  --team-accent-ink: #052e22;
+}
+html[data-team="1"] .sidenav-brand {
+  box-shadow: inset 0 3px 0 var(--team-accent);
+}
+.brand-team-pill {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1.4;
+  white-space: nowrap;
+  background: var(--team-accent);
+  color: var(--team-accent-ink);
+}
+.person-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  font-size: 0.58rem;
+  font-weight: 700;
+  line-height: 1;
+  background: var(--team-accent, #64748b);
+  color: var(--team-accent-ink, #fff);
+}
+.person-chip-lg {
+  width: 24px;
+  height: 24px;
+  font-size: 0.68rem;
+}

@@ -120,6 +120,13 @@ import {
 import { canAutoPageHistory, showLoadEarlier } from '../lib/history-budget';
 import { NO_SENDERS, loadInboundSenders, matchInboundSenders } from '../lib/inbound-senders';
 import { checkFrame, linkRoute, sheetLinkFor } from '../lib/link-sheet';
+import { displayName, mayUseTerminal, useMe } from '../lib/me';
+import {
+  type MessageAuthor,
+  NO_AUTHORS,
+  loadMessageAuthors,
+  matchMessageAuthors,
+} from '../lib/message-authors';
 import { showFolderChip } from '../lib/nav-row-affordances';
 import { type WorkspaceTabs, paneIndex } from '../lib/nav-search';
 import { type SendGuard, freshGuard, isDoubleFire } from '../lib/one-send';
@@ -141,7 +148,9 @@ import { documentVisible } from '../lib/seen-ack';
 import { composerAfterLateAck, watchdogVerdict } from '../lib/send-watchdog';
 import { NO_ROUNDS, loadSpawnRounds } from '../lib/spawn-rounds';
 import { subChatIsOpen, subChatsOf } from '../lib/sub-chats';
+import { decideApproval, usePendingApprovals, useTabAccess } from '../lib/tab-access';
 import { mergeTabGroups, rankLiveThenHistory, useTabLookup } from '../lib/tab-lookup';
+import { isTeamShell } from '../lib/team';
 import { onlyReferenced, transcriptRefs } from '../lib/transcript-mentions';
 import { uploadError } from '../lib/upload-error';
 import {
@@ -1231,6 +1240,12 @@ export const ChatPane = memo(function ChatPane({
   // carries live work only, so a finished chat you are reading has no row
   // there. The pane's `tabId` prop still names it.
   const ownTabId = myChat?.tabId ?? (tabId || undefined);
+  // team-muxpad M4: is this somebody else's chat (watch only)?
+  const tabAccess = useTabAccess(ownTabId);
+  const readOnlyChat = tabAccess ? !tabAccess.canAct : false;
+  const readOnlyOwner = tabAccess?.owner ? displayName(tabAccess.owner) : null;
+  // team-muxpad M5: risky actions an agent here is blocked on, awaiting the owner.
+  const approvals = usePendingApprovals(ownTabId);
 
   // Active AND document visible (lib/live-gate): pauses background timers and
   // card resyncs while hidden or backgrounded, and catches up once on return.
@@ -1767,6 +1782,28 @@ export const ChatPane = memo(function ChatPane({
     () => matchInboundSenders(events, inboundSenders),
     [events, inboundSenders],
   );
+  // team-muxpad (identity batch): who typed each human message. Same trigger
+  // as the senders above — a new user bubble is the only thing that stales it.
+  const team = isTeamShell();
+  const [messageAuthors, setMessageAuthors] = useState<MessageAuthor[]>(NO_AUTHORS);
+  const askedForAuthors = useRef<{ tab: string; id: string } | null>(null);
+  useEffect(() => {
+    if (!team || !myTabId || !newestUserId) return;
+    const prev = askedForAuthors.current;
+    const arrived = prev !== null && prev.tab === myTabId && prev.id !== newestUserId;
+    askedForAuthors.current = { tab: myTabId, id: newestUserId };
+    let live = true;
+    void loadMessageAuthors(myTabId, arrived).then((a) => {
+      if (live) setMessageAuthors(a);
+    });
+    return () => {
+      live = false;
+    };
+  }, [team, myTabId, newestUserId]);
+  const authorsByEvent = useMemo(
+    () => matchMessageAuthors(events, messageAuthors),
+    [events, messageAuthors],
+  );
   /**
    * A FOURTH kind of card wants the corpus, and no amount of scanning the text
    * can find it: a message another chat sent here carries no marker at all.
@@ -1869,8 +1906,14 @@ export const ChatPane = memo(function ChatPane({
     [transcriptCorpus, corpus, corpusById],
   );
   const mentionContext = useMemo(
-    () => ({ corpus: transcriptCorpus, open: openChat, inbound: inboundByEvent }),
-    [transcriptCorpus, openChat, inboundByEvent],
+    () => ({
+      corpus: transcriptCorpus,
+      open: openChat,
+      inbound: inboundByEvent,
+      authors: authorsByEvent,
+      team,
+    }),
+    [transcriptCorpus, openChat, inboundByEvent, authorsByEvent, team],
   );
   const spawnedLive = useMemo(
     () =>
@@ -4651,6 +4694,8 @@ export const ChatPane = memo(function ChatPane({
     window.clearTimeout(confirmTimer.current);
     confirmTimer.current = window.setTimeout(() => setConverted(null), CONVERT_CONFIRM_MS);
   }, [staged, paneId, runConversion]);
+  // Review R3 (L1): no terminal offer for a team member.
+  const terminalOk = mayUseTerminal(useMe());
   const chooseTerminal = useCallback(
     () =>
       runConversion('terminal', 'could not open the terminal', () =>
@@ -5603,20 +5648,22 @@ export const ChatPane = memo(function ChatPane({
             </div>
           )}
           <div className="chat-harness-or">
-            <button
-              type="button"
-              className="chat-harness-quiet"
-              disabled={pickBusy !== null}
-              aria-busy={pickBusy === 'terminal'}
-              onClick={() => void chooseTerminal()}
-            >
-              {pickBusy === 'terminal' ? (
-                <span className="chat-harness-spin" aria-hidden="true" />
-              ) : (
-                <SvgTerminalGlyph />
-              )}
-              <span>Terminal</span>
-            </button>
+            {terminalOk ? (
+              <button
+                type="button"
+                className="chat-harness-quiet"
+                disabled={pickBusy !== null}
+                aria-busy={pickBusy === 'terminal'}
+                onClick={() => void chooseTerminal()}
+              >
+                {pickBusy === 'terminal' ? (
+                  <span className="chat-harness-spin" aria-hidden="true" />
+                ) : (
+                  <SvgTerminalGlyph />
+                )}
+                <span>Terminal</span>
+              </button>
+            ) : null}
             <button
               type="button"
               className="chat-harness-quiet"
@@ -6476,7 +6523,46 @@ export const ChatPane = memo(function ChatPane({
               composer whatever it says. */}
             {/* In the measured wrap: reserves transcript space and follows the keyboard. */}
             {active && <PersonalApprovals paneId={paneId} />}
-            <div className="chat-composer">
+            {/* team-muxpad: an agent here is blocked on the owner's yes/no.
+                TEAM ONLY — on a personal install there is no one to wait for,
+                the endpoint behind it is not mounted, and rendering it put a
+                strip between the Slack notice and the composer that the
+                measured-wrap test rightly objected to. */}
+            {team &&
+              approvals.pending.map((a) => (
+                <div key={a.id} className="chat-approval" role="alert">
+                  <div className="chat-approval-text">
+                    <strong>Approval needed:</strong> {a.summary}
+                    {a.detail && <div className="chat-approval-detail">{a.detail}</div>}
+                  </div>
+                  {readOnlyChat ? (
+                    <span className="chat-approval-wait">Waiting for the owner</span>
+                  ) : (
+                    <div className="chat-approval-actions">
+                      <button
+                        type="button"
+                        onClick={() => void decideApproval(a.id, true).finally(approvals.refresh)}
+                      >
+                        Approve
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void decideApproval(a.id, false).finally(approvals.refresh)}
+                      >
+                        Deny
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            {/* team-muxpad: a teammate's chat is watchable, not drivable. */}
+            {team && readOnlyChat && (
+              <div className="chat-readonly" role="note">
+                Read-only — {readOnlyOwner ? `${readOnlyOwner}'s chat` : 'not your chat'}. Only the
+                owner or an admin can send to it.
+              </div>
+            )}
+            <div className="chat-composer" hidden={readOnlyChat || undefined}>
               {/* No `capture` attribute, deliberately: with one, iOS goes straight
                 to the camera. Without it — and with an `accept` that is not
                 image-only — the share sheet offers Photo Library, Take Photo,

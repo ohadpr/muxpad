@@ -9,6 +9,7 @@ import { openCommandPalette, paletteChordLabel } from '../lib/command-palette';
 import { railViewFor } from '../lib/desktop-destinations';
 import { createDragOrigin } from '../lib/drag-origin';
 import { clearFollowTarget, setFollowTarget } from '../lib/follow-tab';
+import { displayName } from '../lib/me';
 import { pushUndo } from '../lib/move-undo-store';
 import { isExpanded, toggleExpanded, useNavExpansion } from '../lib/nav-expansion';
 import { tabRowAffordances } from '../lib/nav-row-affordances';
@@ -16,6 +17,8 @@ import { nextCronLabel, railCronLabel } from '../lib/next-cron-label';
 import { noticeFromError } from '../lib/notice-store';
 import { useRailView } from '../lib/rail-view';
 import { activeAge } from '../lib/short-age';
+import { setTabVisibility } from '../lib/tab-access';
+import { initials, isTeamShell, openSettings, useTeamMe, useTeamUsers } from '../lib/team';
 import { useChatCorpus } from '../lib/use-all-chats';
 import { PreviewList } from './ChatPreviewList';
 
@@ -467,6 +470,7 @@ function SidebarTree({
         {/* No Artifacts / Apps foot on the desktop: they are entries of the
             destination rail now. The phone's sheet keeps its own. */}
       </div>
+      <IdentityFoot />
     </nav>
   );
 }
@@ -519,6 +523,87 @@ export async function createWorkspaceAndGo(
   // no cache anywhere, so the list has to land first.
   await refreshWorkspaces();
   void navigate({ to: '/w/$wsSlug', params: { wsSlug: w.slug } });
+}
+
+/**
+ * team-muxpad (identity batch): WHO YOU ARE, at the foot of the sidebar — a
+ * chip and a name that open Settings → General, and Sign out. Nothing on a
+ * single-user install, where there is nobody to name.
+ */
+export function IdentityFoot() {
+  const me = useTeamMe();
+  if (!me || me.mode !== 'proxy' || !me.user) return null;
+  const name = displayName(me.user);
+  return (
+    <div className="navtree-identity" aria-label="Signed in">
+      <button
+        type="button"
+        className="navtree-identity-who"
+        title={`Signed in as ${me.user.email}${me.admin ? ' · admin' : ''} — account settings`}
+        onClick={() => openSettings('general')}
+      >
+        <span className="person-chip person-chip-lg" aria-hidden="true">
+          {initials(me.user)}
+        </span>
+        <span className="navtree-identity-name" dir="auto">
+          {name}
+        </span>
+      </button>
+      {me.signOutUrl ? (
+        <a className="navtree-identity-signout" href={me.signOutUrl}>
+          Sign out
+        </a>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * team-muxpad (identity batch): a row's OWNER, as an initials chip, and a lock
+ * on a private row. Team servers only; a row nobody owns (team-shared) gets
+ * no chip.
+ */
+export function OwnerMarks({ tab }: { tab: Pick<Tab, 'owner_id' | 'visibility'> }) {
+  const users = useTeamUsers();
+  if (!isTeamShell()) return null;
+  const owner = tab.owner_id ? users.get(tab.owner_id) : undefined;
+  const ownerName = owner ? displayName(owner) : null;
+  const priv = tab.visibility === 'private';
+  if (!owner && !priv) return null;
+  return (
+    <span className="navtree-owner-marks">
+      {priv ? (
+        <span
+          className="navtree-lock"
+          role="img"
+          aria-label="Private"
+          title="Private — only its owner and admins see it"
+        >
+          <SvgLock />
+        </span>
+      ) : null}
+      {owner ? (
+        <span
+          className="person-chip"
+          role="img"
+          aria-label={`Owner: ${ownerName}`}
+          title={`Owner: ${ownerName}`}
+          data-owner={ownerName ?? undefined}
+        >
+          {initials(owner)}
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+function SvgLock() {
+  return (
+    <svg width="11" height="11" viewBox="0 0 16 16" aria-hidden="true">
+      <rect x="3" y="7" width="10" height="7" rx="1.5" fill="currentColor" />
+      <path d="M5 7V5a3 3 0 0 1 6 0v2" fill="none" stroke="currentColor" strokeWidth="1.6" />
+    </svg>
+  );
 }
 
 /**
@@ -843,6 +928,7 @@ function SheetRail({
             hairline as the rail's, one tap from where you already are. */}
         <HostedFoot {...(onNavigate ? { onNavigate } : {})} />
       </div>
+      <IdentityFoot />
     </nav>
   );
 }
@@ -2378,6 +2464,11 @@ function TabRow({
       : { label: 'Mark as unread', onSelect: () => onSetUnread(true) },
     { label: 'Change icon…', onSelect: () => setPicker({ x: at.x, y: at.y }) },
     { label: 'Rename', onSelect: () => setEditing({ kind: 'tab', id: tab.id }) },
+    // team-muxpad: team-visible by default; the owner (or an admin) can hide
+    // a chat from the team. The server refuses anyone else with a 403.
+    tab.visibility === 'private'
+      ? { label: 'Share with team', onSelect: () => void setTabVisibility(tab.id, 'team') }
+      : { label: 'Make private', onSelect: () => void setTabVisibility(tab.id, 'private') },
     // "New pane" only for a tab that takes panes (terminals, web views, an
     // empty tab). A chat's second pane was never a second chat — no parent, no
     // ── "Another chat here" IS GONE, AND SO IS THE SPLIT ──────────────────
@@ -2674,6 +2765,7 @@ function TabRow({
           <span className="navtree-name-text" dir="auto">
             {tab.name}
           </span>
+          <OwnerMarks tab={tab} />
         </Link>
       )}
       {/* THE trailing group, and it renders only when it has something in it —
@@ -2906,6 +2998,7 @@ function TabRow({
               55px and `Orbit Builder` truncates. The time is still on the
               row's own title. Only on a row that HAS sub-chats: a chat
               without them keeps its `◷ 09:00` exactly as before. */}
+          <OwnerMarks tab={tab} />
           {tab.crons ? <CronMark tab={tab} /> : null}
           {/* ONE control, and it opens the menu that already had everything.
               See TabRowAffordances.menuButton for the measurement that

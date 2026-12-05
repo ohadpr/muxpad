@@ -1,5 +1,6 @@
 import type { PaneStatus, Workspace } from '@muxpad/shared';
 import { useEffect } from 'react';
+import { isTeamShell } from './lib/team';
 
 const FAVICON = '/favicon.svg';
 
@@ -82,6 +83,20 @@ const MARK_BOXES: ReadonlyArray<readonly [number, number, number, number]> = [
 ];
 const SLATE = '#334155';
 const AMBER = '#f59e0b';
+/**
+ * ── AND A TEAM SERVER WEARS ITS OWN MARK ────────────────────────────────
+ *
+ * The team shell ships a green favicon pair; these icons are BUILT, so the
+ * brand is two colours rather than two more files. The shapes are identical
+ * on purpose: the animation means the same thing on either install, and a
+ * person who uses both should not have to learn it twice.
+ */
+const TEAM_SLATE = '#134e4a';
+const TEAM_AMBER = '#10b981';
+
+function brand(): { dim: string; lit: string } {
+  return isTeamShell() ? { dim: TEAM_SLATE, lit: TEAM_AMBER } : { dim: SLATE, lit: AMBER };
+}
 
 /**
  * THE WORKING ICON IS THE LOGO ITSELF.
@@ -106,6 +121,7 @@ const AMBER = '#f59e0b';
  * say while a turn is running.
  */
 function markFrameSvg(frame: number): string {
+  const { dim, lit } = brand();
   const phase = frame / FAVICON_SPIN_FRAMES;
   const step = phase * MARK_BOXES.length;
   const filling = Math.floor(step);
@@ -114,7 +130,7 @@ function markFrameSvg(frame: number): string {
   let out = SVG_HEAD;
   // Every box in slate first, so a partial fill has something to sit in.
   for (const [x, y, w, h] of MARK_BOXES) {
-    out += `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="3" fill="${SLATE}"/>`;
+    out += `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="3" fill="${dim}"/>`;
   }
   MARK_BOXES.forEach(([x, y, w, h], i) => {
     const amount = i === filling ? t : i === draining ? 1 - t : 0;
@@ -125,7 +141,7 @@ function markFrameSvg(frame: number): string {
     out +=
       `<clipPath id="b${i}"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="3"/></clipPath>` +
       `<rect clip-path="url(#b${i})" x="${x}" y="${(y + h - fill).toFixed(2)}" ` +
-      `width="${w}" height="${fill.toFixed(2)}" fill="${AMBER}"/>`;
+      `width="${w}" height="${fill.toFixed(2)}" fill="${lit}"/>`;
   });
   return `${out}</svg>`;
 }
@@ -140,12 +156,17 @@ const dataUrl = (svg: string) => `data:image/svg+xml,${encodeURIComponent(svg)}`
 
 /** Cached: the frames are swapped eight times a second for the length of a
  *  turn, and rebuilding the same twelve strings is work nobody asked for. */
-const spinCache = new Map<number, string>();
+const spinCache = new Map<string, string>();
 export function spinnerDataUrl(frame: number): string {
-  const i = ((frame % FAVICON_SPIN_FRAMES) + FAVICON_SPIN_FRAMES) % FAVICON_SPIN_FRAMES;
+  const n = ((frame % FAVICON_SPIN_FRAMES) + FAVICON_SPIN_FRAMES) % FAVICON_SPIN_FRAMES;
+  // KEYED BY BRAND TOO. A cache keyed on the frame alone would hand a team
+  // shell the muxpad colours, or worse the other way round, for the lifetime
+  // of the page — and the two differ only in colour, so nothing would look
+  // broken enough to notice.
+  const i = `${isTeamShell() ? 'team' : 'solo'}:${n}`;
   const hit = spinCache.get(i);
   if (hit) return hit;
-  const url = dataUrl(markFrameSvg(i));
+  const url = dataUrl(markFrameSvg(n));
   spinCache.set(i, url);
   return url;
 }
@@ -184,9 +205,10 @@ export function activityOf(
  * timer for it, and because naming it is how the decision stays visible.
  */
 export function faviconFor(activity: WindowActivity, tick: number): string {
-  if (activity === 'attention') return ATTENTION_ICON;
+  const team = isTeamShell();
+  if (activity === 'attention') return team ? '/favicon-team-attention.svg' : ATTENTION_ICON;
   if (activity === 'working-here') return spinnerDataUrl(tick);
-  return FAVICON;
+  return team ? '/favicon-team.svg' : FAVICON;
 }
 
 /**
@@ -232,7 +254,8 @@ export function useWindowAttention(workspaces: Workspace[], hereStatus?: PaneSta
         : null;
     return () => {
       if (spin !== null) window.clearInterval(spin);
-      if (!link.href.endsWith(FAVICON)) link.href = FAVICON;
+      const idle = faviconFor('idle', 0);
+      if (!link.href.endsWith(idle)) link.href = idle;
     };
   }, [activity]);
 

@@ -33,6 +33,13 @@ import {
 } from '../publish-expiry.js';
 import { indexForFiles } from '../publish-index.js';
 import { publishOriginTabs } from '../publish-origins.js';
+import { principalOf } from '../team/identity.js';
+import {
+  type PublishSourcePolicy,
+  copyPinned,
+  inspectTree,
+  publishSourcePolicy,
+} from '../team/publish-sources.js';
 import {
   type TunnelEnsureResult,
   noteTunnelDown,
@@ -261,13 +268,22 @@ const MAX_COPY_DEPTH = 32;
 /** Age past which a leftover `.staging-*` / `.retired-*` dir is crash debris. */
 const STALE_STAGING_MS = 60 * 60 * 1000;
 
-function copyDereferenced(src: string, dest: string, forbidden: string, depth = 0): void {
+/** Thrown out of a copy when the team source policy refuses an entry. */
+class PublishRefused extends Error {}
+
+function copyDereferenced(
+  src: string,
+  dest: string,
+  forbidden: string,
+  depth = 0,
+  policy: PublishSourcePolicy | null = null,
+): void {
   if (depth > MAX_COPY_DEPTH) return; // symlink-cycle / pathological nesting cap
   let st: ReturnType<typeof statSync>;
   let real: string;
   try {
     st = statSync(src); // follows symlinks
-    real = realpathSync(src);
+    real = policy ? realpathSync.native(src) : realpathSync(src);
   } catch {
     return; // broken symlink / vanished mid-copy — skip
   }
@@ -287,12 +303,23 @@ function copyDereferenced(src: string, dest: string, forbidden: string, depth = 
   const forbiddenPrefix = forbidden.endsWith(sep) ? forbidden : forbidden + sep;
   if (real === forbidden || forbidden.startsWith(realPrefix) || real.startsWith(forbiddenPrefix))
     return;
+  // team-muxpad (review R2): EVERY entry is checked where it really lives, so
+  // a link inside a directory cannot reach out of the caller's roots. One
+  // refusal aborts the whole publish rather than shipping a partial tree.
+  const why = policy?.refuse(real, st);
+  if (why) throw new PublishRefused(why);
   if (st.isDirectory()) {
     mkdirSync(dest, { recursive: true });
     for (const name of readdirSync(src))
-      copyDereferenced(join(src, name), join(dest, name), forbidden, depth + 1);
+      copyDereferenced(join(src, name), join(dest, name), forbidden, depth + 1, policy);
   } else if (st.isFile()) {
-    copyFileSync(src, dest);
+    // Copy what was CHECKED: the resolved path, not a name that may have been
+    // swapped for a link since. In team mode, through one pinned handle that
+    // must still be the authorized file (review R3, F3).
+    if (policy) {
+      const moved = copyPinned(real, dest, st);
+      if (moved) throw new PublishRefused(moved);
+    } else copyFileSync(real, dest);
   }
 }
 
@@ -461,6 +488,17 @@ export function publishRoutes(deps: {
       );
 
     const srcPath = resolve(src);
+    // team-muxpad (reviews R2, R3): in team mode a source must lie in a folder
+    // the server assigned the caller (or an admin listed) and never in server
+    // data or credentials. Authorized BEFORE anything looks at the path, and
+    // a missing path gets the same answer as a forbidden one — otherwise the
+    // route tells a member which files exist anywhere on the host (live #7).
+    const sourcePolicy = publishSourcePolicy(deps.db, principalOf(c), deps.dataDir);
+    if (sourcePolicy) {
+      const admitted = sourcePolicy.admit(srcPath);
+      if ('refused' in admitted)
+        return c.json({ error: { code: 'forbidden', message: admitted.refused } }, 403);
+    }
     let st: ReturnType<typeof statSync>;
     try {
       st = statSync(srcPath);
@@ -477,7 +515,8 @@ export function publishRoutes(deps: {
     mkdirSync(publicDir, { recursive: true });
     // Publishing the public dir (or an ancestor like the data dir) would
     // copy the destination into itself, recursively.
-    const realSrc = realpathSync(srcPath);
+    const realOf = sourcePolicy ? realpathSync.native : realpathSync;
+    const realSrc = realOf(srcPath);
     const realPub = realpathSync(publicDir);
     // NB: realSrc may be '/' (or another sep-terminated root); naive
     // `realSrc + sep` would be '//' and never match, letting `publish /`
@@ -490,6 +529,8 @@ export function publishRoutes(deps: {
         },
         400,
       );
+    const refusedSource = sourcePolicy?.refuse(realSrc, st);
+    if (refusedSource) return c.json({ error: { code: 'forbidden', message: refusedSource } }, 403);
 
     // Named slug: republish-in-place semantics (the previous tree rotates to
     // @2). Random slug: 8 hex chars of crypto randomness, retried on the
@@ -557,7 +598,7 @@ export function publishRoutes(deps: {
     mkdirSync(staging);
     try {
       if (st.isDirectory()) {
-        copyDereferenced(srcPath, staging, realPub);
+        copyDereferenced(srcPath, staging, realPub, 0, sourcePolicy);
         // Same reasoning as the single-file branch below: a directory with no
         // index.html is a 404 at the url we are about to print. The server must
         // not list directories (one opaque origin, no discovery), so the
@@ -575,7 +616,13 @@ export function publishRoutes(deps: {
         // A lone HTML file becomes the slug's index so the URL is just /<slug>/.
         const html = /\.html?$/i.test(srcPath);
         const fname = html ? 'index.html' : basename(srcPath);
-        copyFileSync(srcPath, join(staging, fname));
+        // The path that was authorized, re-resolved: a swap since is refused.
+        const nowReal = realOf(srcPath);
+        if (nowReal !== realSrc) throw new PublishRefused('the source changed while publishing');
+        if (sourcePolicy) {
+          const moved = copyPinned(nowReal, join(staging, fname), st);
+          if (moved) throw new PublishRefused(moved);
+        } else copyFileSync(nowReal, join(staging, fname));
         // ── AND ANYTHING ELSE GETS AN INDEX WRITTEN FOR IT ────────────────
         //
         // Without this, publishing one `.md` (or `.mp3`, or `.stl`) produced a
@@ -588,8 +635,16 @@ export function publishRoutes(deps: {
         // found") and worked around by republishing by hand, never diagnosed.
         if (!html) writeFileSync(join(staging, 'index.html'), indexForFiles([fname]));
       }
+      // Team mode: what gets promoted is exactly what was inspected — the
+      // private staged copy, scanned whole, failing closed (review R3, F2).
+      if (sourcePolicy) {
+        const bad = inspectTree(staging);
+        if (bad) throw new PublishRefused(bad);
+      }
     } catch (err) {
       rmSync(staging, { recursive: true, force: true });
+      if (err instanceof PublishRefused)
+        return c.json({ error: { code: 'forbidden', message: err.message } }, 403);
       return c.json(
         {
           error: {

@@ -425,7 +425,7 @@ describe('cursor backend', () => {
     expect(calls[2]!.args).toContain('--resume');
     const resumed = calls[2]!.args.at(-1) as string;
     expect(resumed.endsWith('again')).toBe(true);
-    expect(resumed).toContain('muxpad slack post');
+    expect(resumed).toContain('muxpad agent new');
     expect(resumed).not.toContain('use muxpad publish');
   });
 
@@ -437,7 +437,7 @@ describe('cursor backend', () => {
     b.send('plain');
     await tick();
     const sent = calls[1]!.args.at(-1) as string;
-    expect(sent).toContain('muxpad slack post');
+    expect(sent).toContain('muxpad agent new');
     expect(sent.endsWith('plain')).toBe(true);
   });
 
@@ -466,7 +466,7 @@ describe('cursor backend', () => {
     await tick();
     const second = calls[2]!.args.at(-1) as string;
     expect(second).not.toContain('use muxpad publish');
-    expect(second).toContain('muxpad slack post');
+    expect(second).toContain('muxpad agent new');
   });
 
   // ── Chat mode ───────────────────────────────────────────────────────────

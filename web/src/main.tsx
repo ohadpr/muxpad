@@ -2,7 +2,6 @@ import { RouterProvider } from '@tanstack/react-router';
 import { useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { bootTheme } from './boot-prefetch';
-import { SlackNoticeDiagnostic } from './components/SlackNoticeDiagnostic';
 import { startEvents, subscribe, subscribeReconnect } from './events';
 import { applyBootTheme, refreshAppTheme } from './lib/app-theme';
 import { isEmbedded } from './lib/embed';
@@ -352,7 +351,6 @@ if (selfEmbedded) {
     <>
       <RouterProvider router={router} />
       <PushSinkGate />
-      <SlackNoticeDiagnostic />
     </>,
   );
 }

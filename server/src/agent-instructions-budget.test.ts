@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   AGENT_INSTRUCTIONS_SEED,
   ALL_INSTRUCTION_TEXT,
-  INSTRUCTION_TOPICS,
   applyCapabilities,
   capsAllower,
   helpPage,
+  instructionTopics,
 } from './agent-instructions.js';
 import { STANDING_RULES } from './agent-instructions.js';
 
@@ -40,7 +40,7 @@ describe('what every session is handed', () => {
   it('names every topic it deferred, so a capability is still discoverable', () => {
     // THE ONE THING THAT CANNOT BE DEFERRED. An agent that has never heard of
     // `muxpad cron` does not go looking for `muxpad help cron`.
-    for (const topic of Object.keys(INSTRUCTION_TOPICS))
+    for (const topic of Object.keys(instructionTopics()))
       expect(resident, `topic ${topic} is unreachable`).toContain(`\`${topic}\``);
     expect(resident).toContain('muxpad help <topic>');
   });
@@ -55,8 +55,12 @@ describe('what every session is handed', () => {
     expect(resident).toContain('IT, HAND BACK THE URL');
     expect(resident).toContain('not yours to second-guess');
     expect(resident).toContain('not a hand-rolled server');
-    // The owner's verbatim instruction stays in the page the bullet points at.
-    expect(INSTRUCTION_TOPICS.publish).toContain('no agent deciding');
+    // The stance stays in the page the bullet points at. team-muxpad: the
+    // upstream owner's personal "always public, no agent deciding" became the
+    // team's — publish by default, ask first only for credentials or customer
+    // personal data (docs/team/PROGRESS.md, M8).
+    expect(instructionTopics().publish).toContain('NOT YOURS TO SECOND-GUESS — WITH ONE EXCEPTION');
+    expect(instructionTopics().publish).toContain('CUSTOMER PERSONAL DATA');
   });
 
   it('keeps the mid-turn update rule resident, because it governs every turn', () => {
@@ -81,10 +85,9 @@ describe('what every session is handed', () => {
   it('moved the manual rather than deleting it', () => {
     // Each page is still the text it was. These are the load-bearing lines of
     // four different topics; if a move quietly dropped one, this fails.
-    expect(ALL_INSTRUCTION_TEXT).toContain('SLACK REQUIRES HUMAN APPROVAL');
     expect(ALL_INSTRUCTION_TEXT).toContain('THE SLUG IS NOT THE NAME YOU ASKED FOR');
     expect(ALL_INSTRUCTION_TEXT).toContain('muxpad cron');
-    expect(ALL_INSTRUCTION_TEXT.length).toBeGreaterThan(40_000);
+    expect(ALL_INSTRUCTION_TEXT.length).toBeGreaterThan(25_000);
   });
 });
 

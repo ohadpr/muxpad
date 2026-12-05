@@ -6,7 +6,11 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppRegistry } from '../apps/AppRegistry.js';
 import type { AppStatusProbe } from '../apps/AppStatus.js';
+import { profileFromAppSlug } from '../browser/BrowserProfile.js';
 import { AppStore } from '../store/AppStore.js';
+import { viewerTabFilter } from '../team/access.js';
+import { principalOf } from '../team/identity.js';
+import { NO_TERMINAL, memberWithoutTerminal } from '../team/terminal-access.js';
 import { classifyUrlHost } from '../url-health.js';
 
 /**
@@ -57,7 +61,7 @@ export function appsRoutes(deps: {
    * returned with a HONEST unknown rather than a fabricated 'running': `state`
    * follows the enabled flag, `pty`/`health` are null. Never invent status.
    */
-  const decorate = async (row: App) => {
+  const decorateRaw = async (row: App) => {
     if (deps.status) return deps.status.status(row);
     return {
       ...row,
@@ -65,6 +69,13 @@ export function appsRoutes(deps: {
       pty: null,
       health: null,
     };
+  };
+  // team-muxpad (review R1, V11): an app made from a private chat does not
+  // name that chat to people who cannot see it.
+  const decorate = async (row: App) => {
+    const out = await decorateRaw(row);
+    const origin = (out as { origin_tab?: string | null }).origin_tab;
+    return origin && !viewerTabFilter(deps.db)(origin) ? { ...out, origin_tab: null } : out;
   };
 
   /**
@@ -100,6 +111,10 @@ export function appsRoutes(deps: {
   });
 
   app.post('/', async (c) => {
+    // Review R3 (L1): an app's command runs as the server's account; a
+    // member's browser does not choose one (their agents still can).
+    if (memberWithoutTerminal(principalOf(c)))
+      return c.json({ error: { code: 'forbidden', message: NO_TERMINAL } }, 403);
     if (!deps.registry) return c.json(bad('app registry unavailable'), 503);
     const parsed = z
       .object({
@@ -140,6 +155,10 @@ export function appsRoutes(deps: {
         409,
       );
     const slug = body.slug ?? apps.uniqueSlug(base);
+    // team-muxpad (review R2): browser slugs belong to the browser registry
+    // (ensureBrowserApp), never to a generic app write.
+    if (profileFromAppSlug(slug))
+      return c.json(bad('that slug is reserved for muxpad browsers — pick another'), 400);
 
     const shouldStart = body.start ?? true;
     const created = apps.create({
@@ -168,6 +187,19 @@ export function appsRoutes(deps: {
     if (!deps.registry) return c.json(bad('app registry unavailable'), 503);
     const row = apps.resolve(c.req.param('ref'));
     if (!row) return c.json(notFound(`no such app: ${c.req.param('ref')}`), 404);
+    if (profileFromAppSlug(row.slug))
+      return c.json(bad('a muxpad browser is configured by muxpad, not edited'), 400);
+    const raw = await c.req.raw
+      .clone()
+      .json()
+      .catch(() => ({}));
+    if (
+      memberWithoutTerminal(principalOf(c)) &&
+      raw &&
+      typeof raw === 'object' &&
+      ('command' in raw || 'cwd' in raw)
+    )
+      return c.json({ error: { code: 'forbidden', message: NO_TERMINAL } }, 403);
     const parsed = z
       .object({
         name: z.string().trim().min(1).max(64).optional(),

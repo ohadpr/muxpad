@@ -1,6 +1,10 @@
+import type Database from 'better-sqlite3';
 import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import type { EventBus } from '../events.js';
+import type { PtydCache } from '../ptyd-cache.js';
+import { filterEventFor, subscriberView } from '../team/event-filter.js';
+import { principalOf } from '../team/identity.js';
 
 /**
  * GET /api/events — SSE mirror of the /ws/events stream, the script-friendly
@@ -22,7 +26,11 @@ import type { EventBus } from '../events.js';
 
 const HEARTBEAT_MS = 15_000;
 
-export function eventsRoutes(deps: { events: EventBus }): Hono {
+export function eventsRoutes(deps: {
+  events: EventBus;
+  db?: Database.Database;
+  cache?: PtydCache;
+}): Hono {
   const app = new Hono();
 
   app.get('/', (c) => {
@@ -35,10 +43,14 @@ export function eventsRoutes(deps: { events: EventBus }): Hono {
             .filter(Boolean),
         )
       : null;
+    const who = principalOf(c);
+    const view = deps.db ? subscriberView(deps.db, who) : undefined;
     return streamSSE(c, async (stream) => {
       const unsub = deps.events.subscribe((e) => {
         if (types && !types.has(e.type)) return;
-        void stream.writeSSE({ data: JSON.stringify(e) });
+        // team-muxpad: same per-subscriber visibility as /ws/events.
+        const out = deps.db ? filterEventFor(deps.db, who, e, deps.cache, view) : e;
+        if (out) void stream.writeSSE({ data: JSON.stringify(out) });
       });
       const hb = setInterval(() => {
         void stream.write(': hb\n\n');

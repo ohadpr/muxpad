@@ -1,6 +1,8 @@
 import type { Workspace } from '@muxpad/shared';
 import type Database from 'better-sqlite3';
 import { monotonicFactory } from 'ulid';
+import { viewerTabFilter } from '../team/access.js';
+import { ownerFields, readOwnerFields, stampNewRow } from '../team/ownership.js';
 import { generateShortId } from './TabStore.js';
 
 const ulid = monotonicFactory();
@@ -15,6 +17,8 @@ interface WorkspaceRow {
   updated_at: number;
   /** Nullable, and absent entirely on a DB that predates migration 49. */
   default_node_id?: string | null;
+  owner_id?: string | null;
+  visibility?: string | null;
 }
 
 /**
@@ -78,7 +82,10 @@ export class WorkspaceStore {
         'INSERT INTO workspaces (id, slug, name, position, hidden, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
       )
       .run(id, slug, name, maxPos + 1, hidden ? 1 : 0, now, now);
+    // team-muxpad: owned by whoever created it (hidden system containers too).
+    stampNewRow(this.db, 'workspaces', id);
     return {
+      ...readOwnerFields(this.db, 'workspaces', id),
       id,
       slug,
       name,
@@ -160,6 +167,14 @@ export class WorkspaceStore {
     })();
   }
 
+  private visibleTabCount(workspaceId: string): number {
+    const sees = viewerTabFilter(this.db);
+    const ids = this.db.prepare('SELECT id FROM tabs WHERE workspace_id = ?').all(workspaceId) as {
+      id: string;
+    }[];
+    return ids.filter((r) => sees(r.id)).length;
+  }
+
   /** Number of tabs that belong to a workspace. Used by the auto-close-empty UX. */
   tabCount(workspaceId: string): number {
     const r = this.db
@@ -170,6 +185,7 @@ export class WorkspaceStore {
 
   private decorate(r: WorkspaceRow): Workspace {
     return {
+      ...ownerFields(r),
       id: r.id,
       slug: r.slug,
       name: r.name,
@@ -177,7 +193,8 @@ export class WorkspaceStore {
       hidden: !!r.hidden,
       created_at: r.created_at,
       updated_at: r.updated_at,
-      tab_count: this.tabCount(r.id),
+      // team-muxpad (review R1, V15): the chats THIS viewer can see.
+      tab_count: this.visibleTabCount(r.id),
       default_node_id: r.default_node_id ?? null,
     };
   }

@@ -4,6 +4,9 @@ import { serveStatic } from '@hono/node-server/serve-static';
 import { buildIdFromHtml } from '@muxpad/shared';
 import type { Context, Hono } from 'hono';
 import { COOKIE_NAME, apiCredential } from './api-auth.js';
+import { markBrowserIssued } from './api-auth.js';
+import { teamBrandOn, teamManifest, teamShell } from './team/brand.js';
+import { teamAuthConfig } from './team/identity.js';
 
 /**
  * Serving the built web bundle.
@@ -186,13 +189,15 @@ export function mountStaticWeb(app: Hono, webRoot: string): void {
     // take. (It also means an already-open tab gets its credential on the
     // next reload rather than needing anything cleared.)
     setBrowserCredential(c);
+    // team-muxpad (identity batch): the team shell is a different document.
+    if (v && teamBrandOn()) v.etag = v.etag.replace(/"$/, '-team"');
     if (v) {
       c.header('ETag', v.etag);
       c.header('Last-Modified', v.lastModified);
       if (ifNoneMatchSatisfied(c.req.header('if-none-match'), v.etag)) return c.body(null, 304);
     }
     try {
-      return c.html(readFileSync(file, 'utf-8'));
+      return c.html(teamShell(readFileSync(file, 'utf-8')));
     } catch {
       return c.text('not found', 404);
     }
@@ -252,7 +257,7 @@ export function mountStaticWeb(app: Hono, webRoot: string): void {
       // installed muxpad could be treated as a different app from the one
       // already on the home screen. Found by review; not install-tested, but
       // the spec is unambiguous and a stable id costs nothing.
-      return c.body(JSON.stringify({ ...rest, id: '/', start_url: `/?b=${stamp}` }));
+      return c.body(JSON.stringify(teamManifest({ ...rest, id: '/', start_url: `/?b=${stamp}` })));
     } catch {
       return c.text('not found', 404);
     }
@@ -354,8 +359,14 @@ export function mountStaticWeb(app: Hono, webRoot: string): void {
  * credential and get itself refused.
  */
 function setBrowserCredential(c: Context): void {
+  // Team sign-in: a browser is a PERSON (the proxy names them). Handing it the
+  // install secret would let every browser act as the install itself.
+  if (teamAuthConfig().mode === 'proxy') return;
   const key = apiCredential();
   if (!key) return;
+  // Remember that a browser holds it: switching this install to team sign-in
+  // later rotates the key (api-auth.ts rotateIfBrowserIssued).
+  markBrowserIssued();
   const secure = new URL(c.req.url).protocol === 'https:' ? '; Secure' : '';
   c.header(
     'Set-Cookie',

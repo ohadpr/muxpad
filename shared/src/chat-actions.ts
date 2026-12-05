@@ -93,11 +93,6 @@ export function actionIsOpen(a: ChatAction): boolean {
  * direction of "this is a read" would quietly hide a message that was sent.
  */
 const READ_ACTIONS = new Set([
-  'msgvault.search',
-  'msgvault.show-message',
-  'msgvault.show-thread',
-  'msgvault.export-attachment',
-  'msgvault.stats',
   'slack.read',
   'slack.search',
   'slack.channels',
@@ -124,17 +119,6 @@ export function actionIsRead(a: ChatAction): boolean {
  * Anything not listed is an outbound send and keeps "sent".
  */
 const DONE_WORDS: Record<string, string> = {
-  'msgvault.draft-reply': 'drafted',
-  'msgvault.draft-compose': 'drafted',
-  'msgvault.draft-get': 'done',
-  'msgvault.draft-edit': 'updated',
-  'msgvault.draft-delete': 'deleted',
-  'msgvault.calendar-create': 'added',
-  'msgvault.calendar-update': 'changed',
-  'msgvault.calendar-delete': 'deleted',
-  'msgvault.calendar-freebusy': 'done',
-  'msgvault.calendar-conflicts': 'done',
-  'msgvault.run': 'done',
   'slack.edit': 'edited',
   'slack.react': 'reacted',
   'slack.unpost': 'deleted',

@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { WebSocket, WebSocketServer } from 'ws';
 import { PaneManager } from '../runtime/PaneManager.js';
 import type { PaneRuntimeSpec } from '../runtime/PaneRuntime.js';
+import { dropServiceSecrets } from '../team/service-secrets.js';
 import {
   type CtrlMessage,
   type CtrlPushEvent,
@@ -36,7 +37,7 @@ export interface PtydOptions {
   heartbeatMs?: number;
 }
 export interface PtydHandle {
-  stop(): Promise<void>;
+  stop(opts?: { graceMs?: number }): Promise<void>;
 }
 
 export async function startPtyd(opts: PtydOptions): Promise<PtydHandle> {
@@ -192,11 +193,13 @@ export async function startPtyd(opts: PtydOptions): Promise<PtydHandle> {
     // ignore
   }
   return {
-    async stop() {
+    async stop(stopOpts: { graceMs?: number } = {}) {
       clearInterval(heartbeat);
-      await paneManager.killAll();
+      // Stop taking connections first, so no pane is created mid-shutdown.
+      const closed = new Promise<void>((r) => http.close(() => r()));
+      await paneManager.killAll(stopOpts.graceMs);
       for (const c of wss.clients) c.terminate();
-      await new Promise<void>((r) => http.close(() => r()));
+      await closed;
       if (existsSync(opts.socketPath)) await unlink(opts.socketPath).catch(() => {});
     },
   };
@@ -306,6 +309,10 @@ function attachControl(
 // exited 0 with NO OUTPUT AT ALL. The caller sees "ptyd: exited before socket
 // appeared" over an empty log, which is as far from "your path was a symlink"
 // as a message can get. Cost an hour of a night run; it is two lines.
+/** How long a stop waits for hung-up panes before SIGKILL (systemd's
+ *  TimeoutStopSec is 15 s). */
+export const PTYD_STOP_GRACE_MS = 10_000;
+
 const invokedAs = (() => {
   const argv1 = process.argv[1];
   if (!argv1) return '';
@@ -329,9 +336,35 @@ export function resolvePtydSocketPath(env: NodeJS.ProcessEnv = process.env): str
 }
 
 if (import.meta.url === pathToFileURL(invokedAs).href) {
+  // Review R1: ptyd shares the server's EnvironmentFile on Linux but never
+  // needs its secrets; drop them so no pane can inherit one.
+  dropServiceSecrets();
+  // Review R3 (L10): in team mode what panes write — including into the data
+  // dir (agent logs, session files) — is 0600/0700, as the systemd unit's
+  // UMask=0077 says; this covers a ptyd started any other way.
+  const mode = (process.env.MUXPAD_AUTH_MODE ?? '').trim().toLowerCase();
+  if (mode && mode !== 'off') process.umask(0o077);
+  // …and the socket path goes through resolvePtydSocketPath, NOT a hardcoded
+  // ~/.muxpad: five paths fell back to the owner's live data dir even with
+  // MUXPAD_DATA_DIR set, and this was one of them — a test that started its
+  // own ptyd bound its /control proxy to the LIVE socket.
   const socketPath = resolvePtydSocketPath();
-  startPtyd({ socketPath }).then(() => {
+  const started = startPtyd({ socketPath }).then((h) => {
     console.log(`ptyd listening on ${socketPath}`);
+    return h;
   });
-  process.on('SIGTERM', () => process.exit(0));
+  // Review R1, L8: a stop HANGS UP every pane and waits (bounded) for them to
+  // exit, instead of exiting at once and leaving systemd to SIGKILL the
+  // cgroup. A second signal, or the hard deadline, exits immediately.
+  const graceMs = Number(process.env.MUXPAD_PTYD_STOP_GRACE_MS) || PTYD_STOP_GRACE_MS;
+  let stopping = false;
+  process.on('SIGTERM', () => {
+    if (stopping) process.exit(0);
+    stopping = true;
+    setTimeout(() => process.exit(0), graceMs + 2000).unref();
+    void started
+      .then((h) => h.stop({ graceMs }))
+      .catch(() => {})
+      .finally(() => process.exit(0));
+  });
 }

@@ -69,7 +69,6 @@ vi.mock('@tanstack/react-router', async (original) => ({
   ...(await original<object>()),
   useNavigate: () => () => {},
 }));
-vi.mock('./SlackApprovalAlert', () => ({ SlackApprovalAlert: () => null }));
 
 type Row = Record<string, unknown> & { id: string };
 

@@ -1,6 +1,7 @@
 import type { Cron, CronRun } from '@muxpad/shared';
 import type Database from 'better-sqlite3';
 import { monotonicFactory } from 'ulid';
+import { ownerFields, stampNewRow } from '../team/ownership.js';
 import { isDatedSchedule, nextAfter, scheduleJitterMs } from './schedule.js';
 
 const ulid = monotonicFactory();
@@ -16,6 +17,8 @@ export const CRON_RUNS_KEEP = 50;
 
 interface CronRow {
   id: string;
+  owner_id?: string | null;
+  visibility?: string | null;
   name: string;
   schedule: string;
   tz: string;
@@ -137,6 +140,8 @@ export class CronStore {
         input.watch_cmd ?? null,
         input.result_tab ?? null,
       );
+    // team-muxpad: a cron fires as whoever created it.
+    stampNewRow(this.db, 'crons', id);
     return this.getById(id) as Cron;
   }
 
@@ -541,6 +546,7 @@ export class CronStore {
 
 function rowToCron(r: CronRow): Cron {
   return {
+    ...ownerFields(r),
     id: r.id,
     name: r.name,
     schedule: r.schedule,

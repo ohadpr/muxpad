@@ -348,6 +348,10 @@ describe('a node seeds its own agent instructions', () => {
     dir = mkdtempSync(join(tmpdir(), 'muxpad-node-'));
     writeFileSync(join(dir, 'agent-instructions.md'), 'stale text from an older build');
     writeFileSync(join(dir, 'agent-notes.md'), 'the VM: repos live in ~/work');
+    // team-muxpad (review R1, L5): an ADOPTED data dir's notes are the team's.
+    // (A pre-fork copy is moved aside once — team/data-adopt.test.ts.)
+    // (R2, D7: a TEAM boot's marker; an older build's bare one is not trusted.)
+    writeFileSync(join(dir, '.team-adopted'), 'team 2026-09-01T00:00:00.000Z\n');
     await boot(dir);
 
     // Generated: tracks this build, so upgrading the node is enough.

@@ -88,8 +88,12 @@ export function paneKeyFor(paneId: string): string | null {
  */
 export function verifyPaneKey(paneId: string, key: string | undefined | null): boolean {
   const want = paneKeyFor(paneId);
-  if (!want || !key || key.length !== want.length) return false;
-  return timingSafeEqual(Buffer.from(want), Buffer.from(key));
+  // Hex only: a non-ASCII string can match the JS length and still differ in
+  // BYTE length, which makes timingSafeEqual throw (review R1).
+  if (!want || !key || !/^[0-9a-f]+$/.test(key) || key.length !== want.length) return false;
+  const a = Buffer.from(want);
+  const b = Buffer.from(key);
+  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 /**
@@ -98,13 +102,33 @@ export function verifyPaneKey(paneId: string, key: string | undefined | null): b
  * Every `ensurePane` call site goes through this, so there is one place that
  * decides what a pane is told about itself rather than four that agree today.
  */
+/**
+ * team-muxpad M8: who owns the pane's chat, as env (`MUXPAD_OWNER_EMAIL`,
+ * `MUXPAD_OWNER_NAME`), so the runner can tell the agent whom it works for.
+ * Installed by the server (team/access.ts), which has the database.
+ */
+let ownerEnvOf: ((paneId: string) => Record<string, string>) | null = null;
+export function setPaneOwnerEnv(fn: ((paneId: string) => Record<string, string>) | null): void {
+  ownerEnvOf = fn;
+}
+
 export function withPaneKey(
   env: Record<string, string> | null | undefined,
   paneId: string,
 ): Record<string, string> {
   const key = paneKeyFor(paneId);
+  let owner: Record<string, string> = {};
+  try {
+    owner = ownerEnvOf?.(paneId) ?? {};
+  } catch {
+    /* a pane is spawned whether or not its owner can be named */
+  }
   // Codex shell policies can strip names containing KEY/SECRET/TOKEN. Carry
   // the same pane-only bearer proof under a compatible name as well. This
-  // grants no Slack authority: server verification and passkey approval remain.
-  return { ...(env ?? {}), ...(key ? { MUXPAD_PANE_KEY: key, MUXPAD_PANE_PROOF: key } : {}) };
+  // grants no connector authority on its own.
+  return {
+    ...(env ?? {}),
+    ...owner,
+    ...(key ? { MUXPAD_PANE_KEY: key, MUXPAD_PANE_PROOF: key } : {}),
+  };
 }

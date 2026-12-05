@@ -30,14 +30,20 @@ describe('summoning a person goes through the CLI, credential and all', () => {
   it('has the verb, and routes it through the one authenticated funnel', () => {
     expect(CODE).toMatch(/cmd_browser_needs_you\(\) \{/);
     expect(CODE).toMatch(/browser\) cmd_browser /);
-    const fn = CODE.slice(CODE.indexOf('cmd_browser_needs_you() {'), CODE.indexOf('cmd_slack() {'));
+    const fn = CODE.slice(
+      CODE.indexOf('cmd_browser_needs_you() {'),
+      CODE.indexOf('cmd_browser() {'),
+    );
     expect(fn).toMatch(/http_request POST "\/api\/browsers\/\$profile\/needs-you"/);
     // Never its own curl: that is how it ends up without the header again.
     expect(fn).not.toMatch(/\bcurl\b/);
   });
 
   it('defaults to the browser THIS pane is stuck in', () => {
-    const fn = CODE.slice(CODE.indexOf('cmd_browser_needs_you() {'), CODE.indexOf('cmd_slack() {'));
+    const fn = CODE.slice(
+      CODE.indexOf('cmd_browser_needs_you() {'),
+      CODE.indexOf('cmd_browser() {'),
+    );
     expect(fn).toMatch(/profile="s-\$\{MUXPAD_TAB_ID:-\}"/);
     // …and refuses rather than posting to the profile literally named "s-".
     expect(fn).toMatch(/\[ "\$profile" != "s-" \]/);

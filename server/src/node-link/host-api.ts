@@ -125,43 +125,6 @@ const callerQuery = (query: string | null, ctx: BodyContext): string | null => {
 };
 
 const ALLOWED: Allowed[] = [
-  // ── muxpad slack ────────────────────────────────────────────────────────
-  //
-  // WITHOUT THESE, "Slack only from the Trayo VM" IS UNREACHABLE. The policy
-  // scopes Slack to the VM and this allowlist had no `/api/slack` shape at
-  // all, so the one machine allowed to use Slack was the one machine that
-  // could not reach it: `muxpad slack channels` on the VM died with an empty
-  // error, twice, which is how it was found.
-  //
-  // READS AND THE APPROVAL POLL ONLY, deliberately. A write (`post`, `dm`,
-  // `upload`, `edit`, `unpost`, `react`) is a separate decision with a
-  // separate body to rebuild, and adding six of them untested in one go is
-  // how an allowlist stops being one. They are listed in the runbook.
-  //
-  // What a VM gains from these: it can list channels and read the status of
-  // an approval it asked for. Every one of them still goes through the
-  // broker and the host policy, and the pane in the query must be its own.
-  {
-    method: 'GET',
-    pattern: /^\/api\/slack\/channels$/,
-    parts: [],
-    rebuild: () => '/api/slack/channels',
-    rebuildQuery: callerQuery,
-  },
-  {
-    method: 'GET',
-    pattern: /^\/api\/slack\/requests\/([^/]+)$/,
-    parts: ['name'],
-    rebuild: ([id]) => `/api/slack/requests/${id}`,
-    rebuildQuery: callerQuery,
-  },
-  {
-    method: 'GET',
-    pattern: /^\/api\/slack\/approvals$/,
-    parts: [],
-    rebuild: () => '/api/slack/approvals',
-    rebuildQuery: callerQuery,
-  },
   // ── muxpad card ─────────────────────────────────────────────────────────
   {
     method: 'GET',

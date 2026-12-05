@@ -82,6 +82,11 @@ import { TabActivity } from './tab-activity.js';
 import { ChatClockSweeper } from './tab-clock.js';
 import { ChatRetirer, clearReadyMarks, reconcileDeadChats } from './tab-retire.js';
 import { tailnetHostname } from './tailnet-hostname.js';
+import { adoptTeamDataDir } from './team/data-adopt.js';
+import { lockDownDataDir } from './team/data-perms.js';
+import { teamAuthConfig } from './team/identity.js';
+import { teamAuthStartupError } from './team/identity.js';
+import { captureServiceSecrets } from './team/service-secrets.js';
 import { clearOrphanedTunnelBase, ensureTunnelApp } from './tunnel/TunnelApp.js';
 import { readNamedTunnel } from './tunnel/named.js';
 import { VoiceSessionManager, glossaryInstructions } from './voice/VoiceSessionManager.js';
@@ -89,7 +94,19 @@ import { openAiVoiceTransport } from './voice/live.js';
 import { attachWsServer } from './ws.js';
 
 const config = loadConfig();
+// team-muxpad (review R1): connector and proxy secrets leave process.env
+// before anything is spawned, so no child of this server inherits them.
+captureServiceSecrets();
+// team-muxpad (review R1): a team install with a broken auth configuration
+// refuses to start rather than running open.
+const teamAuthProblem = teamAuthStartupError();
+if (teamAuthProblem) {
+  console.error(`muxpad: refusing to start — ${teamAuthProblem}`);
+  process.exit(78); // EX_CONFIG
+}
 mkdirSync(config.dataDir, { recursive: true });
+// team-muxpad (review R3, live #10): umask 077 and a 0700 data dir.
+if (teamAuthConfig().mode !== 'off') lockDownDataDir(config.dataDir);
 const db = openDb(join(config.dataDir, 'db.sqlite'));
 // The prompt files (agent-files.ts). agent-instructions.md and chat-mode.md are
 // GENERATED — rewritten from source here on every boot, so they always describe
@@ -124,6 +141,16 @@ if (rescue.safe) {
   console.warn(
     `muxpad: could not move your older agent-instructions.md / chat-mode.md aside in ${config.dataDir}, so they were NOT regenerated (check permissions). Retrying next start.`,
   );
+}
+// team-muxpad (review R1, L5): a reused personal data dir's notes and
+// retired help pages do not reach team agents.
+{
+  // Review R2 (D7): adopted on a TEAM-mode boot only.
+  const adopted = adoptTeamDataDir(config.dataDir, { team: teamAuthConfig().mode !== 'off' });
+  if (adopted.quarantined)
+    console.warn(
+      `muxpad: the existing agent-notes.md predates team-muxpad and was moved to ${adopted.quarantined} — review it before copying anything back; team agents now get the team seed.`,
+    );
 }
 ensureAgentNotes(config.dataDir);
 const paneStore = new PaneStore(db);
@@ -581,10 +608,6 @@ const app = createApp({
   // The one deliberately cross-host surface — see routes/search.ts. A server
   // capability for the user to look at, NOT something a host can reach.
   searchHosts: (q, opts) => hostLinks.searchHosts(q, opts),
-  // What lets a REMOTE machine hold a timed connector approval: it signs the
-  // action with a key this machine does not have. See routes/slack.ts.
-  signOrigin: (nodeId, callId, action, payload) =>
-    hostLinks.signOrigin(nodeId, callId, action, payload),
   // Pairing a machine takes effect at once: both link sets re-read the table
   // and dial (or drop) accordingly. Without this, `muxpad node add` would end
   // in "restart muxpad", which drops every runner's socket.

@@ -135,6 +135,8 @@ export interface ArchiveSearchHit {
   ts: number;
   role: string;
   snippet: string;
+  /** team-muxpad (identity batch): who typed it, for a person's message. */
+  author?: string;
   session?: {
     sid: string;
     pane_id: string | null;

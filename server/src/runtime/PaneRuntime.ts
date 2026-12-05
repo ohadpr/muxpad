@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import * as pty from 'node-pty';
+import { isServiceSecretVar } from '../team/service-secrets.js';
 import { RingBuffer } from './RingBuffer.js';
 import { disownPty, ownPty, sweepStrayPtmx } from './ptmx-leak.js';
 import { type AppUrlMarker, PtyScanner } from './pty-scanner.js';
@@ -77,7 +78,7 @@ function basename(p: string): string {
  * We keep PNPM_HOME and similar user-level config vars since those are
  * permanent settings, not script-run indicators.
  */
-function sanitizeEnv(parent: NodeJS.ProcessEnv): Record<string, string> {
+export function sanitizeEnv(parent: NodeJS.ProcessEnv): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(parent)) {
     if (typeof v !== 'string') continue;
@@ -90,6 +91,9 @@ function sanitizeEnv(parent: NodeJS.ProcessEnv): Record<string, string> {
     // TIOCGWINSZ (some TUI frameworks do) would render at the launching
     // terminal's old size instead of the actual pane size.
     if (k === 'COLUMNS' || k === 'LINES') continue;
+    // Review R1 (critical): server-only secrets never reach a pane, whose
+    // output streams to every browser watching it (team/service-secrets.ts).
+    if (isServiceSecretVar(k)) continue;
     out[k] = v;
   }
   return out;

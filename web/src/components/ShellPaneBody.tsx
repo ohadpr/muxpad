@@ -6,7 +6,7 @@ import { isSelfOriginUrl, setPaneFace, usePaneFace } from '../lib/pane-face';
 import { useKeepAliveHold } from '../lib/tab-keepalive';
 import { initialWebFaceHealth, stepWebFaceHealth, webDeadMessage } from '../lib/web-face-health';
 import { ChatPane } from './ChatPane';
-import { SlackApprovalAlert } from './SlackApprovalAlert';
+import { PersonalApprovals } from './PersonalApprovals';
 /**
  * THE TERMINAL EMULATOR IS NOT ON THE CHAT'S CRITICAL PATH.
  *
@@ -172,7 +172,13 @@ export function ShellPaneBody({
       data-slack-active={paneActive}
       data-slack-face={showWeb ? 'web' : showChat ? 'chat' : 'terminal'}
     >
-      {paneActive && !showChat && !showWeb && <SlackApprovalAlert key={pane.id} paneId={pane.id} />}
+      {/* A TERMINAL PANE CAN RAISE AN APPROVAL TOO — a `muxpad slack post`
+          typed in a shell is the same ask as one from a chat, and the dialog
+          has to be reachable from where it was made. Dropped by the team
+          merge (their fork has no personal approvals at all); restored
+          through the seam so it is absent on a team server by construction.
+          Keyed by pane id: two desktop panes must not share one banner. */}
+      {paneActive && !showChat && !showWeb && <PersonalApprovals key={pane.id} paneId={pane.id} />}
       <div className="shell-pane-face" hidden={showWeb || showChat}>
         <Suspense fallback={null}>
           <XtermPane

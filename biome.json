@@ -1,7 +1,14 @@
 {
   "$schema": "https://biomejs.dev/schemas/1.9.4/schema.json",
   "files": {
-    "ignore": ["dist", "node_modules", "coverage", "**/*.tsbuildinfo", "**/assets/slack-setup-releases.json"]
+    "ignore": [
+      "dist",
+      "node_modules",
+      "coverage",
+      "**/*.tsbuildinfo",
+      "**/assets/slack-setup-releases.json",
+      "test/live-team"
+    ]
   },
   "formatter": {
     "enabled": true,

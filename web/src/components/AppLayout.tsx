@@ -22,7 +22,7 @@ import { SettingsMenu } from './SettingsMenu';
 import { UpdateBanner } from './UpdateBanner';
 import { WorkspaceShell } from './WorkspaceLayout';
 
-const REPO_URL = 'https://github.com/ohadpr/muxpad';
+const REPO_URL = 'https://github.com/trayoai/muxpad-team';
 
 /**
  * Persistent application chrome. Popout routes are mounted outside this layout.

@@ -52,12 +52,10 @@ describe('what it says', () => {
     const word = (kind: string) =>
       mount(action({ kind, title: 't', body: null })).querySelector('.action-card__state')
         ?.textContent;
-    expect(word('msgvault.search')).toBe('done');
-    expect(word('msgvault.show-message')).toBe('done');
-    expect(word('msgvault.draft-reply')).toBe('drafted');
-    expect(word('msgvault.draft-compose')).toBe('drafted');
-    expect(word('msgvault.draft-delete')).toBe('deleted');
-    expect(word('msgvault.calendar-create')).toBe('added');
+    expect(word('slack.search')).toBe('done');
+    expect(word('slack.read')).toBe('done');
+    expect(word('slack.edit')).toBe('edited');
+    expect(word('slack.unpost')).toBe('deleted');
     // An actual send still says so.
     expect(word('slack.post')).toBe('sent');
   });
@@ -87,7 +85,7 @@ describe('a card that failed does not say the thing happened', () => {
     // FAILED in 10px grey beside it: the loudest element was the false one.
     const box = mount(
       action({
-        kind: 'msgvault.export-attachment',
+        kind: 'slack.thread',
         title: 'Downloaded an email attachment',
         state: 'failed',
         detail: 'The mail archive refused the attachment — 401 Invalid or missing API key',
@@ -129,7 +127,7 @@ describe('the fold is named after what it holds', () => {
   it('offers DETAILS for a read, not a message it does not have', () => {
     const box = mount(
       action({
-        kind: 'msgvault.export-attachment',
+        kind: 'slack.thread',
         title: 'Downloaded an email attachment',
         body: `content_hash ${'a'.repeat(64)}`,
       }),

@@ -2,7 +2,7 @@ import { setSayKey } from '@muxpad/shared';
 import type Database from 'better-sqlite3';
 import { Hono } from 'hono';
 import type { AgentBridge } from './agent-bridge.js';
-import { apiAuth, authMode, initApiAuth, throttleRefusal } from './api-auth.js';
+import { apiAuth, authMode, initApiAuth, rotateForTeamMode, throttleRefusal } from './api-auth.js';
 import type { AppRegistry } from './apps/AppRegistry.js';
 import type { AppStatusProbe } from './apps/AppStatus.js';
 import type { ArchiveDb } from './archive/ArchiveDb.js';
@@ -17,7 +17,7 @@ import { type Funnel, localFunnel } from './funnel.js';
 import { jsonCache } from './json-cache.js';
 import type { PaneOps } from './node-link/PaneRouter.js';
 import { initPaneKeys } from './pane-key.js';
-import { mountPersonalFeatures } from './personal-features.js';
+import { mountPersonalFeatures, personalFeaturesEnabled } from './personal-features.js';
 import { decorateWorkspace } from './ptyd-cache.js';
 import type { PtydCache } from './ptyd-cache.js';
 import type { PtydClient } from './ptyd-client/PtydClient.js';
@@ -56,6 +56,15 @@ import { WorkspaceStore } from './store/WorkspaceStore.js';
 import type { TabActivity } from './tab-activity.js';
 import { clockSnapshot } from './tab-clock.js';
 import { orderedTabsForWorkspace } from './tab-list.js';
+import { installPaneOwnerEnv, installPaneOwnerResolver } from './team/access.js';
+import { viewerWorkspaceFilter } from './team/access.js';
+import { auditMutations } from './team/audit-hooks.js';
+import { teamGuard } from './team/guard.js';
+import { principalOf, principalUser, teamAuth, teamAuthConfig } from './team/identity.js';
+import { teamListFilter } from './team/list-filter.js';
+import { publishAttribution } from './team/publish-attribution.js';
+import { teamUserRoutes } from './team/routes.js';
+import { mountTeamConnectors } from './team/team-connectors.js';
 import type { VoiceSessionManager } from './voice/VoiceSessionManager.js';
 
 export interface AppDeps {
@@ -167,7 +176,7 @@ export interface AppDeps {
   onNodesChanged?: () => void;
   searchHosts?: (
     q: string,
-    opts: { limit: number; role?: string },
+    opts: { limit: number; role?: string; scope?: { hidePanes: string[] } },
   ) => Promise<
     Array<{ nodeId: string; name: string; hits: unknown[]; fallback: boolean; error?: string }>
   >;
@@ -175,7 +184,10 @@ export interface AppDeps {
    * Ask a host to prove the connector call it is relaying is its own.
    *
    * Optional, like every other host-shaped dep here: an install with no hosts
-   * simply never has a proof to offer, and every connector call is local.
+   * simply never has a proof to offer, and every connector call is local. Only
+   * the single-person connectors use it (personal-features.ts), which is why
+   * the team fork had no need of it and dropped it — but a merged muxpad still
+   * runs them, so it comes back.
    */
   signOrigin?: (
     nodeId: string,
@@ -301,7 +313,35 @@ export function createApp(deps: AppDeps): Hono {
   // WOULD be refused so the flip can be decided from evidence instead of from
   // this comment.
   initApiAuth(resolved.dataDir);
-  if (authMode() !== 'off')
+  // Review R1/R2 (D1): a key that single-user mode (or an upstream build,
+  // which wrote no marker) may have handed to a browser is replaced on the
+  // first team-mode boot, and again after any stint that issued it to one.
+  // Scripts re-read the file each call; runners re-read it on every dial.
+  if (teamAuthConfig().mode === 'proxy' && rotateForTeamMode(resolved.dataDir))
+    console.warn('[team] install key rotated: it was not minted by a team-mode boot');
+  // TEAM SIGN-IN (team-muxpad M3). Resolves the caller — a person via the
+  // auth proxy, a pane via its key, or the install — for every route below,
+  // and in `MUXPAD_AUTH_MODE=proxy` refuses anyone it cannot name. It
+  // supersedes the shared-secret gate below, which would refuse browsers
+  // (team mode never hands them the install cookie). See team/identity.ts.
+  app.use('*', teamAuth({ db: resolved.db }));
+  // Owner + visibility (M4): read-only for non-owners, 404 for private rows.
+  installPaneOwnerResolver();
+  installPaneOwnerEnv(resolved.db);
+  // M6: every act that changes who-runs-what lands in the audit log —
+  // mounted before the guard so its refusals are recorded too.
+  app.use('/api/*', auditMutations({ db: resolved.db }));
+  app.use('/api/*', teamGuard({ db: resolved.db }));
+  app.route(
+    '/api',
+    teamUserRoutes({ db: resolved.db, events: resolved.events, cache: resolved.cache }),
+  );
+  // M5: the team's bot connectors (no approval for safe actions) and owner
+  // approval for risky ones — through ONE door, because the personal Slack
+  // connector claims the same namespace and they must never both answer it.
+  // See team/team-connectors.ts for what that collision looked like.
+  mountTeamConnectors(app, { db: resolved.db });
+  if (authMode() !== 'off' && teamAuthConfig().mode !== 'proxy')
     app.use(
       '*',
       apiAuth({
@@ -330,11 +370,36 @@ export function createApp(deps: AppDeps): Hono {
   // including ones not yet written: the set of endpoints something polls is
   // not a list anybody maintains.
   app.use('/api/*', jsonCache());
-  app.get('/api/health', (c) => c.json({ ok: true }));
+  // team-muxpad M4: drop private rows from list responses (inside the etag
+  // layer, so it filters plain JSON and the etag covers what was sent).
+  app.use('/api/*', teamListFilter({ db: resolved.db }));
+  // M6: who published what; only the publisher or an admin may take it down.
+  app.use('/api/*', publishAttribution({ db: resolved.db, dataDir: resolved.dataDir }));
+  // `mode` rides along because the CLI needs it and has nowhere else to ask.
+  // ONE binary ships both Slacks — the personal one posts as the owner through
+  // the broker and waits for a passkey, the team one posts as a workspace bot
+  // and waits for nobody — and `muxpad slack post` must pick the right one. The
+  // shell cannot read `personalFeaturesEnabled()`, and guessing from the
+  // presence of the broker would be wrong on a dev box that has both. The
+  // status CODE is unchanged: node-vs-server detection keys on that, not the
+  // body (see scripts/muxpad, the two-probe discriminator).
+  //
+  // This route is AUTH-EXEMPT (api-auth.ts: a liveness probe must not need a
+  // secret), so `mode` is readable by anything that can reach the port. That
+  // is deliberate and it is the reason this is not a route of its own: on a
+  // team server an authenticated `/api/mode` is exactly what a local CLI
+  // might be refused, and a slack post that silently took the PERSONAL arm
+  // because the probe 403'd would fail for every team user. What leaks is
+  // which product this is — which its sign-in page already says — and not a
+  // credential, a name or a path.
+  app.get('/api/health', (c) =>
+    c.json({ ok: true, mode: personalFeaturesEnabled() ? 'personal' : 'team' }),
+  );
   // Active-device heartbeat: the web app POSTs this while foregrounded and
   // interacted-with, so push notifications hold off while you're at a device.
   app.post('/api/presence', (c) => {
-    resolved.presence?.mark();
+    // team-muxpad (review R1, V16): presence is per person.
+    resolved.presence?.mark(principalUser(principalOf(c))?.id ?? null);
     return c.body(null, 204);
   });
   // ── LIFECYCLE ROUTES GET THE ROUTER ──────────────────────────────────
@@ -360,9 +425,6 @@ export function createApp(deps: AppDeps): Hono {
       ...(resolved.onNodesChanged ? { onChanged: resolved.onNodesChanged } : {}),
     }),
   );
-  // Slack lives on the SERVER now, not in the CLI: this process holds the
-  // token and decides, and the caller's identity comes from its process
-  // ancestry rather than from an environment variable it can set.
   // `muxpad say` — the key that tells an invocation from a mention of one.
   // Set before any transcript is read, because a reader with no key leaves the
   // marker as raw tool output rather than guessing.
@@ -371,13 +433,19 @@ export function createApp(deps: AppDeps): Hono {
   initPaneKeys(resolved.dataDir);
   const theSayKey = readOrCreateSayKey(resolved.dataDir);
   setSayKey(theSayKey);
-  app.get('/api/say/key', (c) => c.json({ key: theSayKey }));
+  // team-muxpad (review R3, live #9): the key is for `muxpad say` running in
+  // a pane. A browser holding it could plant text that a teammate's agent
+  // echoes as a forged "say" in their chat. People never need it.
+  app.get('/api/say/key', (c) => {
+    if (teamAuthConfig().mode !== 'off' && principalOf(c)?.kind === 'user')
+      return c.json({ error: { code: 'forbidden', message: 'the say key is for agents' } }, 403);
+    return c.json({ key: theSayKey });
+  });
 
   // THE SINGLE-PERSON FEATURES, from one place. Slack-as-the-user and the
   // mail archive both rest on one human owning the account being acted on,
-  // which a team install does not have — see personal-features.ts for why
-  // this is a mount point rather than two `app.route` lines, and what the
-  // measured cost of the alternative was.
+  // which a team install does not have — see personal-features.ts, which is
+  // also what makes this mount a no-op there rather than a deletion.
   mountPersonalFeatures(app, {
     db: resolved.db,
     dataDir: resolved.dataDir,
@@ -391,7 +459,12 @@ export function createApp(deps: AppDeps): Hono {
   app.route(
     '/api/boot',
     bootRoutes({
+      // One clock snapshot for the whole boot (it used to scan the tabs table
+      // twice), and — team, review R1/V5 — the selected workspace is chosen
+      // among the ones the caller can see, so a slug never resolves a hidden
+      // id. Independent: the first is cost, the second is access.
       snapshot: () => clockSnapshot(resolved.db),
+      canSee: (id: string) => viewerWorkspaceFilter(resolved.db)(id),
       prefs: () => new PrefStore(resolved.db).all(),
       // DECORATED THE SAME WAY `/api/workspaces` decorates them — the whole
       // value of a prefetch is that the app can use it verbatim.

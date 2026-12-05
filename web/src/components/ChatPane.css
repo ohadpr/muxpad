@@ -275,6 +275,22 @@
   justify-content: flex-end;
 }
 
+/* team-muxpad (identity batch): a person's name over their message, so a
+   viewer of a shared chat can tell who said what. The row stacks name over
+   bubble, both on the right. */
+.chat-turn-user:has(> .chat-author) {
+  flex-direction: column;
+  align-items: flex-end;
+}
+.chat-author {
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.2;
+  margin: 0 6px 2px 0;
+  color: var(--team-accent, var(--muted, inherit));
+  opacity: 0.9;
+}
+
 /* Assistant message: full width, no bubble — text on the page. */
 .chat-msg {
   flex: 1 1 auto;
@@ -4111,4 +4127,40 @@
   color: var(--chat-dim);
   font-size: 0.75rem;
   line-height: 1.35;
+}
+
+/* team-muxpad: a teammate's chat — the composer is replaced by this line. */
+.chat-readonly {
+  padding: 10px 14px;
+  font-size: 0.8125rem;
+  opacity: 0.75;
+  border-top: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+}
+.chat-approval {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  font-size: 0.8125rem;
+  border-top: 1px solid color-mix(in srgb, #d97706 45%, transparent);
+  background: color-mix(in srgb, #d97706 10%, transparent);
+}
+.chat-approval-text {
+  flex: 1;
+  min-width: 0;
+}
+.chat-approval-detail {
+  margin-top: 4px;
+  opacity: 0.75;
+  white-space: pre-wrap;
+}
+.chat-approval-actions {
+  display: flex;
+  gap: 6px;
+}
+.chat-approval-wait {
+  opacity: 0.7;
+}
+.chat-composer[hidden] {
+  display: none !important;
 }

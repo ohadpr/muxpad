@@ -3762,3 +3762,57 @@ body.sidenav-resizing iframe {
 .navtree[data-variant="sidebar"] .navtree-pin-edge {
   background: var(--rail-accent);
 }
+
+/* ── team-muxpad (identity batch) ─────────────────────────────────────────
+   Who you are, at the foot of the sidebar; whose each row is, and which rows
+   are private. Team servers only (the components render nothing otherwise). */
+.navtree-identity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  margin-top: auto;
+  padding: 8px 10px;
+  border-top: 1px solid var(--border);
+}
+.navtree-identity-who {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: var(--nt-pill, 6px);
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+.navtree-identity-who:hover,
+.navtree-identity-who:focus-visible {
+  background: var(--bg-hover);
+}
+.navtree-identity-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.navtree-identity-signout {
+  flex: none;
+  font-size: 0.78rem;
+  color: var(--muted, inherit);
+}
+.navtree-owner-marks {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  margin-left: 4px;
+}
+.navtree-lock {
+  display: inline-flex;
+  color: var(--muted, currentColor);
+}

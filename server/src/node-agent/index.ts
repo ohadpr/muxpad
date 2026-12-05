@@ -17,6 +17,8 @@ import {
   projectsDir,
 } from '../chat/TranscriptReader.js';
 import { readTranscriptWindow } from '../chat/transcript-access.js';
+import { personalFeaturesEnabled } from '../personal-features.js';
+import { adoptTeamDataDir } from '../team/data-adopt.js';
 import { LinkServer, linkUpgradeKind } from './link-server.js';
 import { readOriginIdentity } from './origin-identity.js';
 
@@ -256,6 +258,14 @@ export async function startNodeAgent(opts: NodeAgentOptions): Promise<{ close: (
   seedAgentInstructions(dataDir);
   seedChatMode(dataDir);
   retireLegacyChatModeFile(dataDir);
+  // A node of a TEAM install is a team machine: its data dir never served
+  // anyone's solo muxpad, so it adopts on every boot (review R2, D7). It was
+  // `team: true` unconditionally in the fork, where no other kind of install
+  // existed. A personal install has nodes too — the paired VM — and there the
+  // notes are that one person's and `msgvault`/`slack` help pages are real, so
+  // the node answers from its OWN environment rather than inheriting a
+  // hard-coded yes.
+  adoptTeamDataDir(dataDir, { team: !personalFeaturesEnabled() });
   ensureAgentNotes(dataDir);
 
   // ── THIS MACHINE'S OWN ARCHIVE ──────────────────────────────────────────
@@ -311,8 +321,18 @@ export async function startNodeAgent(opts: NodeAgentOptions): Promise<{ close: (
            * own `archive_sessions` row through is what turns a cross-host hit
            * into a row you can click and land in the chat.
            */
-          search: (q: string, o: { limit: number; role?: string }) => {
-            const { hits, fallback } = archive.search(q, o);
+          search: (
+            q: string,
+            o: { limit: number; role?: string; scope?: { hidePanes: string[] } },
+          ) => {
+            // Review R3 (F7): with the caller's scope, hidden panes AND
+            // sessions with no pane (whose provenance only the server could
+            // resolve) are dropped here, in SQL, before the limit.
+            const { scope, ...rest } = o;
+            const { hits, fallback } = archive.search(q, {
+              ...rest,
+              ...(scope ? { scope: { hidePanes: scope.hidePanes, requirePane: true } } : {}),
+            });
             const metas = new Map<string, unknown>();
             for (const h of hits)
               if (!metas.has(h.sid)) metas.set(h.sid, archive.getSession(h.sid) ?? null);

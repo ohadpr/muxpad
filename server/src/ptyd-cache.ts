@@ -20,6 +20,7 @@ import {
   tabLiveChildRows,
   unreturnedChildCount,
 } from './tab-clock.js';
+import { viewerCronFilter, viewerTabFilter } from './team/access.js';
 
 /**
  * Per-pane decoration state cached on the main server from ptyd push events.
@@ -840,7 +841,11 @@ export function decoratePane(
   db?: Database.Database,
 ): PaneSpec {
   const liveChildren = db ? tabLiveChildRows(db, pane.tab_id, Date.now()) : [];
-  const unreturnedChildren = liveChildren.filter(childAwaitingReturn).length;
+  const visibleChildren = db ? liveChildren.filter((r) => viewerTabFilter(db)(r.id)) : [];
+  // Counted from the VISIBLE set for the same reason it is filtered at all: a
+  // row that says "2 agents" about work the viewer cannot open is a number
+  // with nothing behind it.
+  const unreturnedChildren = visibleChildren.filter(childAwaitingReturn).length;
   const own = cache.getStatus(pane.id, pane.unread === true);
   // ── AND THE CHAT'S OWN STATUS BAR SAYS IT TOO ──────────────────────────
   //
@@ -881,7 +886,10 @@ export function decoratePane(
     // field across a tab's panes (the tab and workspace rollups both go to the
     // cache and the clock index directly), so attributing them here cannot
     // double-count.
-    agents: cache.getSubagentCount(pane.id) + liveChildren.length,
+    // team-muxpad (review R1, V15): only the sub-chats this viewer may see.
+    // `viewerTabFilter` is a no-op with no users, so a personal install
+    // counts exactly what it counted before.
+    agents: cache.getSubagentCount(pane.id) + visibleChildren.length,
     app_urls: cache.getAppUrls(pane.id),
     // Why this pane has no pty, when something refused to make one. Decorated
     // HERE, with every other runtime field, precisely because clients coalesce
@@ -959,11 +967,19 @@ export function decorateTab(
    * what makes that map sufficient; the single-row path falls back to the
    * same two indexed reads `agents` already does.
    */
-  const childRows = clocks
-    ? liveChildTabs(clocks.index, tab.id, clocks.now, clocks.childrenOf)
-        .map((id) => clocks.index.get(id))
-        .filter((r): r is NonNullable<typeof r> => r !== undefined)
-    : tabLiveChildRows(db, tab.id, Date.now());
+  // ROWS, not ids — `childAwaitingReturn` needs `has_rounds`/`owes_report` to
+  // tell a worker that has not reported from one that merely has not retired.
+  // Filtered by the viewer first (team, review R1/V15): a teammate's private
+  // sub-chat must not light this row's status or its agent count for someone
+  // who cannot see it. No-op with no users.
+  const sees = viewerTabFilter(db);
+  const childRows = (
+    clocks
+      ? liveChildTabs(clocks.index, tab.id, clocks.now, clocks.childrenOf)
+          .map((id) => clocks.index.get(id))
+          .filter((r): r is NonNullable<typeof r> => r !== undefined)
+      : tabLiveChildRows(db, tab.id, Date.now())
+  ).filter((r) => sees(r.id));
   const childTabs = childRows.map((r) => r.id);
   const childWork: PaneStatus[] = [];
   // ONE query for every child, or none at all — not `listByTab` per child.
@@ -1143,6 +1159,8 @@ interface CronTabRow {
   tab_id: string;
   name: string;
   next_due_at: number;
+  owner_id?: string | null;
+  visibility?: string | null;
 }
 
 /**
@@ -1162,14 +1180,14 @@ export function cronsByTab(
     workspaceId === undefined
       ? db
           .prepare(
-            `SELECT p.tab_id AS tab_id, c.name AS name, c.next_due_at AS next_due_at
+            `SELECT p.tab_id AS tab_id, c.name AS name, c.next_due_at AS next_due_at, c.owner_id AS owner_id, c.visibility AS visibility
              FROM crons c JOIN panes p ON p.id = c.target_pane
             WHERE c.enabled = 1 AND c.target_kind = 'pane'`,
           )
           .all()
       : db
           .prepare(
-            `SELECT p.tab_id AS tab_id, c.name AS name, c.next_due_at AS next_due_at
+            `SELECT p.tab_id AS tab_id, c.name AS name, c.next_due_at AS next_due_at, c.owner_id AS owner_id, c.visibility AS visibility
                FROM crons c
                JOIN panes p ON p.id = c.target_pane
                JOIN tabs t ON t.id = p.tab_id
@@ -1186,7 +1204,7 @@ function cronsForTab(db: Database.Database, tabId: string): TabCronSummary | und
   try {
     rows = db
       .prepare(
-        `SELECT p.tab_id AS tab_id, c.name AS name, c.next_due_at AS next_due_at
+        `SELECT p.tab_id AS tab_id, c.name AS name, c.next_due_at AS next_due_at, c.owner_id AS owner_id, c.visibility AS visibility
            FROM crons c JOIN panes p ON p.id = c.target_pane
           WHERE c.enabled = 1 AND c.target_kind = 'pane' AND p.tab_id = ?`,
       )
@@ -1201,7 +1219,11 @@ function cronsForTab(db: Database.Database, tabId: string): TabCronSummary | und
 
 function foldCronRows(rows: CronTabRow[]): Map<string, TabCronSummary> {
   const out = new Map<string, TabCronSummary>();
+  // team-muxpad (review R1, V10): a private schedule's name and next fire are
+  // not on a teammate's badge.
+  const sees = viewerCronFilter();
   for (const r of rows) {
+    if (!sees(r)) continue;
     const cur = out.get(r.tab_id);
     if (!cur) {
       out.set(r.tab_id, { count: 1, next: { name: r.name, next_due_at: r.next_due_at } });
@@ -1240,32 +1262,57 @@ export function decorateWorkspace(
     .all(workspace.id) as { id: string; unread: number }[];
   const paneRows = db
     .prepare(
-      `SELECT p.id, p.unread FROM panes p
+      `SELECT p.id, p.tab_id, p.unread FROM panes p
          JOIN tabs t ON t.id = p.tab_id
         WHERE t.workspace_id = ?`,
     )
-    .all(workspace.id) as { id: string; unread: number }[];
+    .all(workspace.id) as { id: string; tab_id: string; unread: number }[];
   let attention = false;
   let unread = false;
   let agents = 0;
   const statuses: PaneStatus[] = [];
+  // team-muxpad: the rollup answers for the chats THIS viewer can see — a
+  // teammate's private chat must not light a shared workspace's dot, and its
+  // panes must not either. `viewerTabFilter` is a no-op with no users, so a
+  // personal install rolls up exactly what it did before.
+  //
+  // Kept on the NARROW scalar queries rather than reverting to
+  // `tabs.listByWorkspace` + `byTabForWorkspace`, which pulled >1MB of
+  // spawn_report prose and JSON.parsed every layout on a 5s poll just to read
+  // `(id, unread)`. Measured 23.9ms -> 7.5ms; the filter is a Set lookup.
+  // team-muxpad: the rollup answers for the chats THIS viewer can see — a
+  // teammate's private chat must not light a shared workspace's dot, and its
+  // panes must not either. `viewerTabFilter` is a no-op with no users, so a
+  // personal install rolls up exactly what it did before.
+  //
+  // Kept on the NARROW scalar queries rather than reverting to
+  // `tabs.listByWorkspace` + `byTabForWorkspace`, which pulled >1MB of
+  // spawn_report prose and JSON.parsed every layout on a 5s poll just to read
+  // `(id, unread)`. Measured 23.9ms -> 7.5ms; the filter is a Set lookup.
+  const viewerSees = viewerTabFilter(db);
+  const visibleTabs = new Set<string>();
   for (const t of tabRows) {
+    if (!viewerSees(t.id)) continue;
+    visibleTabs.add(t.id);
     if (t.unread) {
       unread = true;
       statuses.push('ready');
     }
     // A collapsed workspace has nothing mounted to observe its tabs, so the
-    // children spawned under them are exactly the work it cannot otherwise see.
-    const live = liveChildCount(clocks.index, t.id, clocks.now, clocks.childrenOf);
-    agents += live;
-    // …AND UNRETURNED ONES MAKE IT BUSY, same rule as the tab row one function
-    // up: a sub-chat that has not reported is outstanding work, while a
-    // crashed/pinned/unarchived one that already returned must not pin the
-    // workspace to `working` forever.
+    // children spawned under them are exactly the work it cannot otherwise
+    // see — counted through the same filter, for the same reason.
+    agents += liveChildTabs(clocks.index, t.id, clocks.now, clocks.childrenOf).filter(
+      viewerSees,
+    ).length;
+    // …AND UNRETURNED ONES MAKE IT BUSY, same rule as the tab row one
+    // function up: a sub-chat that has not reported is outstanding work,
+    // while a crashed/pinned/unarchived one that already returned must not
+    // pin the workspace to `working` forever.
     if (unreturnedChildCount(clocks.index, t.id, clocks.now, clocks.childrenOf) > 0)
       statuses.push('working');
   }
   for (const p of paneRows) {
+    if (!visibleTabs.has(p.tab_id)) continue;
     if (cache.getAttention(p.id)) attention = true;
     const paneUnread = p.unread === 1;
     if (paneUnread) unread = true;

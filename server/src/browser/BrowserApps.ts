@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import { AppStore } from '../store/AppStore.js';
+import { teamAuthConfig } from '../team/identity.js';
 import {
   BROWSER_VIEWER_PORT_OFFSET,
   browserAppName,
@@ -122,6 +123,27 @@ export function cdpPortFromViewerUrl(url: string): number | null {
   return parseBrowserPort(browserAppUrl(viewerPort - BROWSER_VIEWER_PORT_OFFSET));
 }
 
+export function isServerOwnedBrowserRow(
+  app: { url: string; command: string },
+  profile: string,
+  cdp: number | null,
+): boolean {
+  if (cdp === null) return false;
+  let u: URL;
+  try {
+    u = new URL(app.url);
+  } catch {
+    return false;
+  }
+  if (
+    u.protocol !== 'http:' ||
+    u.hostname !== '127.0.0.1' ||
+    (u.pathname !== '/' && u.pathname !== '')
+  )
+    return false;
+  return app.command.includes(` --profile=${profile} --port=${cdp} `);
+}
+
 /** Every browser profile muxpad currently owns a row for. */
 export function listBrowserApps(db: Database.Database): BrowserAppState[] {
   const out: BrowserAppState[] = [];
@@ -129,6 +151,12 @@ export function listBrowserApps(db: Database.Database): BrowserAppState[] {
     const profile = profileFromAppSlug(app.slug);
     if (!profile) continue;
     const cdp = cdpPortFromViewerUrl(app.url);
+    // team-muxpad (review R2, critical): a slug is not proof of a browser. The
+    // row must be the one ensureBrowserApp writes — a loopback viewer url and
+    // the browser host's own command for this profile and port — or the
+    // viewer proxy would forward a signed-in person's request (proxy proof
+    // included) to whatever server an ordinary app row names.
+    if (teamAuthConfig().mode !== 'off' && !isServerOwnedBrowserRow(app, profile, cdp)) continue;
     out.push({
       slug: app.slug,
       profile,
