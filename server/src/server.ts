@@ -42,6 +42,7 @@ import { publishRoutes } from './routes/publish.js';
 import { pushRoutes } from './routes/push.js';
 import { reviewRoutes } from './routes/review.js';
 import { archiveRoutes, searchRoutes } from './routes/search.js';
+import { secretsRoutes } from './routes/secrets.js';
 import { sessionForkRoutes } from './routes/session-fork.js';
 import { summaryRoutes } from './routes/summary.js';
 import { tabsRoutes } from './routes/tabs.js';
@@ -545,6 +546,13 @@ export function createApp(deps: AppDeps): Hono {
   app.route('/api/agent-sessions', sessionForkRoutes(lifecycle));
   // What the empty chat's harness picker needs to offer folder + model at the
   // moment of choosing, in one read (see routes/agent-launch.ts).
+  // ── SECRETS: a key gets saved WITHOUT being typed into a chat ─────────
+  //
+  // Mounted in BOTH modes, unlike the personal connectors, because it is not
+  // one person's integration — it is somewhere for an API key to live that is
+  // not a transcript. A team server needs that more than a laptop does.
+  // See routes/secrets.ts for what it deliberately is not (a vault).
+  app.route('/api/secrets', secretsRoutes({ dataDir: resolved.dataDir }));
   app.route('/api/agent-launch', agentLaunchRoutes(resolved));
   // Durable schedules (`muxpad cron`). See docs/plans/2026-08-14-muxpad-cron.md.
   app.route(

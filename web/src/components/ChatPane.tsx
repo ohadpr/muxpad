@@ -246,6 +246,7 @@ import { useKeepAliveHold } from '../lib/tab-keepalive';
 import { useDismissable } from '../lib/use-dismissable';
 import { useMediaQuery } from '../use-media-query';
 import { PersonalApprovals } from './PersonalApprovals';
+import { SecretRequests } from './SecretRequests';
 import './ChatPane.css';
 import {
   escapeClearsJump,
@@ -5610,6 +5611,7 @@ export const ChatPane = memo(function ChatPane({
         data-slack-session={false}
       >
         {active && <PersonalApprovals paneId={paneId} />}
+        {active && <SecretRequests paneId={paneId} active={active} />}
         <div className="chat-empty chat-harness-pick">
           <p className="chat-empty-title">What do you want to open?</p>
           <p className="chat-empty-hint">Pick an agent, or open a terminal / web view</p>
@@ -6017,6 +6019,7 @@ export const ChatPane = memo(function ChatPane({
         ) : null}
         {/* Keep approval reachable while the chat transport is still connecting. */}
         {active && !composerOpen && <PersonalApprovals paneId={paneId} />}
+        {active && !composerOpen && <SecretRequests paneId={paneId} active={active} />}
         {/* Fixed-position, draws nothing until you take the wheel. Mounted here
           rather than beside a card because the card that opened it may scroll
           away — or be unmounted by a poll — while the modal is still open. */}
@@ -6531,6 +6534,7 @@ export const ChatPane = memo(function ChatPane({
               composer whatever it says. */}
             {/* In the measured wrap: reserves transcript space and follows the keyboard. */}
             {active && <PersonalApprovals paneId={paneId} />}
+            {active && <SecretRequests paneId={paneId} active={active} />}
             {/* team-muxpad: an agent here is blocked on the owner's yes/no.
                 TEAM ONLY — on a personal install there is no one to wait for,
                 the endpoint behind it is not mounted, and rendering it put a

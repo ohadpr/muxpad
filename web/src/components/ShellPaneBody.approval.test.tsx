@@ -83,7 +83,15 @@ it('mounts terminal notices only inside visible owning panes; inactive mobile/ta
   expect(host.querySelector('[data-pane="b"] output')?.textContent).toContain(
     'Slack approval needed',
   );
-  expect(fetchMock.mock.calls.filter(([path]) => path.endsWith('pane=a'))).toHaveLength(1);
+  // THE SLACK poll, named explicitly. `endsWith('pane=a')` also matched the
+  // secrets poll once a terminal could raise a secret box too — two different
+  // features asking about the same pane, and a filter that could not tell
+  // them apart would have read as "the approval poll fired twice".
+  expect(
+    fetchMock.mock.calls.filter(
+      ([path]) => path.startsWith('/api/slack') && path.endsWith('pane=a'),
+    ),
+  ).toHaveLength(1);
   await render('neither');
   const calls = fetchMock.mock.calls.length;
   await act(async () => {

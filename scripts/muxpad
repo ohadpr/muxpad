@@ -2720,6 +2720,111 @@ EOF
   esac
 }
 
+# ─── secrets ───────────────────────────────────────────────────────────────
+#
+# WHAT THIS VERB IS FOR, AND WHY `set` IS NOT HERE.
+#
+# The thing that happens every week: an agent needs an API key, asks for it in
+# a message, and the key is now in a transcript — which this machine keeps
+# forever, indexes for search, and backs up. `muxpad secret ask` replaces that
+# conversation: it raises a password field in the chat, the person fills it in,
+# and the value goes browser → server. The agent never sees it and never could.
+#
+# So there is deliberately NO `muxpad secret set NAME VALUE`. A value on a
+# command line is a value in `ps`, in the shell history, in the pane's
+# scrollback and in the agent's own context — every place this exists to keep
+# it out of. Settings → Secrets is where a human types one directly.
+cmd_secret() {
+  case "${1:-}" in
+    list) cmd_secret_list "${@:2}" ;;
+    get) cmd_secret_get "${@:2}" ;;
+    ask) cmd_secret_ask "${@:2}" ;;
+    rm|remove) cmd_secret_rm "${@:2}" ;;
+    *)
+      cat >&2 <<'EOF'
+usage:
+  muxpad secret list                       names, notes and lengths — never values
+  muxpad secret get <NAME>                 print the value (for $(…) in a command)
+  muxpad secret ask <NAME> [--why="…"]     raise an input box in THIS chat and wait
+  muxpad secret rm <NAME>
+
+ASK, DO NOT ASK FOR IT IN A MESSAGE. `ask` draws a password field above the
+composer of the chat you are in. The person types the key there; it goes to
+the server and onto disk without passing through you, this terminal, or the
+transcript. You are told one thing: that it was saved. Then use `get`.
+
+There is no `secret set NAME VALUE` on purpose: a value in argv is a value in
+`ps`, in shell history and in this pane's scrollback. To type one in by hand,
+use Settings → Secrets.
+
+IT IS NOT A VAULT. The file is 0600 beside the database and any agent on this
+machine can read it back. It exists so a key is not in a chat log.
+EOF
+      exit 1
+      ;;
+  esac
+}
+
+cmd_secret_list() {
+  local out; out="$(http_request GET /api/secrets)"
+  if [ "$JSON_OUTPUT" = 1 ]; then printf '%s\n' "$out"; return; fi
+  local n; n="$(jq '.secrets | length' <<<"$out")"
+  if [ "$n" = 0 ]; then echo "no secrets saved — \`muxpad secret ask <NAME>\` adds one"; return; fi
+  jq -r '.secrets[] | "\(.name)\t\(.length) chars\t\(.note // "")"' <<<"$out" |
+    while IFS=$'\t' read -r name len note; do
+      printf '%s%-24s%s %-10s %s\n' "$C_BOLD" "$name" "$C_RESET" "$len" "$note"
+    done
+}
+
+cmd_secret_get() {
+  local name="${1:-}"
+  [ -z "$name" ] && { echo 'usage: muxpad secret get <NAME>' >&2; exit 1; }
+  # RAW, with no trailing decoration: the whole point is `KEY="$(muxpad secret
+  # get X)"`, and a pretty printer here would put a colour code in an API key.
+  local out; out="$(http_request GET "/api/secrets/$name/value")" || exit 1
+  jq -rj '.value' <<<"$out"
+}
+
+cmd_secret_ask() {
+  reset_flags why timeout
+  parse_flags why timeout -- "$@"
+  local name="${POSITIONAL[0]:-}"
+  [ -z "$name" ] && { echo 'usage: muxpad secret ask <NAME> [--why="what it is for"]' >&2; exit 1; }
+  [ -n "${MUXPAD_PANE_ID:-}" ] || {
+    echo 'muxpad secret ask: this works only from inside a muxpad chat — there is no' >&2
+    echo '  chat to draw the input box in. Use Settings → Secrets.' >&2
+    exit 1
+  }
+  local body out
+  body="$(jq -n --arg n "$name" --arg w "${FLAG_why:-}" '{name:$n, why:$w}')"
+  out="$(http_request POST /api/secrets/requests "$body")" || exit 1
+  local id; id="$(jq -r .id <<<"$out")"
+  printf '%s…%s asked for %s%s%s in this chat — fill it in above the composer\n' \
+    "$C_YELLOW" "$C_RESET" "$C_BOLD" "$name" "$C_RESET" >&2
+  # Wait for the human, slowly: this is a person walking to a password
+  # manager, not a machine. A tight poll here would be a tight poll for
+  # fifteen minutes.
+  local deadline=$(( $(date +%s) + ${FLAG_timeout:-900} )) state=pending
+  while [ "$(date +%s)" -lt "$deadline" ]; do
+    sleep 2
+    state="$(jq -r .state <<<"$(http_request GET "/api/secrets/requests/$id" 2>/dev/null || echo '{}')" 2>/dev/null || echo pending)"
+    case "$state" in
+      saved) printf '%s✓%s saved %s — read it with `muxpad secret get %s`\n' "$C_GREEN" "$C_RESET" "$name" "$name"; return 0 ;;
+      declined) printf '%s✗%s declined — not saved\n' "$C_RED" "$C_RESET" >&2; return 2 ;;
+      expired) printf '%s✗%s nobody answered\n' "$C_RED" "$C_RESET" >&2; return 3 ;;
+    esac
+  done
+  printf '%s✗%s still waiting after %ss — the box is still there\n' "$C_RED" "$C_RESET" "${FLAG_timeout:-900}" >&2
+  return 3
+}
+
+cmd_secret_rm() {
+  local name="${1:-}"
+  [ -z "$name" ] && { echo 'usage: muxpad secret rm <NAME>' >&2; exit 1; }
+  http_request DELETE "/api/secrets/$name" >/dev/null && \
+    printf '%s✓%s removed %s\n' "$C_GREEN" "$C_RESET" "$name"
+}
+
 cmd_card() {
   case "${1:-}" in
     set)   cmd_card_set "${@:2}" ;;
@@ -7086,6 +7191,7 @@ case "$VERB" in
   help) cmd_help "${ARGS[@]:1}" ;;
   search) cmd_search "${ARGS[@]:1}" ;;
   browser) cmd_browser "${ARGS[@]:1}" ;;
+  secret) cmd_secret "${ARGS[@]:1}" ;;
   card) cmd_card "${ARGS[@]:1}" ;;
   task) cmd_task "${ARGS[@]:1}" ;;
   publish) cmd_publish "${ARGS[@]:1}" ;;

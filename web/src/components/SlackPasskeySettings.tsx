@@ -13,7 +13,7 @@ export function SlackPasskeySettings({
    * most recent; it only ever appears for an admin on a team server, where
    * this component is not rendered at all.
    */
-  section?: 'general' | 'notifications' | 'integrations' | 'machines' | 'team';
+  section?: 'general' | 'notifications' | 'secrets' | 'integrations' | 'machines' | 'team';
   active?: boolean;
 }) {
   const setupEpoch = useRef(0);

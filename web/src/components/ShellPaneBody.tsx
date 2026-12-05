@@ -7,6 +7,7 @@ import { useKeepAliveHold } from '../lib/tab-keepalive';
 import { initialWebFaceHealth, stepWebFaceHealth, webDeadMessage } from '../lib/web-face-health';
 import { ChatPane } from './ChatPane';
 import { PersonalApprovals } from './PersonalApprovals';
+import { SecretRequests } from './SecretRequests';
 /**
  * THE TERMINAL EMULATOR IS NOT ON THE CHAT'S CRITICAL PATH.
  *
@@ -179,6 +180,13 @@ export function ShellPaneBody({
           through the seam so it is absent on a team server by construction.
           Keyed by pane id: two desktop panes must not share one banner. */}
       {paneActive && !showChat && !showWeb && <PersonalApprovals key={pane.id} paneId={pane.id} />}
+      {/* A TERMINAL ASKS TOO. `muxpad secret ask` is most natural from a
+          shell — it is where somebody is already typing commands that need a
+          key — and a card that only ever drew in chats would leave that
+          agent blocked on a box nobody can see. */}
+      {paneActive && !showChat && !showWeb && (
+        <SecretRequests key={`secret-${pane.id}`} paneId={pane.id} active={paneActive} />
+      )}
       <div className="shell-pane-face" hidden={showWeb || showChat}>
         <Suspense fallback={null}>
           <XtermPane
