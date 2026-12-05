@@ -11,7 +11,7 @@ import {
   canSeeTab,
   canSeeWorkspace,
 } from './access.js';
-import { type Principal, isAdmin, principalOf } from './identity.js';
+import { type Principal, isAdmin, principalOf, teamAuthConfig } from './identity.js';
 
 /**
  * ONE place that enforces "watch read-only, act only if it is yours"
@@ -317,9 +317,26 @@ async function openRefused(
 
 export function teamGuard(deps: { db: Database.Database }): MiddlewareHandler {
   return async (c, next) => {
+    // ── THE GUARD IS TEAM SCOPING, AND ONLY TEAM SCOPING ────────────────
+    //
+    // The comment here used to read "auth off: every caller is `system`, so
+    // this is a no-op by construction". That was FALSE, and expensively: the
+    // CLI sends a pane key on every call, a pane key resolves to
+    // `kind: 'pane'` in any mode, and the guard's default-deny then refused
+    // every namespace with no entry in API_POLICY — which on a personal
+    // install meant that `muxpad msgvault <anything>` answered "this route
+    // has no team policy yet", from the owner's own machine, to the owner.
+    //
+    // Reported by two reviewers, and MISSED ONCE when checking: running the
+    // verb from a pane used the INSTALLED `muxpad` on PATH, which does not
+    // send the header the merged CLI sends, so it reached the real route and
+    // looked fine. The merged binary reproduces it immediately.
+    //
+    // So: in single-user mode there is no team to scope to, every caller is
+    // the owner, and what protects the install is api-auth. Nothing below
+    // this line has anything to say.
+    if (teamAuthConfig().mode !== 'proxy') return next();
     const p = principalOf(c);
-    // Auth off: every caller is `system`, so this is a no-op by construction;
-    // short-circuit anyway so upstream behaviour costs nothing.
     if (!p || p.kind === 'system') return next();
     const path = new URL(c.req.url).pathname;
     const method = c.req.method;

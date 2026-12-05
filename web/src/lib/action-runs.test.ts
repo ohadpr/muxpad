@@ -20,6 +20,22 @@ describe('consecutive reads fold into one row', () => {
     expect(runSummary(runs[0]!)).toBe('3 reads · Slack');
   });
 
+  it('folds a run of MAIL reads, and names it the way its owner would', () => {
+    // Both halves were deleted by the merge, and both failed quietly: with
+    // `msgvault.*` gone from READ_ACTIONS these ten stopped folding at all
+    // and rendered as ten full cards, and with the label gone the row would
+    // have said "msgvault" — the product's internal name for one man's
+    // mailbox — instead of "your mail".
+    const runs = actionRuns([
+      act('msgvault.search'),
+      act('msgvault.show-message'),
+      act('msgvault.show-thread'),
+    ]);
+    expect(runs).toHaveLength(1);
+    expect(runs[0]?.folded).toBe(true);
+    expect(runSummary(runs[0]!)).toBe('3 reads · your mail');
+  });
+
   it('a single read is not a run — a fold there costs a click and saves nothing', () => {
     const runs = actionRuns([act('slack.channels')]);
     expect(runs).toHaveLength(1);

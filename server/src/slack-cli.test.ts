@@ -752,3 +752,33 @@ describe('the slack verb dispatches on the INSTALL, not on a guess', () => {
     expect(defined.filter((n) => !arms.has(n) && !reachable.includes(n))).toEqual([]);
   });
 });
+
+/**
+ * ── A VERB THAT ONLY ONE INSTALL HAS ────────────────────────────────────
+ *
+ * `muxpad github` is the TEAM App: `/api/github` is mounted only by
+ * `mountTeamConnectors`. On a personal install every subcommand is a 404
+ * waiting to happen — except `setup-git`, which talks to no server at all and
+ * rewrote the CHECKOUT'S credential helper to point at that missing endpoint,
+ * then printed a success line. The next `git push` asked muxpad for a
+ * credential and muxpad had nowhere to ask.
+ */
+describe('the github verb knows which install it is on', () => {
+  const body = (name: string) => {
+    const start = SRC.indexOf(`\n${name}() {`);
+    expect(start, `${name} is not defined`).toBeGreaterThan(-1);
+    return SRC.slice(start, SRC.indexOf('\n}\n', start));
+  };
+
+  it('refuses before it reaches any subcommand, setup-git included', () => {
+    const fn = body('cmd_github');
+    const guard = fn.indexOf('muxpad_server_mode');
+    const firstSub = fn.indexOf('case "$sub" in');
+    expect(guard, 'no mode check at all').toBeGreaterThan(-1);
+    expect(guard, 'the check must come BEFORE the dispatch').toBeLessThan(firstSub);
+  });
+
+  it('and setup-git is still in there — the point is the guard, not removal', () => {
+    expect(body('cmd_github')).toContain('setup-git');
+  });
+});

@@ -30,6 +30,7 @@ import type { EventBus } from '../events.js';
 import type { PaneOps } from '../node-link/PaneRouter.js';
 import { type PtydCache, decoratePane } from '../ptyd-cache.js';
 import { AgentSessionStore } from '../store/AgentSessionStore.js';
+import { inheritVisibility } from '../team/ownership.js';
 import { LOCAL_NODE_ID } from '../store/NodeStore.js';
 import { PaneStore } from '../store/PaneStore.js';
 import { TabStore } from '../store/TabStore.js';
@@ -160,10 +161,25 @@ export function sessionForkRoutes(deps: SessionForkDeps): Hono {
       discardUnclaimedFork(deps.db, forked);
       throw error;
     });
+    // ── A FORK OF A PRIVATE CHAT IS PRIVATE ─────────────────────────────
+    //
+    // A fork is a PEER, not a sub-chat — it gets its own row in the rail, and
+    // that is pinned by a test — so it does not go through the parent path
+    // that makes a child of a private tab private (team/ownership.ts). It
+    // took the default instead, `team`, and forking your own private chat on
+    // a team server published the entire transcript to everybody. Found
+    // independently by two reviewers; the move and merge paths already refuse
+    // exactly this downgrade.
+    //
+    // Done after creation rather than by naming a parent, because naming a
+    // parent would make it a sub-chat and that is a different product.
+    // On a personal install it is a no-op: one person, nobody to hide from.
+    const visibility = inheritVisibility(deps.db, tab.id, created.tab.id);
 
     return c.json(
       {
         ...created.tab,
+        visibility,
         workspace_id,
         panes: created.pane ? [decoratePane(deps.cache, created.pane, deps.db)] : [],
         forked: { from: sid, sid: forked.sid, messages: forked.messages ?? null },

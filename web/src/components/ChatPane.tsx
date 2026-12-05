@@ -4886,7 +4886,14 @@ export const ChatPane = memo(function ChatPane({
               busy={pickBusy}
               error={pickError}
               onBackend={(b) => setStaged({ backend: b, cwd: folder?.cwd ?? '', model: null })}
-              onTerminal={() => void chooseTerminal()}
+              // A TEAM MEMBER HAS NO TERMINAL (review R3 L1), and this call
+              // site forgot: `terminalOk` gated the legacy full-screen chooser
+              // below and not the strip that replaced it, so the one offer
+              // people actually see showed members a button the server then
+              // refused. The strip's own prop says so — "Absent = no terminal
+              // offer" — which is how this was spotted, reading it while
+              // driving a real team install on the VM.
+              {...(terminalOk ? { onTerminal: () => void chooseTerminal() } : {})}
               onWeb={() => void chooseWeb()}
             />
           ) : (
@@ -4973,6 +4980,7 @@ export const ChatPane = memo(function ChatPane({
     queue,
     chooseTerminal,
     chooseWeb,
+    terminalOk,
     mode,
   ]);
 

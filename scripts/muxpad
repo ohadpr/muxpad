@@ -2219,6 +2219,22 @@ EOF
 cmd_github() {
   local sub="${1:-}"
   shift || true
+  # THE WHOLE VERB IS THE TEAM APP'S. `/api/github` is mounted only by
+  # mountTeamConnectors, so on a personal install every subcommand here is a
+  # 404 waiting to happen — except `setup-git`, which talks to nothing and
+  # cheerfully REWROTE THE CHECKOUT'S credential helper to point at that
+  # missing endpoint, printing a success line. Refuse once, here, rather than
+  # five times unevenly below.
+  if [ "$(muxpad_server_mode)" != "team" ]; then
+    cat >&2 <<'EOF'
+muxpad github: this install has no team GitHub App.
+
+`muxpad github` is the team server's App — it mints short-lived tokens from a
+server-side installation, and a single-person muxpad has none of that. Use
+your own `gh` / git credentials here.
+EOF
+    exit 1
+  fi
   case "$sub" in
     pr)
       reset_flags repo head base title body draft
@@ -6428,6 +6444,16 @@ Environment=MUXPAD_DATA_DIR=$DATA_DIR
 Environment=MUXPAD_PTYD_SOCKET=$PTYD_SOCKET
 Environment=MUXPAD_HOST=127.0.0.1
 Environment=MUXPAD_PORT=7777
+# THE SAME DEFAULT AS THE SERVER UNIT, and it has to be.
+#
+# Panes are children of ptyd, and an agent runner reads the mode from ITS OWN
+# environment to choose which standing rules to inject. The server unit
+# defaults to proxy; this one did not — so a team install that relied on that
+# default (rather than writing the mode into the EnvironmentFile) ran a team
+# server whose agents were handed the PERSONAL rules, telling them about a
+# broker, a passkey and a mail archive that are not there. Nothing logs it:
+# both halves are behaving exactly as configured.
+Environment=MUXPAD_AUTH_MODE=proxy
 # Every pane (and so every agent) inherits this PATH: systemd's default has no
 # node, pnpm, claude or ~/.local/bin. Captured from the shell that ran install.
 Environment="PATH=$PATH"

@@ -325,6 +325,35 @@ export function createApp(deps: AppDeps): Hono {
   // supersedes the shared-secret gate below, which would refuse browsers
   // (team mode never hands them the install cookie). See team/identity.ts.
   app.use('*', teamAuth({ db: resolved.db }));
+  // ── THE SHARED-SECRET GATE, ABOVE EVERYTHING IT GATES ─────────────────
+  //
+  // `MUXPAD_API_AUTH=enforce` is how a single-person install refuses a caller
+  // that does not hold its credential. It used to be mounted BELOW the team
+  // user routes and the team connectors, and Hono stops at the first route
+  // that matches — so on a personal install with enforce ON, `/api/tabs` and
+  // `/api/workspaces` correctly answered 401 while `/api/users`, `/api/audit`
+  // and `/api/team/usage` answered 200 to anybody who could reach the port,
+  // and `PUT /api/tabs/:id/visibility` answered 200 TO A WRITE. Measured, on
+  // a booted instance, after a review pointed at the ordering.
+  //
+  // It stays OFF in team mode (`teamAuth` above has already named the caller,
+  // and a browser there never holds the install cookie — gating it here would
+  // refuse every person who signed in properly). That condition is unchanged;
+  // only the position is.
+  if (authMode() !== 'off' && teamAuthConfig().mode !== 'proxy')
+    app.use(
+      '*',
+      apiAuth({
+        mode: () => authMode(),
+        // Throttled and collapsed to the caller SHAPE — see api-auth.ts.
+        // Unthrottled, the UI's five-second poll alone writes this log into
+        // uselessness and buries the caller you needed to find.
+        onRefusal: ({ method, path, agent }) => {
+          const line = throttleRefusal(method, path, agent);
+          if (line) console.log(line);
+        },
+      }),
+    );
   // Owner + visibility (M4): read-only for non-owners, 404 for private rows.
   installPaneOwnerResolver();
   installPaneOwnerEnv(resolved.db);
@@ -341,20 +370,6 @@ export function createApp(deps: AppDeps): Hono {
   // connector claims the same namespace and they must never both answer it.
   // See team/team-connectors.ts for what that collision looked like.
   mountTeamConnectors(app, { db: resolved.db });
-  if (authMode() !== 'off' && teamAuthConfig().mode !== 'proxy')
-    app.use(
-      '*',
-      apiAuth({
-        mode: () => authMode(),
-        // Throttled and collapsed to the caller SHAPE — see api-auth.ts.
-        // Unthrottled, the UI's five-second poll alone writes this log into
-        // uselessness and buries the caller you needed to find.
-        onRefusal: ({ method, path, agent }) => {
-          const line = throttleRefusal(method, path, agent);
-          if (line) console.log(line);
-        },
-      }),
-    );
   // A VALIDATOR AND A COMPRESSOR ON EVERY JSON GET.
   //
   // Measured on an idle page with 537 tabs: ~2.2 MB of JSON every twenty

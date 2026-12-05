@@ -58,6 +58,34 @@ describe('team policy check', () => {
     expect(r.out).toContain('outside server/src/personal-features.ts');
   });
 
+  it('the TEAM door may mount the team namespaces — it is the other door', () => {
+    // The rule's first draft was "one mount site, full stop", and it failed
+    // the moment `team-connectors.ts` was committed: the team bot has to
+    // mount `/api/slack` too. One door PER MODE is the invariant.
+    const r = gate(
+      fixture({
+        'server/src/team/team-connectors.ts': "app.route('/api/slack', slackBotRoutes({}));\n",
+      }),
+    );
+    expect(r).toMatchObject({ code: 0 });
+  });
+
+  it('SEES A FILE NOBODY HAS STAGED — a merge is mostly new files', () => {
+    // IN A REAL REPO, because that is the only place the bug lived: outside
+    // one, `git ls-files` fails and the walker sees everything anyway. With
+    // `--cached` alone this gate reported CLEAN while an unstaged
+    // `team-connectors.ts` sat beside it mounting a second `/api/slack`, and
+    // only spoke up after the commit that added it — one commit too late.
+    const dir = fixture({ 'server/src/routes/sneaky.ts': "app.route('/api/msgvault', a);\n" });
+    const git = (...args: string[]) =>
+      execFileSync('git', args, { cwd: dir, stdio: 'ignore' });
+    git('init', '-q');
+    // Staged: nothing. The file is merely THERE, which is how it arrives.
+    const r = gate(dir);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('sneaky.ts');
+  });
+
   it('the seam itself may mount them — it is the door', () => {
     const r = gate(
       fixture({

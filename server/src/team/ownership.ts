@@ -72,6 +72,38 @@ export function stampNewRow(
   }
 }
 
+/**
+ * Give `to` the visibility of `from` — for a tab that is a PEER of another,
+ * not a child of it.
+ *
+ * `stampNewRow` already makes a child of a private tab private, and that is
+ * the right rule for a sub-chat. A FORK is deliberately not a sub-chat (it
+ * gets its own row in the rail, and a test pins that), so it took the default
+ * instead: forking your own private chat on a team server published its whole
+ * transcript to everyone. Found independently by two reviewers.
+ *
+ * Only ever narrows in practice — a fork of a team-visible chat is
+ * team-visible — but it is written as "the same as its source", because that
+ * is the rule a reader can check.
+ */
+export function inheritVisibility(
+  db: Database.Database,
+  fromTabId: string,
+  toTabId: string,
+): Visibility {
+  if (!hasOwnerColumn(db, 'tabs')) return 'team';
+  const src = db.prepare('SELECT visibility FROM tabs WHERE id = ?').get(fromTabId) as
+    | { visibility: string }
+    | undefined;
+  if (!src) return 'team';
+  const v: Visibility = src.visibility === 'private' ? 'private' : 'team';
+  db.prepare('UPDATE tabs SET visibility = ? WHERE id = ?').run(v, toTabId);
+  // RETURNED, because the caller is holding the row it created a moment ago
+  // and would otherwise answer the HTTP request with the stale value — a
+  // response that says `team` about a tab this function just made private.
+  return v;
+}
+
 /** The two columns as a row mapper publishes them. */
 export function ownerFields(r: { owner_id?: string | null; visibility?: string | null }): {
   owner_id: string | null;

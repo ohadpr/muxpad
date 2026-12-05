@@ -127,6 +127,22 @@ describe('muxpad service print', () => {
     expect(server).toContain('Environment=MUXPAD_AUTH_MODE=proxy');
   });
 
+  it('…AND PTYD, because the agents are its children', async () => {
+    // An agent runner reads the mode from its OWN environment to choose which
+    // standing rules to inject, and a pane's environment is ptyd's. The
+    // server unit defaulted to proxy and this one defaulted to nothing, so a
+    // team install that relied on the default served team pages to agents who
+    // had been handed the PERSONAL rules — a broker, a passkey and a mail
+    // archive that are not on that machine. Both halves behaving as
+    // configured, nothing in any log.
+    const { env } = linuxHost();
+    const [ptyd, server] = (await run(env, ['service', 'print'])).split('\n\n# Generated');
+    expect(ptyd).toContain('Environment=MUXPAD_AUTH_MODE=proxy');
+    // The pair, stated as a pair: whatever the default is, it is one default.
+    const mode = (u: string) => (u.match(/^Environment=MUXPAD_AUTH_MODE=(.*)$/m) ?? [])[1];
+    expect(mode(ptyd ?? '')).toBe(mode(server ?? ''));
+  });
+
   it('both units create files 0600/0700 (review R3, live #10)', async () => {
     const { env } = linuxHost();
     const [ptyd, server] = (await run(env, ['service', 'print'])).split('\n\n# Generated');

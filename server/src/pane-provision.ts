@@ -80,6 +80,7 @@ import { clearProvisionError, setProvisionError } from './pane-provision-state.j
 import { type PtydCache, decoratePane } from './ptyd-cache.js';
 import type { PtydClient } from './ptyd-client/PtydClient.js';
 import type { PaneRuntimeSpec } from './runtime/PaneRuntime.js';
+import { capabilitiesFor, loadPolicy } from './connectors/scope.js';
 import { LOCAL_NODE_ID } from './store/NodeStore.js';
 import { PaneStore } from './store/PaneStore.js';
 
@@ -168,6 +169,43 @@ const reason = (err: unknown): string => {
  * paths that are already a user-initiated retry, where a second ladder
  * underneath the first only delays the honest answer.
  */
+/**
+ * The connector manuals this pane's machine should be shown, as a spec patch.
+ *
+ * Folded in HERE for the same reason the pane key is: this is the one function
+ * that hands a spec to ptyd, so it is the one place that can promise every
+ * pane is told the truth about its own machine.
+ *
+ * Returns `{}` — not `{ capabilities: [] }` — whenever the answer is "no
+ * policy to apply", because the runner reads an ABSENT list as "describe
+ * everything" and an empty one as "describe nothing". A pane whose row is not
+ * written yet is the ordinary case on create, and it is treated as local,
+ * which is what it is.
+ *
+ * DELETED BY THE MERGE, which is a silent failure by construction: with the
+ * call gone, `MUXPAD_CAPS` is absent on every pane, and absent means DESCRIBE
+ * EVERYTHING. So a chat on a machine the connector policy does not allow
+ * Slack on was told all about Slack, and only the eventual call refused.
+ */
+function capabilitiesForPane(
+  db: Database.Database,
+  paneId: string,
+): { capabilities?: readonly string[] } {
+  try {
+    const policy = loadPolicy();
+    const row = db.prepare('SELECT node_id AS n FROM panes WHERE id = ?').get(paneId) as
+      | { n: string | null }
+      | undefined;
+    const origin = row?.n ? row.n : LOCAL_NODE_ID;
+    const caps = capabilitiesFor(origin, policy);
+    return caps ? { capabilities: caps } : {};
+  } catch {
+    // A policy we cannot read must not silence a capability: say nothing and
+    // let every manual through, exactly as before this existed.
+    return {};
+  }
+}
+
 export function provisionPane(
   deps: ProvisionDeps,
   spec: PaneRuntimeSpec & { attempts?: number },
@@ -196,6 +234,7 @@ export function provisionPane(
       await deps.ptyd.ensurePane({
         ...spec,
         env: withPaneKey(spec.env, spec.id),
+        ...(spec.capabilities ? {} : capabilitiesForPane(deps.db, spec.id)),
       });
     } catch (err) {
       onAsked();

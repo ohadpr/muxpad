@@ -311,3 +311,38 @@ it('writes the install’s theme, never a chat row', async () => {
   expect(src).not.toMatch(/patchTabRow/);
   expect(src).not.toMatch(/patchTab\(/);
 });
+
+/**
+ * ── THE SECTION THE MERGE DELETED WITHOUT DELETING ANYTHING ─────────────
+ *
+ * `SlackPasskeySettings` is where the owner enrols his passkey, runs Slack
+ * setup, and — the one that matters when something has gone wrong — REVOKES a
+ * timed grant. The merge removed its only mount. The component was untouched,
+ * its server routes were untouched, its own tests passed: there was simply no
+ * longer anything that rendered it, so a fresh personal install had no way to
+ * enrol and an owner with a live grant had no way to take it back.
+ *
+ * Nothing could have caught that except asking whether the thing is ON the
+ * screen, which is what this does.
+ */
+describe('the owner’s Integrations section', () => {
+  const sections = () =>
+    [...document.querySelectorAll('.settings-sidebar button')].map((b) =>
+      (b.textContent ?? '').trim(),
+    );
+
+  it('is offered on a personal install', async () => {
+    await open();
+    expect(sections()).toContain('Integrations');
+  });
+
+  it('is NOT offered on a team server — no passkey, no broker, nothing to set up', async () => {
+    document.documentElement.dataset.team = '1';
+    try {
+      await open();
+      expect(sections()).not.toContain('Integrations');
+    } finally {
+      document.documentElement.removeAttribute('data-team');
+    }
+  });
+});

@@ -16,6 +16,31 @@ all of them go in `~muxpad/.config/muxpad/env` on the VM (see `LINUX.md`), then
 | 6. Publish domain | DNS owner | `MUXPAD_PUBLIC_BASE_URL` |
 | 7. Admins | anyone in `MUXPAD_ADMINS` | Settings → Team, audit log |
 | 8. Cost caps | an admin | `MUXPAD_COST_CAP_*` |
+| 9. The agent CLIs | VM admin | a chat that can actually start |
+
+---
+
+## 0b. The agent CLIs are not optional, and nothing warns you
+
+MEASURED on a real VM: a correctly configured team server with none of
+`claude`, `codex`, `cursor-agent` or `agy` on PATH comes up clean, signs
+people in, draws the whole cockpit — and offers no way to start an agent.
+Nothing in the logs says why, because nothing is wrong: the cockpit shows the
+harnesses it can find, and it found none.
+
+So install them on the VM, as the shared account that runs muxpad, before
+anyone is told the server is ready:
+
+```sh
+sudo -u muxpad -i        # the account from LINUX.md
+# then each harness's own installer; `claude`, `codex`, `cursor-agent`, `agy`
+which claude codex cursor-agent agy      # all four, or know which you skipped
+```
+
+Each one signs in as ITSELF, on that account, once — the same login the person
+would do on a laptop. That login is the shared account's, which is the whole
+point of §"What a shared account means" below: `claude` there bills the shared
+plan, and anyone with a terminal on that VM is inside that session.
 
 ---
 

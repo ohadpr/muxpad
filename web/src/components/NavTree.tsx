@@ -2466,9 +2466,22 @@ function TabRow({
     { label: 'Rename', onSelect: () => setEditing({ kind: 'tab', id: tab.id }) },
     // team-muxpad: team-visible by default; the owner (or an admin) can hide
     // a chat from the team. The server refuses anyone else with a 403.
-    tab.visibility === 'private'
-      ? { label: 'Share with team', onSelect: () => void setTabVisibility(tab.id, 'team') }
-      : { label: 'Make private', onSelect: () => void setTabVisibility(tab.id, 'private') },
+    //
+    // ON A TEAM SERVER ONLY. A single-person install has no team to share
+    // with, and the route persists the change anyway — so "Make private"
+    // there silently set a flag that nothing reads and "Share with team"
+    // offered to share with nobody. Both landed on the owner's own menu after
+    // the merge, two items down from Rename.
+    ...(isTeamShell()
+      ? [
+          tab.visibility === 'private'
+            ? { label: 'Share with team', onSelect: () => void setTabVisibility(tab.id, 'team') }
+            : {
+                label: 'Make private',
+                onSelect: () => void setTabVisibility(tab.id, 'private'),
+              },
+        ]
+      : []),
     // "New pane" only for a tab that takes panes (terminals, web views, an
     // empty tab). A chat's second pane was never a second chat — no parent, no
     // ── "Another chat here" IS GONE, AND SO IS THE SPLIT ──────────────────

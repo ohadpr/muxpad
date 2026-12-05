@@ -171,7 +171,12 @@ describe('the mark says WHICH integration', () => {
     const unknown = mount(action({ kind: 'carrier-pigeon.send' })).querySelector(
       '.action-card__glyph svg',
     )?.innerHTML;
-    for (const kind of ['slack.post', 'publish.create']) {
+    // `msgvault.search` was NEVER in this list, which is why the merge could
+    // delete its glyph — an archive tray, with a comment explaining that a
+    // card about somebody's mail must not be ambiguous about which system it
+    // touched — and leave every test green. The list is the guard; a shipping
+    // kind that is not in it is not guarded.
+    for (const kind of ['slack.post', 'publish.create', 'msgvault.search']) {
       const mine = mount(action({ kind })).querySelector('.action-card__glyph svg')?.innerHTML;
       expect(mine, `${kind} is still drawing the unknown-integration mark`).not.toBe(unknown);
     }

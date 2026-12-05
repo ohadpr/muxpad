@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { titleForState } from './chat-actions.js';
+import { actionIsRead, finishedWord, titleForState } from './chat-actions.js';
 
 describe('titleForState', () => {
   it('does not claim a failed act happened', () => {
@@ -43,5 +43,44 @@ describe('titleForState', () => {
     for (const needed of ['Published']) expect(verbs, needed).toContain(needed);
     for (const v of new Set(verbs))
       expect(titleForState(`${v} a thing`, 'failed'), v).toMatch(/^Tried to /);
+  });
+});
+
+/**
+ * ── THE HALF OF THE TABLE THE MERGE DELETED ─────────────────────────────
+ *
+ * `READ_ACTIONS` and `DONE_WORDS` lost every `msgvault.*` entry: the team
+ * fork has no mail archive, so its copy of this file never had them and
+ * nothing conflicted. Nothing failed either — both functions have a default,
+ * and the default is "sent". So a finished archive SEARCH rendered as "sent",
+ * a DRAFT rendered as "sent", and fifteen reads stopped folding into one row.
+ *
+ * The labels are computed on render, so this was retroactive: old cards in
+ * old transcripts started lying too.
+ */
+describe('msgvault acts are classified, not defaulted', () => {
+  it('a read is a read — it folds, and it did not send anything', () => {
+    for (const kind of [
+      'msgvault.search',
+      'msgvault.show-message',
+      'msgvault.show-thread',
+      'msgvault.export-attachment',
+      'msgvault.stats',
+    ]) {
+      expect(actionIsRead({ kind } as never), kind).toBe(true);
+      expect(finishedWord(kind), kind).toBe('done');
+    }
+  });
+
+  it('a draft was DRAFTED — it is in his own mailbox and has gone to nobody', () => {
+    expect(finishedWord('msgvault.draft-reply')).toBe('drafted');
+    expect(finishedWord('msgvault.draft-compose')).toBe('drafted');
+    expect(finishedWord('msgvault.draft-delete')).toBe('deleted');
+    expect(finishedWord('msgvault.calendar-create')).toBe('added');
+  });
+
+  it('and anything unlisted still reads as an outbound send', () => {
+    expect(finishedWord('slack.post')).toBe('sent');
+    expect(actionIsRead({ kind: 'slack.post' } as never)).toBe(false);
   });
 });

@@ -54,5 +54,10 @@ export function runSummary(run: ActionRun): string {
 
 function systemName(kind: string): string {
   if (kind.startsWith('slack.')) return 'Slack';
+  // "your mail", not "msgvault": the row is read by the person whose mail it
+  // is, and the product's internal name for his archive is not a word he
+  // asked for. Deleted by the merge, which left the fallback — the raw
+  // namespace — to label it.
+  if (kind.startsWith('msgvault.')) return 'your mail';
   return kind.split('.')[0] ?? kind;
 }

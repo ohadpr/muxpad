@@ -93,6 +93,16 @@ export function actionIsOpen(a: ChatAction): boolean {
  * direction of "this is a read" would quietly hide a message that was sent.
  */
 const READ_ACTIONS = new Set([
+  // The msgvault half came back: the merge dropped it (the team fork has no
+  // mail archive, so nothing conflicted) and with it the whole reason this
+  // list exists. A finished `msgvault.search` then rendered as "sent", and
+  // fifteen of them stopped folding into one row — the exact wall of cards
+  // the reader called overwhelming.
+  'msgvault.search',
+  'msgvault.show-message',
+  'msgvault.show-thread',
+  'msgvault.export-attachment',
+  'msgvault.stats',
   'slack.read',
   'slack.search',
   'slack.channels',
@@ -119,6 +129,20 @@ export function actionIsRead(a: ChatAction): boolean {
  * Anything not listed is an outbound send and keeps "sent".
  */
 const DONE_WORDS: Record<string, string> = {
+  // Likewise restored. "Drafted a reply · sent" is false in the one direction
+  // that matters here — a draft sits in the owner's own mailbox and has gone
+  // to nobody.
+  'msgvault.draft-reply': 'drafted',
+  'msgvault.draft-compose': 'drafted',
+  'msgvault.draft-get': 'done',
+  'msgvault.draft-edit': 'updated',
+  'msgvault.draft-delete': 'deleted',
+  'msgvault.calendar-create': 'added',
+  'msgvault.calendar-update': 'changed',
+  'msgvault.calendar-delete': 'deleted',
+  'msgvault.calendar-freebusy': 'done',
+  'msgvault.calendar-conflicts': 'done',
+  'msgvault.run': 'done',
   'slack.edit': 'edited',
   'slack.react': 'reacted',
   'slack.unpost': 'deleted',

@@ -608,6 +608,17 @@ const app = createApp({
   // The one deliberately cross-host surface — see routes/search.ts. A server
   // capability for the user to look at, NOT something a host can reach.
   searchHosts: (q, opts) => hostLinks.searchHosts(q, opts),
+  // What lets a REMOTE machine hold a timed connector approval: it signs the
+  // action with a key this machine does not have. See routes/slack.ts.
+  //
+  // The merge dropped this one line while KEEPING both ends of it — the
+  // `signOrigin` field on AppDeps, and the `mountPersonalFeatures` call that
+  // forwards it. So `deps.signOrigin` was always undefined, `proof` was
+  // always null, and a machine-bound timed approval could never be proved
+  // from the machine it was bound to. Nothing failed; the proof was simply
+  // absent, which reads as "not approved".
+  signOrigin: (nodeId, callId, action, payload) =>
+    hostLinks.signOrigin(nodeId, callId, action, payload),
   // Pairing a machine takes effect at once: both link sets re-read the table
   // and dial (or drop) accordingly. Without this, `muxpad node add` would end
   // in "restart muxpad", which drops every runner's socket.

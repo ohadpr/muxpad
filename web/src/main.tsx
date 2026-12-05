@@ -23,8 +23,10 @@ import { router } from './router';
 import { refreshTabs } from './tabs';
 import { refreshWorkspaces, refreshWorkspacesSoon } from './workspaces';
 import './styles.css';
+import { SlackNoticeDiagnostic } from './components/SlackNoticeDiagnostic';
 import { installDemosceneFx } from './lib/demoscene-fx';
 import { installKeyboardModality } from './lib/keyboard-modality';
+import { isTeamShell } from './lib/team';
 
 // Latch `?embed=1` NOW, before the router mounts: the tab route rewrites the
 // search to `?pane=…` on its first navigation, and AppLayout's first read came
@@ -351,6 +353,13 @@ if (selfEmbedded) {
     <>
       <RouterProvider router={router} />
       <PushSinkGate />
+      {/* ARMED BUT NEVER COLLECTING. The capture is opt-in: the server hands
+          out a nonce, the cockpit is opened with it, and THIS is the only
+          thing that reports back. The merge dropped the mount and kept the
+          endpoints, so an armed capture produced an empty report and looked
+          like a browser that had nothing to say. Personal install only —
+          the diagnostic is about the owner's Slack notices. */}
+      {!isTeamShell() && <SlackNoticeDiagnostic />}
     </>,
   );
 }

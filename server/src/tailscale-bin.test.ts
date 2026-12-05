@@ -174,15 +174,25 @@ describe('the shell CLI agrees with the helper', () => {
     });
   });
 
-  it('falls back to the app bundle when PATH has no tailscale', async () => {
-    // A PATH with no tailscale on it is the machine this bug was reported on:
-    // `which tailscale` finds nothing, so every resolver lands on the app
-    // bundle. (Trimmed rather than emptied — the script's `env bash` shebang
-    // needs /usr/bin to start at all.)
-    const got = await bin({ MUXPAD_TAILSCALE_BIN: '', PATH: '/usr/bin:/bin' });
-    // Only assert the app bundle when this machine actually has one; the
-    // precedence itself is pinned by the pure-helper test above.
-    expect(got === TAILSCALE_APP_BIN || got === '').toBe(true);
-    expect(tailscaleBins({}).at(-1)).toBe(TAILSCALE_APP_BIN);
-  });
+  // ON A MACHINE WHERE THE PREMISE HOLDS. "PATH has no tailscale" is
+  // arranged by trimming PATH to /usr/bin:/bin, which is true on a Mac and
+  // FALSE on the Linux box a team server runs on — tailscaled installs
+  // /usr/bin/tailscale there, so the resolver correctly finds it and this
+  // asserted the opposite. Found by running the suite on the VM, where it was
+  // one of three mac-only tests failing for reasons that were not bugs.
+  const pathHasTailscale = ['/usr/bin/tailscale', '/bin/tailscale'].some((p) => existsSync(p));
+  it.skipIf(pathHasTailscale)(
+    'falls back to the app bundle when PATH has no tailscale',
+    async () => {
+      // A PATH with no tailscale on it is the machine this bug was reported on:
+      // `which tailscale` finds nothing, so every resolver lands on the app
+      // bundle. (Trimmed rather than emptied — the script's `env bash` shebang
+      // needs /usr/bin to start at all.)
+      const got = await bin({ MUXPAD_TAILSCALE_BIN: '', PATH: '/usr/bin:/bin' });
+      // Only assert the app bundle when this machine actually has one; the
+      // precedence itself is pinned by the pure-helper test above.
+      expect(got === TAILSCALE_APP_BIN || got === '').toBe(true);
+      expect(tailscaleBins({}).at(-1)).toBe(TAILSCALE_APP_BIN);
+    },
+  );
 });

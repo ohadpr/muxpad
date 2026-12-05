@@ -74,14 +74,23 @@ export const RETIRED_PHRASES = [
   /live workstation/i,
 ];
 
-/** CLI verbs that must not exist in scripts/muxpad. */
 /**
- * The ONE file allowed to mount the personal connector routes. Anything else
- * calling `app.route('/api/slack'` or `/api/msgvault` has routed around the
- * seam, which is the only thing that keeps them off a team server.
+ * ── ONE DOOR PER MODE, AND ONLY ONE ─────────────────────────────────────
+ *
+ * `/api/slack` is claimed by BOTH products — the owner's broker, which waits
+ * for his passkey, and the team's workspace bot, which waits for nobody. They
+ * must each be mounted from exactly one file, because the failure is silent:
+ * mount both and Hono resolves it by declaration order, which is how a
+ * personal install quietly stopped asking for approvals after the merge.
+ *
+ * So this is not "one mount site" (the rule's first draft, which failed the
+ * moment the team door was committed) but one PER DOOR. A third site is a
+ * finding wherever it is.
  */
 export const SEAM = 'server/src/personal-features.ts';
-const MOUNTS = /app\.route\(\s*['"]\/api\/(slack|msgvault)['"]/;
+export const TEAM_DOOR = 'server/src/team/team-connectors.ts';
+const DOORS = new Set([SEAM, TEAM_DOOR]);
+const MOUNTS = /app\.route\(\s*['"]\/api\/(slack|msgvault|github|approvals)['"]/;
 
 const SKIP_DIRS = new Set(['node_modules', 'dist', '.git', 'coverage']);
 
@@ -96,12 +105,28 @@ function walk(root, dir = root, out = []) {
   return out;
 }
 
+/**
+ * Everything the commit will contain — the index AND files that are merely
+ * present and not ignored.
+ *
+ * `--cached` alone was the first version, and it had the one hole that
+ * matters here: a file nobody has `git add`ed yet is invisible to it. The
+ * team door, `server/src/team/team-connectors.ts`, arrived in exactly that
+ * state — the gate reported CLEAN while the file sat untracked beside it, and
+ * only started reporting the (then-wrong) violation after the commit that
+ * added it. A gate that cannot see a new file cannot see a merge, because new
+ * files are most of what a merge brings.
+ */
 function listFiles(root) {
   try {
-    // The INDEX: what the merge commit will contain.
-    return execFileSync('git', ['ls-files', '--cached'], { cwd: root, encoding: 'utf8' })
+    const out = execFileSync(
+      'git',
+      ['ls-files', '--cached', '--others', '--exclude-standard'],
+      { cwd: root, encoding: 'utf8' },
+    )
       .split('\n')
       .filter(Boolean);
+    return [...new Set(out)];
   } catch {
     return walk(root);
   }
@@ -130,9 +155,9 @@ export function check(root) {
     }
     // THE SEAM IS THE ONLY DOOR. A second mount would be invisible on a
     // personal install and would serve one person's archive on a team one.
-    if (f !== SEAM && f.endsWith('.ts') && !f.endsWith('.test.ts')) {
+    if (!DOORS.has(f) && f.endsWith('.ts') && !f.endsWith('.test.ts')) {
       const m = readable().match(MOUNTS);
-      if (m) problems.push(`${f}: mounts ${m[0]} outside ${SEAM}`);
+      if (m) problems.push(`${f}: mounts ${m[0]} outside ${SEAM} / ${TEAM_DOOR}`);
     }
   }
   return problems;

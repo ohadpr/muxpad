@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from '../api';
-import { OPEN_SETTINGS_EVENT } from '../lib/team';
+import { OPEN_SETTINGS_EVENT, isTeamShell } from '../lib/team';
 import { AccountSection } from './AccountSection';
 import { TeamSection, useIsTeamAdmin } from './TeamSection';
 
@@ -17,6 +17,7 @@ import {
   useSettings,
 } from '../settings';
 import { MachinesSettings } from './MachinesSettings';
+import { SlackPasskeySettings } from './SlackPasskeySettings';
 import './SettingsMenu.css';
 
 export function SettingsMenu() {
@@ -37,9 +38,9 @@ export function SettingsMenu() {
   // and this is a permission the browser grants to a device. Its own section
   // also gives the push state somewhere to explain itself (see PushSection),
   // which a one-line row never had room for.
-  const [section, setSection] = useState<'general' | 'notifications' | 'machines' | 'team'>(
-    'general',
-  );
+  const [section, setSection] = useState<
+    'general' | 'notifications' | 'integrations' | 'machines' | 'team'
+  >('general');
   const teamAdmin = useIsTeamAdmin();
   // team-muxpad (identity batch): the sidebar's "who you are" opens General.
   useEffect(() => {
@@ -132,9 +133,20 @@ export function SettingsMenu() {
             <div className="settings-layout">
               <aside className="settings-sidebar">
                 <nav aria-label="Settings sections">
+                  {/* INTEGRATIONS IS THE OWNER'S, and it came back. The
+                      merge dropped the only mount of SlackPasskeySettings,
+                      which is where the passkey is enrolled, where setup is
+                      done, and where a timed grant is REVOKED — so a new
+                      personal install had no way to enrol and an owner with a
+                      live grant had no way to take it back. The component and
+                      its server routes survived untouched; nothing rendered
+                      them. A team install has no passkey and no broker, so it
+                      does not get the section. */}
                   {(teamAdmin
                     ? (['general', 'notifications', 'machines', 'team'] as const)
-                    : (['general', 'notifications', 'machines'] as const)
+                    : isTeamShell()
+                      ? (['general', 'notifications', 'machines'] as const)
+                      : (['general', 'notifications', 'integrations', 'machines'] as const)
                   ).map((item) => (
                     <button
                       key={item}
@@ -167,6 +179,8 @@ export function SettingsMenu() {
                 <section hidden={section !== 'notifications'} aria-label="Notification settings">
                   <PushSection />
                 </section>
+                {/* Renders its own <section hidden={section !== 'integrations'}>. */}
+                {!isTeamShell() && <SlackPasskeySettings active={open} section={section} />}
               </div>
             </div>
           </dialog>,

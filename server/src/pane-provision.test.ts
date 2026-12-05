@@ -210,3 +210,93 @@ describe('provisionPane retries a spawn that failed', () => {
     LADDER_MS,
   );
 });
+
+/**
+ * ── THE MANUALS THIS MACHINE IS ALLOWED TO SEE ──────────────────────────
+ *
+ * The connector policy scopes Slack and the mail archive to particular
+ * machines. A pane is told which, through `capabilities` → `MUXPAD_CAPS`, and
+ * the runner reads an ABSENT list as "describe everything".
+ *
+ * So when the merge deleted the one call that computes it, nothing failed and
+ * nothing was empty: every pane simply got the absent list, and a chat on a
+ * machine with no Slack permission was handed the whole Slack manual. Only
+ * the eventual call refused — after the agent had been told it could.
+ *
+ * That is the shape to pin: not WHAT the policy says (scope.test.ts owns
+ * that) but that provisionPane asks it at all.
+ */
+describe('a pane is told which connector manuals its machine may see', () => {
+  // `capabilities` rides on the RuntimeSpec, not on a stored PaneSpec row.
+  const specsSeen: Array<PaneSpec & { capabilities?: readonly string[] }> = [];
+  const recordingPtyd = (h: Harness) =>
+    ({
+      socketPath: '/tmp/muxpad-caps-test.sock',
+      ensurePane: async (s: PaneSpec & { capabilities?: readonly string[] }) => {
+        specsSeen.push(s);
+      },
+      hasPane: async () => true,
+      killPane: async () => {},
+      getForegroundCommand: async () => null,
+      on: () => {},
+    }) as unknown as PtydClient;
+
+  afterEach(() => {
+    specsSeen.length = 0;
+    vi.doUnmock('./connectors/scope.js');
+    vi.resetModules();
+  });
+
+  it('asks the policy, and passes what it answers', async () => {
+    vi.resetModules();
+    vi.doMock('./connectors/scope.js', () => ({
+      loadPolicy: () => ({ problem: undefined }),
+      capabilitiesFor: () => ['slack'],
+    }));
+    const { provisionPane: fresh } = await import('./pane-provision.js');
+    const h = harness(['ok']);
+    const p = fresh(
+      { db: h.db, ptyd: recordingPtyd(h), cache: h.cache, events: h.events },
+      spec(h),
+    );
+    await p.first;
+    expect(specsSeen[0]?.capabilities).toEqual(['slack']);
+  });
+
+  it('does not overrule a spec that already names its own', async () => {
+    vi.resetModules();
+    vi.doMock('./connectors/scope.js', () => ({
+      loadPolicy: () => ({ problem: undefined }),
+      capabilitiesFor: () => ['slack'],
+    }));
+    const { provisionPane: fresh } = await import('./pane-provision.js');
+    const h = harness(['ok']);
+    const p = fresh({ db: h.db, ptyd: recordingPtyd(h), cache: h.cache, events: h.events }, {
+      ...spec(h),
+      capabilities: ['msgvault'],
+    } as never);
+    await p.first;
+    expect(specsSeen[0]?.capabilities).toEqual(['msgvault']);
+  });
+
+  it('a policy it cannot read says NOTHING — absent, not empty', async () => {
+    // Absent means "describe everything", which is what muxpad did before the
+    // policy existed. An empty list would silence every manual on a machine
+    // whose policy file is merely unreadable.
+    vi.resetModules();
+    vi.doMock('./connectors/scope.js', () => ({
+      loadPolicy: () => {
+        throw new Error('unreadable');
+      },
+      capabilitiesFor: () => ['slack'],
+    }));
+    const { provisionPane: fresh } = await import('./pane-provision.js');
+    const h = harness(['ok']);
+    const p = fresh(
+      { db: h.db, ptyd: recordingPtyd(h), cache: h.cache, events: h.events },
+      spec(h),
+    );
+    await p.first;
+    expect(specsSeen[0]).not.toHaveProperty('capabilities');
+  });
+});

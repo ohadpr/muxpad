@@ -9,9 +9,11 @@ export function SlackPasskeySettings({
   /**
    * Which settings section is showing. Widened when Machines was added:
    * this component only ever compares it to 'integrations', so a new section
-   * is none of its business — but the union has to admit one.
+   * is none of its business — but the union has to admit one. 'team' is the
+   * most recent; it only ever appears for an admin on a team server, where
+   * this component is not rendered at all.
    */
-  section?: 'general' | 'notifications' | 'integrations' | 'machines';
+  section?: 'general' | 'notifications' | 'integrations' | 'machines' | 'team';
   active?: boolean;
 }) {
   const setupEpoch = useRef(0);
