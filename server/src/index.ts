@@ -50,7 +50,7 @@ import { sweepImplausibleHeadlines } from './chat/headline.js';
 import { ReportDelivery } from './chat/report-delivery.js';
 import { paneCarryover } from './chat/summarize.js';
 import { setRemoteTranscriptReader, transcriptIsLocal } from './chat/transcript-access.js';
-import { loadConfig, voiceApiKey } from './config.js';
+import { isDefaultInstall, loadConfig, voiceApiKey } from './config.js';
 import { CronScheduler } from './cron/CronScheduler.js';
 import { ResultDelivery } from './cron/result-delivery.js';
 import { EventBus } from './events.js';
@@ -466,6 +466,10 @@ const archiver = archiveDb
       archive: archiveDb,
       archiveDir: join(config.dataDir, 'archive'),
       claudeProjectsDir: projectsDir(),
+      // Only the real install backfills the machine's whole transcript
+      // history; a scratch instance on its own data dir archives only what
+      // it runs. See config.ts isDefaultInstall for the measurement.
+      ownsHostHistory: isDefaultInstall(config.dataDir),
       muxpadTranscriptsDir: join(config.dataDir, 'agent-transcripts'),
       db,
       events,

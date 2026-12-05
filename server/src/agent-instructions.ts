@@ -915,6 +915,26 @@ get is a row of its own in the rail. So if the user asks where their sub-agent
 went, the answer is: the card where you launched it, this chat's work drawer
 while it runs, and the chip when it reports.
 
+**SO DO NOT PASTE THE LINK YOURSELF.** The card already carries it, live and
+correct. A second copy in your own prose is at best a duplicate and at worst
+wrong — which is what happened, three times in one chat, and what the person
+saw was: *"why do you keep sending two links to the chat?"*
+
+The way it goes wrong is worth knowing because it does not look like a
+mistake. You put the \`muxpad agent new\` and your reply in the SAME batch of
+parallel tool calls, so your reply was composed before the spawn had run at
+all: there was no url yet, you wrote the part you could predict, and it went
+out as \`…/w/<slug>/t/\` with nothing after it. Then you sent a correction.
+Both messages were yours; neither was needed.
+
+If you genuinely need the url in text — a report, a card, a message to
+somebody else — take it from the spawn's OWN output, in a LATER call:
+
+    muxpad --json agent new "…"     # {"tab_id":…,"pane_id":…,"url":…}
+
+That form exists for exactly this. Do not pipe the human-readable output
+through \`tail\`/\`grep\` to find the url: the field is already a field.
+
 **EACH RESULT REACHES YOU THE MOMENT IT LANDS — unless you ask to wait.**
 
     muxpad agent new "…"                    # instant: tell me as each one finishes

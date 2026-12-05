@@ -61,6 +61,25 @@ export interface ArchiverOpts {
   archiveDir: string;
   /** `$CLAUDE_CONFIG_DIR/projects` (or ~/.claude/projects) — pass explicitly. */
   claudeProjectsDir: string;
+  /**
+   * May this instance claim the MACHINE's history, not just its own?
+   *
+   * The sweep enumerates every transcript under `claudeProjectsDir` so that
+   * search covers every session ever run here. That is right for the one
+   * real install and badly wrong for a second instance: a scratch instance
+   * on a temp data dir mirrored the lot and wrote 9.3 GB before anyone
+   * noticed — three times in an afternoon, which is what filled the disk.
+   *
+   * An instance that does not own host history still archives ITS OWN
+   * sessions: those are enqueued directly as turns happen
+   * (`archiveSession`), never through this enumeration. So the loss is the
+   * backfill of other people's history, which is the thing it should never
+   * have been taking.
+   *
+   * Defaults to TRUE so an omitted option cannot silently stop the real
+   * install archiving — the failure directions are not symmetric.
+   */
+  ownsHostHistory?: boolean;
   /** `<dataDir>/agent-transcripts` — pass explicitly, derived from config. */
   muxpadTranscriptsDir: string;
   /** Main db, for agent_sessions lookups (sid-change trigger) and
@@ -105,6 +124,7 @@ export class Archiver {
   private readonly archive: ArchiveDb;
   private readonly archiveDir: string;
   private readonly claudeProjectsDir: string;
+  private readonly ownsHostHistory: boolean;
   private readonly muxpadTranscriptsDir: string;
   private readonly db: Database.Database | undefined;
   private readonly events: EventBus | undefined;
@@ -130,6 +150,7 @@ export class Archiver {
     this.archive = opts.archive;
     this.archiveDir = opts.archiveDir;
     this.claudeProjectsDir = opts.claudeProjectsDir;
+    this.ownsHostHistory = opts.ownsHostHistory ?? true;
     this.muxpadTranscriptsDir = opts.muxpadTranscriptsDir;
     this.db = opts.db;
     this.events = opts.events;
@@ -369,6 +390,11 @@ export class Archiver {
 
   private async listClaudeFiles(): Promise<QueueItem[]> {
     const out: QueueItem[] = [];
+    // NOT THIS INSTANCE'S HISTORY TO TAKE. Its own sessions still arrive
+    // through `archiveSession` as turns happen; what is skipped is the
+    // backfill of every transcript on the machine, which cost a scratch
+    // instance 9.3 GB on first boot.
+    if (!this.ownsHostHistory) return out;
     let projects: string[] = [];
     try {
       projects = await readdir(this.claudeProjectsDir);

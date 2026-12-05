@@ -5983,6 +5983,7 @@ cmd_publish() {
     case "$a" in
       --public) audience=public ;;
       --list) mode=list ;;
+      --reclaimable) mode=reclaimable ;;
       --base) mode=base ;;
       --clear-base) mode=clear-base ;;
       # `--url <slug-or-dead-link>` — REPRINT a live link for something already
@@ -6152,6 +6153,48 @@ cmd_publish() {
     return
   fi
 
+  # ── WHAT THE DEAD LINKS ARE COSTING ───────────────────────────────────
+  #
+  # Expiry is on the LINK and never on the bytes, deliberately: an expired
+  # slug answers 410 and the directory stays, so `--extend` and "fix the page"
+  # both keep working (publish-expiry.ts says so at length). The cost of that
+  # decision was simply never visible anywhere — and on this machine it had
+  # quietly become 5.6 GB behind 356 dead links, which is most of a data
+  # directory somebody went looking for with `du` after the disk filled.
+  #
+  # So: a number, and the exact command to act on it. It DELETES NOTHING.
+  # `--rm` stays the only verb that removes an artifact, because removing one
+  # also removes the ability to bring its link back.
+  if [ "$mode" = "reclaimable" ]; then
+    local res pubdir total=0 n=0
+    res="$(http_request GET "/api/publish")"
+    pubdir="$DATA_DIR/public"
+    if [ "$JSON_OUTPUT" = "1" ]; then
+      printf '%s\n' "$res" | jq '[.publishes[] | select(.expired)]'
+      return
+    fi
+    printf '%s%-46s %10s  %s%s\n' "$C_BOLD" "SLUG" "SIZE" "EXPIRED" "$C_RESET"
+    while IFS= read -r slug; do
+      [ -z "$slug" ] && continue
+      local mb=0
+      [ -d "$pubdir/$slug" ] && mb="$(du -sm "$pubdir/$slug" 2>/dev/null | cut -f1)"
+      total=$((total + mb)); n=$((n + 1))
+      printf '%-46s %7s MB\n' "$slug" "$mb"
+    done < <(printf '%s' "$res" | jq -r '.publishes[] | select(.expired) | .slug' |
+             while read -r sl; do
+               d="$pubdir/$sl"; sz=0; [ -d "$d" ] && sz="$(du -sm "$d" 2>/dev/null | cut -f1)"
+               printf '%s\t%s\n' "${sz:-0}" "$sl"
+             done | sort -rn | cut -f2)
+    if [ "$n" = 0 ]; then echo "no expired artifacts — nothing to reclaim"; return; fi
+    printf '\n%s%s MB%s across %s expired artifact(s). Their links already 404.\n' \
+      "$C_BOLD" "$total" "$C_RESET" "$n"
+    printf 'Remove one:  muxpad publish --rm <slug>\n'
+    printf 'Bring a link back instead:  muxpad publish --extend=<slug> [--days=N]\n'
+    printf '%sRemoving an artifact also removes the option to revive its link.%s\n' \
+      "$C_DIM" "$C_RESET"
+    return
+  fi
+
   if [ -n "$FLAG_rm" ]; then
     http_request DELETE "/api/publish/$FLAG_rm" >/dev/null
     echo "removed $FLAG_rm"
@@ -6199,7 +6242,7 @@ cmd_publish() {
   local src="${POSITIONAL[0]:-}"
   if [ -z "$src" ]; then
     echo 'usage: muxpad publish <file-or-dir> [--name=slug | --update=slug] [--days=N]' >&2
-    echo '       muxpad publish --list | --url <slug> | --rm <slug>' >&2
+    echo '       muxpad publish --list | --reclaimable | --url <slug> | --rm <slug>' >&2
     echo '       muxpad publish --extend=<slug> [--days=N] | --expire=<slug>' >&2
     exit 1
   fi

@@ -1,6 +1,6 @@
 import { existsSync, renameSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
 export interface Config {
   host: string;
@@ -88,6 +88,24 @@ export function loadVoiceSettings(env: NodeJS.ProcessEnv = process.env): VoiceSe
 export function voiceApiKey(env: NodeJS.ProcessEnv = process.env): string | undefined {
   const key = env.MUXPAD_OPENAI_API_KEY?.trim() || env.OPENAI_API_KEY?.trim();
   return key || undefined;
+}
+
+/**
+ * Is this the machine's ONE real install, or a scratch instance?
+ *
+ * It decides who may claim machine-wide history. The archive mirrors every
+ * transcript under `~/.claude/projects` so that search works across every
+ * session ever run here — deliberate, and right for the install the person
+ * actually uses. It is very wrong for the other kind: a throwaway instance on
+ * a temp data dir ingested the lot and wrote 9.3 GB before anyone noticed,
+ * three times in one afternoon, and filled the disk. Measured 2026-12-05;
+ * the same instance pointed at an empty Claude tree came to 1.7 MB.
+ *
+ * The test is the DATA DIR, not a flag, because that is what actually makes
+ * an instance separate and it cannot be forgotten at a call site.
+ */
+export function isDefaultInstall(dataDir: string, home = homedir()): boolean {
+  return resolve(dataDir) === resolve(join(home, '.muxpad'));
 }
 
 export function loadConfig(): Config {
