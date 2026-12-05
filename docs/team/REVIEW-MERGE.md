@@ -59,6 +59,33 @@ a follow-up commit. Ranked as the reviewers ranked them.
 10. Workspace rollups **leak private activity** through `tab_count` and a
     `working` status that counts children the viewer cannot see.
 
+### The serial suite is not green on Linux, and never was
+
+On the Trayo VM, at THIS commit: gate clean, shared 335, web 5470, server unit
+325 (1 skipped). The serial project fails 17 of 459.
+
+**It fails identically at `06e42b4d`** — the pre-merge baseline, same machine,
+same command: 9 failed / 10 passed on `integration/task.test.ts` either way.
+So this is not the merge. It is muxpad's own integration suite meeting Linux.
+
+What is known:
+
+- the failures are TIMEOUTS, not assertions: `fetch failed` and "test timed
+  out in 30000ms" while creating a tab with `bootstrap: 'agent'`;
+- the same file takes 399 SECONDS there. Tests that pass take 1.8 s, 4.6 s,
+  14 s where macOS takes well under one;
+- every test logs `[ptmx] 1 pty descriptor(s) belong to nobody` — a pty is
+  created and orphaned, once per test;
+- two guesses were tested and are WRONG: `/bin/zsh` is absent on the VM but
+  `SHELL=/bin/bash` is set, so the fallback never fires; and putting the
+  repo's `scripts/` on PATH (muxpad is not installed there at all) changes
+  nothing.
+
+The VM also runs a live `muxpad-node` and its ptyd, so contention is not ruled
+out. This wants its own session — but it should get one, because Linux is the
+only kind of machine a team server is, and "the suite is green" has to mean
+something there.
+
 ### Switching an existing data directory into team mode
 
 11. A personal `agent-notes.md` can **survive adoption** when it still carries
