@@ -157,9 +157,10 @@ describe('the cards page', () => {
     expect(el.querySelector('.cards-archive-head')?.textContent).toContain('finished with');
   });
 
-  it('gives the archived ones the only clear button on the page', async () => {
-    // A live card is cleared from its own chat, where whoever writes it can be
-    // told it is gone. These have no such chat left.
+  it('gives the archived ones a silent clear, and the live ones a remove that tells', async () => {
+    // A live card's removal is a message to its agent (× / swipe). An archived
+    // card's chat is finished, and telling it would revive it — so its control
+    // is the plain clear, and only there.
     payload = [card('market'), card('leftover', { chat: { retired: true } })];
     const el = await render();
     const clears = [...el.querySelectorAll('.cards-tile-clear')];
@@ -200,5 +201,153 @@ describe('the cards page', () => {
     const el = await render();
     const { fallbackTabIcon } = await import('@muxpad/shared');
     expect(el.querySelector('.cards-tile-icon')?.textContent).toBe(fallbackTabIcon('t-abc'));
+  });
+});
+
+/**
+ * THE THREE VERBS. What is asserted is the owner's spec, word for word where
+ * it was specific: the card leaves the screen ON the act, the agent is told,
+ * the order survives, and the edit box sends a REQUEST rather than editing.
+ */
+describe('acting on a card', () => {
+  type Call = { url: string; method: string; body?: string };
+  let calls: Call[];
+  let reply: (url: string, method: string) => { ok: boolean; status: number; json: unknown };
+
+  beforeEach(() => {
+    calls = [];
+    reply = () => ({ ok: true, status: 200, json: {} });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET';
+        if (method === 'GET') return { ok: true, json: async () => ({ cards: payload }) };
+        calls.push({ url, method, ...(init?.body ? { body: String(init.body) } : {}) });
+        // The server keeps an order it is given; a mock that forgot it would
+        // have the next read put every card back.
+        if (method === 'PUT' && url === '/api/cards/order') {
+          const order = (JSON.parse(String(init?.body)) as { ids: string[] }).ids;
+          payload = [...payload].sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+        }
+        const r = reply(url, method);
+        return { ok: r.ok, status: r.status, json: async () => r.json };
+      }),
+    );
+  });
+
+  const click = async (el: Element | null | undefined) => {
+    await act(async () => {
+      (el as HTMLElement).click();
+    });
+  };
+
+  it('takes the card off screen at once, and tells its agent when the undo window closes', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval'] });
+    try {
+      payload = [card('market'), card('nas')];
+      const el = await render();
+      await click(el.querySelector('[data-card-id="c-market"] .cards-tile-remove'));
+      // NOW, not after a round trip.
+      expect(tileNames(el)).toEqual(['nas']);
+      expect(calls).toEqual([]);
+      expect(el.querySelector('.cards-undo')?.textContent).toContain('market');
+      await act(async () => {
+        vi.advanceTimersByTime(5000);
+      });
+      expect(calls.map((c) => [c.method, c.url])).toEqual([
+        ['POST', '/api/tabs/t1/cards/market/dismiss'],
+      ]);
+      expect(el.querySelector('.cards-undo')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('undo puts it back and tells nobody', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval'] });
+    try {
+      payload = [card('market')];
+      const el = await render();
+      await click(el.querySelector('.cards-tile-remove'));
+      expect(tileNames(el)).toEqual([]);
+      await click(el.querySelector('.cards-undo-btn'));
+      expect(tileNames(el)).toEqual(['market']);
+      await act(async () => {
+        vi.advanceTimersByTime(10_000);
+      });
+      expect(calls).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('brings the card back and says so when the removal fails', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval'] });
+    try {
+      reply = () => ({ ok: false, status: 500, json: {} });
+      payload = [card('market')];
+      const el = await render();
+      await click(el.querySelector('.cards-tile-remove'));
+      await act(async () => {
+        vi.advanceTimersByTime(5000);
+      });
+      expect(tileNames(el)).toEqual(['market']);
+      expect(el.querySelector('.cards-notice')?.textContent).toContain('market');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('moves a card with the keyboard and saves the whole arrangement', async () => {
+    payload = [card('a'), card('b'), card('c')];
+    const el = await render();
+    const grip = el.querySelector<HTMLElement>('[data-card-id="c-a"] .cards-tile-grip');
+    await act(async () => {
+      grip?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    });
+    expect(tileNames(el)).toEqual(['b', 'a', 'c']);
+    expect(calls[0]).toMatchObject({ method: 'PUT', url: '/api/cards/order' });
+    expect(JSON.parse(calls[0]?.body ?? '{}')).toEqual({ ids: ['c-b', 'c-a', 'c-c'] });
+    // Focus stays on the handle, so ↓↓↓ keeps moving the same card.
+    expect(document.activeElement?.closest('[data-card-id]')?.getAttribute('data-card-id')).toBe(
+      'c-a',
+    );
+  });
+
+  it('forwards a change request in the person’s words, and leaves the card alone', async () => {
+    reply = () => ({ ok: true, status: 202, json: { told: { ok: true, queued: false } } });
+    payload = [card('market')];
+    const el = await render();
+    await click(el.querySelector('.cards-tile-ask'));
+    const box = el.querySelector<HTMLTextAreaElement>('.cards-ask-input');
+    expect(box).not.toBeNull();
+    await act(async () => {
+      const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+      set?.call(box, 'add the S&P');
+      box?.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click(el.querySelector('.cards-ask-send'));
+    expect(calls[0]).toMatchObject({ method: 'POST', url: '/api/tabs/t1/cards/market/request' });
+    expect(JSON.parse(calls[0]?.body ?? '{}')).toEqual({ text: 'add the S&P' });
+    expect(el.querySelector('.cards-ask')).toBeNull();
+    expect(el.querySelector('.cards-asked')?.textContent).toContain('add the S&P');
+    expect(el.querySelector('.cards-asked')?.textContent).toContain('sent to Investing');
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false);
+  });
+
+  it('gives the words back when nobody could be told', async () => {
+    reply = () => ({ ok: false, status: 409, json: { told: { ok: false, reason: 'no runner' } } });
+    payload = [card('market')];
+    const el = await render();
+    await click(el.querySelector('.cards-tile-ask'));
+    const box = el.querySelector<HTMLTextAreaElement>('.cards-ask-input');
+    await act(async () => {
+      const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+      set?.call(box, 'keep me');
+      box?.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click(el.querySelector('.cards-ask-send'));
+    expect(el.querySelector<HTMLTextAreaElement>('.cards-ask-input')?.value).toBe('keep me');
+    expect(el.querySelector('.cards-ask-err')?.textContent).toContain('no runner');
   });
 });
