@@ -18,93 +18,67 @@ import { ChatActionStore } from './store/ChatActionStore.js';
  * does.
  */
 
-/** The verbs worth a card, and what each one's line says. */
+/**
+ * THE VERBS WORTH A CARD — and it is a SHORT list, deliberately.
+ *
+ * A card is not an audit log. In the owner's words: "I don't want cards for
+ * things I don't care about. I don't need a card to tell me you looked
+ * something up or ran a search or whatever — I assume those will just show as
+ * collapsed tool calls with the caret like we already have. A card is to
+ * show/celebrate something."
+ *
+ * So the test is: DID IT PUT SOMETHING IN FRONT OF A PERSON, or prepare
+ * something that will go to one? A Slack message, a file into a channel, an
+ * email drafted for somebody — those are the acts whose outcome you cannot see
+ * from inside muxpad and would otherwise have to go and check.
+ *
+ * Everything else is already visible as its own tool-call row: every read,
+ * search and lookup, every calendar query, `msgvault.run`, and the draft
+ * bookkeeping that neither sends nor prepares a send. Adding them back means
+ * arguing that the row is not enough — and for a lookup it is.
+ *
+ * `slack.react` is out with them. An emoji notifies a person, so it ALMOST
+ * qualifies, but what it delivers is one character on somebody else's message:
+ * a card for it is noise sitting in the log at the same weight as a message.
+ *
+ * `slack.dm` is out because it delivers nothing at all: `slack post @andrey`
+ * is two broker calls, and that one is `conversations.open` turning a person
+ * into a `D…` conversation id so the post can be addressed. It produced a
+ * second card for every DM — "Sent a DM to Slack", with no message in it,
+ * beside the post that carried the actual text. Reported as "why do we have
+ * two cards in the chat for this", and then: "wtf is `slack.dm` opens the
+ * conversation, why do I see a card for that, how does that help me?"
+ */
 const TITLES: Record<string, (p: Payload) => string> = {
-  // A DM IS NOT A CHANNEL, and `slack post @someone` is TWO broker calls:
-  // `slack.dm` opens the conversation, `slack.post` sends into it. That
-  // produced two cards for one act — "Sent a DM to Slack" followed by
-  // "Posted to a channel (D0AFB3DGGF5)" — the second naming the DM by an
-  // opaque id and calling it a channel. Reported as "why do we have two
-  // cards in the chat for this".
-  //
-  // So the POST says what actually happened, reading the ref: Slack's `D`
-  // prefix is a direct message, `C`/`G` are channels.
+  // A DM IS NOT A CHANNEL. The post into a DM carries the `D…` id the lookup
+  // returned, and naming it "a channel (D0AFB3DGGF5)" was both wrong and
+  // unreadable; Slack prefixes a direct message `D` and a channel `C`/`G`.
   'slack.post': (p) => (isDM(p) ? 'Sent a DM' : `Posted to ${channel(p)}`),
+  // An edit can turn an approved sentence into any other sentence, and an
+  // unpost removes what people have already read: both change what somebody
+  // else sees, which is the same thing a post does.
   'slack.edit': (p) => `Edited a message in ${channel(p)}`,
-  'slack.upload': (p) => `Uploaded a file to ${channel(p)}`,
-  'slack.react': (p) => `Reacted in ${channel(p)}`,
-  // NO `slack.dm` ENTRY, deliberately: opening a DM conversation delivers
-  // nothing and is always followed by the `slack.post` that does. A card is
-  // "a record of a send", and this is an address lookup wearing a write's
-  // permissions. `recordSlackAction` skips any action with no title here.
   'slack.unpost': (p) => `Deleted a message in ${channel(p)}`,
-  // ── SAY WHAT IT IS, NOT WHAT WE CALL IT ───────────────────────────────
-  //
-  // These read "Searched the archive", "Read archived message 150889", "Read
-  // archive totals". `archive` is muxpad's own word for the component — it is
-  // what the store is called in this codebase — and it tells a reader nothing
-  // about what was touched. Asked directly: "what does the word archive mean
-  // here? we need something more fitting."
-  //
-  // What was touched is MAIL. The vault holds other sources too, which is
-  // exactly why `stats` names all three rather than claiming to have read
-  // messages: it counts, across everything.
-  //
-  // Each still says WHAT WAS READ — a card that says "search" is a card that
-  // tells you nothing about what left the machine.
-  'msgvault.search': (p) => `Searched your mail for ${JSON.stringify(p.query ?? '')}`,
-  'msgvault.show-message': (p) => `Read one email (${String(p.id ?? '')})`,
-  'msgvault.show-thread': (p) => `Read an email thread (${String(p.id ?? '')})`,
-  // NO HASH IN THE HEADLINE. It read `Downloaded an email attachment
-  // (3f9c1d7e5b20)` — twelve characters of hex that identify the file to
-  // nobody, in the one line of the card a person actually reads. The hash is
-  // in the folded body, where a handle belongs.
-  'msgvault.export-attachment': () => 'Downloaded an email attachment',
-  'msgvault.export-attachments': (p) =>
-    `Downloaded every attachment on message ${String(p.id ?? '')}`,
-  'msgvault.stats': () => 'Counted your mail, calendar and contacts',
-  // The WRITE says what it is about: a card reading "drafted a reply" is a
-  // card you would have to open your mailbox to understand.
+  'slack.upload': (p) => `Uploaded a file to ${channel(p)}`,
+  // THE TWO MAIL VERBS THAT PREPARE SOMETHING FOR A PERSON. Each says what it
+  // is about: a card reading "drafted a reply" is a card you would have to
+  // open your mailbox to understand.
   'msgvault.draft-reply': (p) => `Drafted a reply to message ${String(p.id ?? '')}`,
   'msgvault.draft-compose': (p) =>
     `Drafted a new email to ${(Array.isArray(p.to) ? p.to : [p.to]).map(String).join(', ')} — ${JSON.stringify(String(p.subject ?? ''))}`,
-  'msgvault.run': (p) =>
-    `Ran msgvault ${(Array.isArray(p.args) ? p.args : []).map(String).join(' ')}`,
-  'msgvault.calendar-freebusy': (p) =>
-    `Checked the calendar for free time (${String(p.start ?? '')})`,
-  'msgvault.calendar-conflicts': (p) => `Looked for calendar conflicts (${String(p.start ?? '')})`,
-  'msgvault.calendar-update': (p) => `Changed calendar event ${String(p.event ?? '')}`,
-  'msgvault.calendar-delete': (p) => `Deleted calendar event ${String(p.event ?? '')}`,
-  'msgvault.calendar-create': (p) =>
-    `Added ${JSON.stringify(String(p.summary ?? ''))} to the calendar (${String(p.start ?? '')})`,
-  'msgvault.draft-get': (p) => `Read draft ${String(p.id ?? '')}`,
-  'msgvault.draft-edit': (p) => `Rewrote draft ${String(p.id ?? '')}`,
-  'msgvault.draft-delete': (p) => `Deleted draft ${String(p.id ?? '')}`,
 };
 
+/** Only what a CARDED verb reads — the pruned TITLES above is the list. */
 interface Payload {
   ref?: unknown;
   channel?: unknown;
   text?: unknown;
-  emoji?: unknown;
   filename?: unknown;
-  /** slack.users: the username that was looked up, on a refused card. */
-  name?: unknown;
-  /** msgvault reads: the message id, or the query that was run. */
+  /** msgvault.draft-reply: the message being replied to. */
   id?: unknown;
-  query?: unknown;
-  /** msgvault attachment: the content hash that was fetched. */
-  hash?: unknown;
-  /** msgvault compose: who a NEW email was drafted to, and its subject. */
+  /** msgvault.draft-compose: who a new email is for, and its subject. */
   to?: unknown;
   subject?: unknown;
-  /** msgvault calendar: the event's title and when it starts. */
-  summary?: unknown;
-  start?: unknown;
-  /** msgvault calendar: which event an update or delete acts on. */
-  event?: unknown;
-  /** msgvault run: the argv the agent asked for, reviewed by the broker. */
-  args?: unknown;
 }
 
 /**
@@ -315,52 +289,22 @@ function refusedBy(action: string | undefined): string {
  * refused is not a record. `declined` rather than `failed` for the usual
  * reason — a rule said no, nothing broke.
  */
-/**
- * What a REFUSAL of an untitled verb says.
- *
- * A read is not an act and gets no card, but a read muxpad REFUSED is exactly
- * the thing worth a record — so {@link recordSlackRefusal} draws one for every
- * verb, titled or not. Its fallback was the action id, which put rows reading
- * literally `slack.thread` and `slack.channels` in the log: a machine
- * identifier in the one line a person reads. `slack.dm` joined them the moment
- * it stopped being an act of its own.
- *
- * So the refused verbs say what was asked for, in prose. The last-resort case
- * is for a verb this build has never heard of — an older client against a
- * newer broker — and names the system at least.
- */
-const REFUSED: Record<string, (p: Payload) => string> = {
-  'slack.read': (p) => `Tried to read ${channel(p)}`,
-  'slack.thread': (p) => `Tried to read a thread in ${channel(p)}`,
-  'slack.search': (p) => `Tried to search Slack for ${JSON.stringify(p.query ?? '')}`,
-  'slack.channels': () => 'Tried to list the Slack channels',
-  'slack.users': (p) => `Tried to look up ${p.name ? `@${String(p.name)}` : 'a Slack user'}`,
-  'slack.dm': () => 'Tried to open a DM',
-};
-
-/** The title a refusal card carries: its own, the act's, or the system's. */
-function refusedTitle(action: string, p: Payload): string {
-  const own = REFUSED[action];
-  if (own) return own(p);
-  const act = TITLES[action];
-  if (act) return act(p);
-  // `slack.x` → "A Slack action muxpad does not know (x)". Never the bare id.
-  const [system, verb] = [
-    action.slice(0, action.indexOf('.')),
-    action.slice(action.indexOf('.') + 1),
-  ];
-  return system ? `An unknown ${system} action (${verb})` : action;
-}
-
 export function recordSlackRefusal(
   db: Database.Database,
   input: { action: string; payload: unknown; pane: string; why: string },
 ): void {
   try {
+    // SAME RULE AS A SEND: a verb that would not have earned a card does not
+    // earn one by failing. The refusal is already its own tool-call row, and
+    // the log held cards titled `slack.thread` and `slack.channels` — the
+    // action id, in the one line a person reads — for exactly the lookups
+    // nobody wanted a card for in the first place.
+    const title = TITLES[input.action];
+    if (!title) return;
     new ChatActionStore(db).record({
       pane_id: input.pane,
       kind: input.action,
-      title: refusedTitle(input.action, (input.payload ?? {}) as Payload),
+      title: title((input.payload ?? {}) as Payload),
       state: 'declined',
       body: bodyOf(input.action, (input.payload ?? {}) as Payload),
       detail: input.why,
@@ -399,12 +343,7 @@ export function recordSlackAction(
 
 /** What was actually sent, for the card's folded body. */
 function bodyOf(action: string, p: Payload): string | null {
-  if (action === 'slack.react') return typeof p.emoji === 'string' ? `:${p.emoji}:` : null;
   if (action === 'slack.upload') return typeof p.filename === 'string' ? p.filename : null;
-  // The one handle an attachment card has. Out of the title (see above) and
-  // into the fold, so a failed download can still be retried by hand.
-  if (action === 'msgvault.export-attachment')
-    return typeof p.hash === 'string' ? `content_hash ${p.hash}` : null;
   return typeof p.text === 'string' ? p.text : null;
 }
 

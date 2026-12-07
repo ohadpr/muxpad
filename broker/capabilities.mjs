@@ -34,8 +34,21 @@
  * runs.
  */
 
-/** Slack: eleven verbs, five of which are reads. Unchanged — this is the
- *  behaviour that shipped, lifted out of core.mjs as data. */
+/**
+ * Slack: eleven verbs, SIX of which are reads.
+ *
+ * `slack.dm` moved into the read set. It is `conversations.open` — it turns a
+ * person into the `D…` conversation id a post must be addressed to, notifies
+ * nobody and delivers nothing — but it sat outside `readActions`, and
+ * `#timedAllowed` will not approve a verb outside that set for a duration.
+ * With `timedGrants: 'read'` that made every DM prompt for the LOOKUP even
+ * when a standing grant already covered the message, which is the "it keeps
+ * asking me for permission even if I say forever" that would not go away.
+ *
+ * What it can leak is what `slack.users` can: that a person exists. The
+ * channel-allowlist refusal above it is untouched — with an allowlist set,
+ * opening a DM is still refused outright, allowlist or grant.
+ */
 export const SLACK = Object.freeze({
   id: 'slack',
   label: 'Slack',
@@ -47,6 +60,7 @@ export const SLACK = Object.freeze({
     'slack.channels',
     'slack.users',
     'slack.thread',
+    'slack.dm',
   ]),
   actions: Object.freeze([
     'slack.post',

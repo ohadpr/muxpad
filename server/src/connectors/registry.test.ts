@@ -235,7 +235,15 @@ describe('the table is the policy, so the table is pinned', () => {
     'slack.users': { kind: 'read', timed: true },
     'slack.thread': { kind: 'read', timed: true },
     'slack.post': { kind: 'write', timed: false, others: true },
-    'slack.dm': { kind: 'write', timed: false, others: true },
+    // DELIBERATELY MOVED, and the note above says a mutant that does exactly
+    // this passed every test — so the reason is here where the next reader of
+    // that note will be standing. `slack.dm` is `conversations.open`: it turns
+    // a person into the `D…` id a post must be addressed to, notifies nobody
+    // and delivers nothing. As an untimed write it demanded its own approval
+    // before EVERY DM, so a standing grant covering the message did not cover
+    // addressing it. What it can leak is what `slack.users` leaks: that a
+    // person exists. It still cannot post — that is the untimed write below.
+    'slack.dm': { kind: 'read', timed: true, others: false },
     'slack.react': { kind: 'write', timed: false, others: true },
     'slack.edit': { kind: 'write', timed: false, others: true },
     'slack.unpost': { kind: 'write', timed: false, others: true },
@@ -301,9 +309,14 @@ describe('the table is the policy, so the table is pinned', () => {
     // A rule rather than a list, so a verb added later is covered: anything
     // that posts, sends, writes, edits, deletes, uploads, reacts, creates or
     // invites is a write, whatever the table says.
+    //
+    // `dm` IS NOT IN IT, and it is the one name in the vocabulary that lies:
+    // it is a noun, not an act. The action behind it is `conversations.open`,
+    // which resolves a person to a conversation id and sends nothing. Sending
+    // the DM is `slack.post` into that id, and that is a write here.
     for (const verb of Object.keys(VERBS)) {
       const last = verb.split('.').slice(-1)[0] as string;
-      const writeish = /^(post|unpost|dm|react|edit|upload|write|invite|create|delete|send|move)$/;
+      const writeish = /^(post|unpost|react|edit|upload|write|invite|create|delete|send|move)$/;
       if (writeish.test(last)) expect(VERBS[verb]?.kind, verb).toBe('write');
       if (last === 'read') expect(VERBS[verb]?.kind, verb).toBe('read');
     }

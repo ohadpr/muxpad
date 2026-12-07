@@ -111,20 +111,24 @@ test('under timedGrants:read a WRITE cannot be approved for a duration at all', 
   assert.equal((await f.broker.decideSession(r.id, r.fingerprint, 'approve')).state, 'complete');
 });
 
-test('under timedGrants:read the grant covers the five read verbs and no others', async () => {
+test('under timedGrants:read the grant covers the six read verbs and no others', async () => {
   const f = fixture({ timedGrants: 'read' });
   const session = f.pair();
   const r = await ask(f, 'slack.read', 'local');
   await approveFor(f, r, '1h', session, 'slack-team-read-v1');
   const grant = f.broker.listGrants()[0];
+  // `slack.dm` is here because it is a LOOKUP — `conversations.open`, which
+  // notifies nobody — and keeping it out meant every DM prompted for the
+  // address even when a standing grant already covered the message.
   assert.deepEqual([...grant.actions].sort(), [
     'slack.channels',
+    'slack.dm',
     'slack.read',
     'slack.search',
     'slack.thread',
     'slack.users',
   ]);
-  for (const write of ['slack.post', 'slack.dm', 'slack.react', 'slack.edit', 'slack.upload'])
+  for (const write of ['slack.post', 'slack.react', 'slack.edit', 'slack.upload'])
     assert.ok(!grant.actions.includes(write), `${write} must not be in a timed grant`);
 });
 

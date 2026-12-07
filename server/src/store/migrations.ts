@@ -2140,6 +2140,41 @@ const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    version: 65,
+    /**
+     * THE CARDS FOR THINGS NOBODY ASKED TO SEE, swept out of the log.
+     *
+     * A card used to be written for every brokered action, reads included: the
+     * log holds rows titled "Searched your mail for …", "Read one email", and —
+     * where the title table had no entry at all — the bare action id,
+     * `slack.thread`. The rule is now that a card is for something that landed
+     * in front of a person, or an email prepared for one, because everything
+     * else is already a collapsed tool-call row: "I don't want cards for things
+     * I don't care about… a card is to show/celebrate something."
+     *
+     * New rows stopped at the producer (slack-actions.ts TITLES). This removes
+     * the ones already written, because the alternative is a rule that applies
+     * only to chats started after today.
+     *
+     * NAMED EXPLICITLY, AND ONLY WITHIN THE TWO CONNECTORS IT KNOWS. A
+     * `kind NOT IN (kept)` sweep would also take `publish.*` — the most common
+     * card there is — and any integration added after this migration was
+     * written, which is the kind of delete that cannot be undone.
+     */
+    sql: `
+      DELETE FROM chat_actions
+       WHERE (kind LIKE 'slack.%' OR kind LIKE 'msgvault.%')
+         AND kind NOT IN (
+           'slack.post',
+           'slack.edit',
+           'slack.unpost',
+           'slack.upload',
+           'msgvault.draft-reply',
+           'msgvault.draft-compose'
+         );
+    `,
+  },
 ];
 
 /** Highest version in the migration list. Exported so a test can assert the

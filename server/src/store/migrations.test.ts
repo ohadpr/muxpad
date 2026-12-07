@@ -564,6 +564,49 @@ describe('migrations v21 — agent modes + the living sidebar', () => {
     });
   });
 
+  it('65 — sweeps the cards for reads, and spares every other integration', () => {
+    const db = new Database(':memory:');
+    runMigrations(db, { upTo: 64 });
+    db.prepare(
+      'INSERT INTO workspaces (id, slug, name, position, created_at, updated_at) VALUES (?,?,?,?,?,?)',
+    ).run('w1', 'wslug65a', 'W', 0, 0, 0);
+    db.prepare(
+      'INSERT INTO tabs (id, slug, name, layout, workspace_id, position, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)',
+    ).run('t1', 'tslug65a', 'T', '"p1"', 'w1', 0, 0, 0);
+    db.prepare('INSERT INTO panes (id, tab_id, shell, cwd, created_at) VALUES (?,?,?,?,?)').run(
+      'p1',
+      't1',
+      '/bin/sh',
+      '/tmp',
+      0,
+    );
+    const row = (id: string, kind: string, at: number) =>
+      `('${id}', 'p1', ${at}, '${kind}', 'x', 'sent')`;
+    db.exec(
+      `INSERT INTO chat_actions (id, pane_id, at, kind, title, state) VALUES ${[
+        row('a', 'slack.post', 1),
+        row('b', 'slack.thread', 2),
+        row('c', 'msgvault.search', 3),
+        row('d', 'msgvault.draft-compose', 4),
+        // The most common card there is, and NOT a slack/msgvault kind: a
+        // blanket "not in the kept list" delete would have taken it.
+        row('e', 'publish.artifact', 5),
+        // Nor does it touch an integration added after this was written.
+        row('f', 'whatsapp.send', 6),
+      ].join(',')}`,
+    );
+    runMigrations(db);
+    const left = (
+      db.prepare('SELECT kind FROM chat_actions ORDER BY at').all() as { kind: string }[]
+    ).map((r) => r.kind);
+    expect(left).toEqual([
+      'slack.post',
+      'msgvault.draft-compose',
+      'publish.artifact',
+      'whatsapp.send',
+    ]);
+  });
+
   it('records the latest schema version', () => {
     const db = new Database(':memory:');
     runMigrations(db);
@@ -573,7 +616,7 @@ describe('migrations v21 — agent modes + the living sidebar', () => {
     expect(v.version).toBe(LATEST_SCHEMA_VERSION);
     // Bumped with the migration that adds it, deliberately: a number that
     // tracks the list automatically would make this assertion say nothing.
-    expect(LATEST_SCHEMA_VERSION).toBe(64);
+    expect(LATEST_SCHEMA_VERSION).toBe(65);
   });
 
   /**
