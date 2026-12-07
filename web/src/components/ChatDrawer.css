@@ -837,7 +837,7 @@
 .chat-drawer__cmd-id {
   margin-inline-start: auto;
   font-size: 0.6875rem;
-  color: var(--d-faint);
+  color: var(--d-dim);
 }
 .chat-drawer__cmd-text,
 .chat-drawer__cmd-out {
@@ -859,7 +859,7 @@
   overflow: auto;
 }
 .chat-drawer__cmd-text > span {
-  color: var(--d-faint);
+  color: var(--d-dim);
 }
 .chat-drawer__cmd-summary {
   margin: 0;
@@ -891,4 +891,16 @@
 }
 .chat-drawer__cmd-meta .chat-drawer__row-sub {
   margin-inline-start: 0;
+}
+/* What a command row IS, said once and quietly: a bash script the main
+   agent backgrounded, not a worker with a brief. Faint, lowercase, mono —
+   a tag, not a state. */
+.chat-drawer__kind {
+  flex: 0 0 auto;
+  font-family: var(--mono-font, ui-monospace, monospace);
+  font-size: 0.625rem;
+  color: var(--d-dim);
+  padding: 0 4px;
+  border: 1px solid var(--d-border);
+  border-radius: 4px;
 }

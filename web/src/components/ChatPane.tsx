@@ -5715,8 +5715,6 @@ export const ChatPane = memo(function ChatPane({
       {...(session?.assistant ? { assistant: session.assistant } : {})}
       liveLabel={liveLabel}
       agents={rosterAgents}
-      background={backgroundLive}
-      backgroundInDrawer={!nested}
       onOpenChat={openChat}
       mode={mode}
       stale={staleRunner}

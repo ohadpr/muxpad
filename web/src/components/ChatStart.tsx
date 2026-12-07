@@ -40,34 +40,6 @@ export function SvgFolder({ size = 13 }: { size?: number }) {
  *  speech bubble (you are talking to muxpad's assistant), Agent is a bare
  *  terminal caret (the harness, as it ships). Colour alone would be invisible
  *  to anyone who can't see the hue difference at 12px. */
-/**
- * A SHELL PROMPT — `>_` in a box, the same vocabulary the Agent-mode glyph
- * uses for "the harness as it ships". Deliberately NOT a gear, a spinner or
- * anything that reads as an agent: the whole job of this mark is to say the
- * running thing is a COMMAND.
- */
-export function SvgShellGlyph({ size = 12 }: { size?: number } = {}) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true" fill="none">
-      <rect
-        x="1.4"
-        y="2.6"
-        width="13.2"
-        height="10.8"
-        rx="1.6"
-        stroke="currentColor"
-        strokeWidth="1.3"
-      />
-      <path
-        stroke="currentColor"
-        strokeWidth="1.3"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        d="m4.3 6.1 2 1.9-2 1.9M8.6 10.3h3.1"
-      />
-    </svg>
-  );
-}
 
 /**
  * A SMALL MACHINE, FOR "THIS CHAT IS ON ANOTHER ONE".
@@ -742,8 +714,6 @@ export function SessionBar({
   send,
   liveLabel,
   agents,
-  background = 0,
-  backgroundInDrawer = false,
   onOpenChat,
   mode,
   stale = false,
@@ -759,11 +729,6 @@ export function SessionBar({
   send: (obj: unknown) => void;
   liveLabel: string | null;
   agents: RosterAgent[];
-  /** Background SHELL COMMANDS running right now. Not agents — see the cell. */
-  background?: number;
-  /** This chat has a work drawer, and the drawer carries its background
-   *  commands — so this strip shows none. See the cell. */
-  backgroundInDrawer?: boolean;
   /** Go to a chat — only ever called for a CHILD row (see RosterAgent.chat). */
   onOpenChat?: ((chat: { workspaceSlug: string; tabSlug: string }) => void) | undefined;
   /** The pane's mode, or null when the server hasn't told us — no chip. */
@@ -1014,39 +979,6 @@ export function SessionBar({
               </div>
             </div>
           ) : null}
-        </div>
-      ) : null}
-
-      {/* ── BACKGROUND SHELL COMMANDS — NOT HERE ANY MORE ───────────────────
-          "Why do we have '2 bg commands' inside the composer box?" Because
-          there was nowhere else for it, and the composer is the wrong place:
-          this strip is the one row a phone gives the chat's settings, and a
-          count of processes was fighting `2 agents` for its width while
-          saying almost nothing (a task id, "launcher unknown").
-
-          A command the agent left running is work this chat set in motion,
-          and that has a home — the WORK DRAWER, beside the sub-chats, where
-          each one is a row with its command, its state and its output. The
-          signal moved with it: the drawer's own control spins while a
-          command runs, and opens onto them.
-
-          What is left here is for a chat with no drawer of its own (a
-          sub-chat shown INSIDE its parent's drawer): a plain count, so the
-          fact is not lost there, with nothing to open. */}
-      {background > 0 && !backgroundInDrawer ? (
-        <div className="chat-status-cell">
-          <span
-            className="chat-status-seg -bg"
-            data-testid="chat-status-bg"
-            title={`${background} background shell command${
-              background === 1 ? '' : 's'
-            } still running — a Bash call the agent left running after its turn. Not a sub-agent: no transcript and no report, just output and an exit code. Open this chat on its own to read them.`}
-          >
-            <SvgShellGlyph />
-            <span className="chat-status-seg-label">
-              {background} bg command{background === 1 ? '' : 's'}
-            </span>
-          </span>
         </div>
       ) : null}
 

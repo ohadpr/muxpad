@@ -15,10 +15,10 @@ import { shortAge } from '../lib/short-age';
 import {
   type SubChat,
   artifactsOf,
-  subChatGroups,
   subChatIsOpen,
   subChatLiveWord,
   subChatsOf,
+  workGroups,
 } from '../lib/sub-chats';
 import { useArmed } from '../lib/use-armed';
 import { ChatChip } from './ChatChip';
@@ -236,10 +236,12 @@ export function ChatDrawer({
             onRead={onReadOutput}
           />
         ) : tab === 'subchats' ? (
-          <>
-            <CommandList commands={commands} onOpen={(c) => setOpenCmdKey(c.key)} />
-            <SubChatList subs={subs} onOpen={onOpenChat} quiet={commands.length > 0} />
-          </>
+          <SubChatList
+            subs={subs}
+            onOpen={onOpenChat}
+            commands={commands}
+            onOpenCommand={(c) => setOpenCmdKey(c.key)}
+          />
         ) : (
           <ArtifactList artifacts={artifacts} />
         )}
@@ -270,17 +272,18 @@ export function ChatDrawer({
 function SubChatList({
   subs,
   onOpen,
+  commands = [],
+  onOpenCommand,
   now = Date.now(),
-  quiet = false,
 }: {
   subs: SubChat[];
   onOpen: (s: SubChat) => void;
+  /** Background commands, drawn as rows in the SAME blocks — see workGroups. */
+  commands?: readonly BackgroundCommandRow[];
+  onOpenCommand?: (c: BackgroundCommandRow) => void;
   now?: number;
-  /** Something else is already in the panel — skip the empty-state essay. */
-  quiet?: boolean;
 }) {
-  if (subs.length === 0 && quiet) return null;
-  if (subs.length === 0)
+  if (subs.length === 0 && commands.length === 0)
     return (
       <p className="chat-drawer__empty">
         Nothing yet. Work this chat hands to another agent shows up here — while it runs, and after
@@ -289,23 +292,32 @@ function SubChatList({
     );
   return (
     <>
-      {subChatGroups(subs, now).map((g) => (
+      {workGroups(subs, commands, now).map((g) => (
         <section className="chat-drawer__block" key={g.key} data-block={g.key} data-heat={g.heat}>
           <h3 className="chat-drawer__group">
             <span className="chat-drawer__group-label">{g.label}</span>
             {/* A PILL, not a bare number: "YESTERDAY 10" in a slab face reads
                 as "|0". A count needs to look like a count. */}
-            <span className="chat-drawer__group-count">{g.subs.length}</span>
+            <span className="chat-drawer__group-count">{g.items.length}</span>
             {/* The rule carries the block's tint across the panel, which is
                 what gives the list its horizon lines. */}
             <span className="chat-drawer__group-rule" aria-hidden="true" />
           </h3>
           <ul className="chat-drawer__list">
-            {g.subs.map((s) => {
+            {g.items.map((item) => {
+              if (item.kind === 'command')
+                return (
+                  <CommandRow
+                    key={item.key}
+                    cmd={item.cmd}
+                    onOpen={() => onOpenCommand?.(item.cmd)}
+                  />
+                );
+              const s = item.sub;
               const state = spawnState(s.chat);
               const liveWord = subChatLiveWord(s);
               return (
-                <li key={s.chat.tabId}>
+                <li key={item.key}>
                   <button
                     type="button"
                     className="chat-drawer__row"
@@ -409,24 +421,16 @@ function SubChatList({
 }
 
 /**
- * ── BACKGROUND COMMANDS, BESIDE THE SUB-CHATS ────────────────────────────
+ * ── A BACKGROUND COMMAND IS A ROW LIKE ANY OTHER ─────────────────────────
  *
- * "Why do we have '2 bg commands' inside the composer box?" A command the
- * agent left running is work this chat set in motion, which is what this
- * panel is for — so it is a row here, the same shape as a worker's: what it
- * is, whether it is still going, and a place to read what it printed.
+ * "I only want to see sub-chats as primitives." A Bash call the main model
+ * left running is work this chat set in motion, so it sits in the same
+ * blocks, is counted the same way and opens the same way.
  *
- * NOT A SUB-CHAT, AND IT DOES NOT LOOK LIKE ONE. A different mark (a prompt,
- * not a branch) and a block of its own: a sub-chat is a conversation with a
- * transcript and a report; this is a process with output and an exit code.
- * Merging the two in the reader's head was the expensive confusion the old
- * status-line cell was worded to prevent, and it is still worth preventing.
- *
- * Running ones first and always; finished ones after, capped, newest first —
- * the record is useful, a wall of forty `cat` calls from this morning is not.
+ * MARKED FOR WHAT IT IS, quietly: a prompt glyph instead of the branch, and a
+ * small `bash` tag. It has no transcript, no model and no report — what it has
+ * is a command, a state and output, and opening it shows exactly those.
  */
-const FINISHED_SHOWN = 12;
-
 function commandRowState(r: BackgroundCommandRow): string {
   if (r.state === 'running') return 'working';
   if (r.state === 'gone') return 'done';
@@ -436,68 +440,40 @@ function commandRowState(r: BackgroundCommandRow): string {
   return 'done';
 }
 
-function CommandList({
-  commands,
-  onOpen,
-}: {
-  commands: readonly BackgroundCommandRow[];
-  onOpen: (c: BackgroundCommandRow) => void;
-}) {
-  if (commands.length === 0) return null;
-  const live = commands.filter((c) => c.state === 'running');
-  const shown = [
-    ...live,
-    ...commands.filter((c) => c.state !== 'running').slice(0, FINISHED_SHOWN),
-  ];
+function CommandRow({ cmd, onOpen }: { cmd: BackgroundCommandRow; onOpen: () => void }) {
+  const state = commandRowState(cmd);
   return (
-    <section
-      className="chat-drawer__block chat-drawer__block--commands"
-      data-block={live.length ? 'running' : 'commands'}
-      data-heat={live.length ? 3 : 1}
-      data-testid="drawer-commands"
-    >
-      <h3 className="chat-drawer__group">
-        <span className="chat-drawer__group-label">
-          {live.length ? 'Commands running' : 'Background commands'}
+    <li>
+      <button
+        type="button"
+        className="chat-drawer__row"
+        data-state={state}
+        data-kind="command"
+        data-testid="drawer-command"
+        onClick={onOpen}
+        title={`A shell command the main agent left running in the background${
+          cmd.command ? `:\n${cmd.command}` : ''
+        }`}
+      >
+        <span className="chat-drawer__mark" aria-hidden="true">
+          <SvgPrompt />
         </span>
-        <span className="chat-drawer__group-count">{live.length || shown.length}</span>
-        <span className="chat-drawer__group-rule" aria-hidden="true" />
-      </h3>
-      <ul className="chat-drawer__list">
-        {shown.map((c) => {
-          const state = commandRowState(c);
-          return (
-            <li key={c.key}>
-              <button
-                type="button"
-                className="chat-drawer__row"
-                data-state={state}
-                data-testid="drawer-command"
-                onClick={() => onOpen(c)}
-                title={c.command ?? commandLabel(c)}
-              >
-                <span className="chat-drawer__mark" aria-hidden="true">
-                  <SvgPrompt />
-                </span>
-                <span className="chat-drawer__row-text">
-                  <span className="chat-drawer__row-name" dir="auto">
-                    {commandLabel(c)}
-                  </span>
-                  <span className="chat-drawer__row-live" data-state={state}>
-                    {state === 'working' ? (
-                      <span className="chat-drawer__spin" aria-hidden="true">
-                        <RosterSpinner />
-                      </span>
-                    ) : null}
-                    {commandStateLabel(c)}
-                  </span>
-                </span>
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-    </section>
+        <span className="chat-drawer__row-text">
+          <span className="chat-drawer__row-name" dir="auto">
+            {commandLabel(cmd)}
+          </span>
+          <span className="chat-drawer__kind">bash</span>
+          <span className="chat-drawer__row-live" data-state={state}>
+            {state === 'working' ? (
+              <span className="chat-drawer__spin" aria-hidden="true">
+                <RosterSpinner />
+              </span>
+            ) : null}
+            {commandStateLabel(cmd)}
+          </span>
+        </span>
+      </button>
+    </li>
   );
 }
 

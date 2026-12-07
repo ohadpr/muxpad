@@ -551,6 +551,27 @@ describe('background commands, beside the sub-chats', () => {
     endedAt: Date.now(),
   };
 
+  it('is ONE primitive: a running command sits in the same Running block as a running sub-chat', () => {
+    // "I only want to see sub-chats as primitives." Not a block of its own,
+    // not a panel of its own — the same blocks, the same count.
+    const box = mount({
+      corpus: corpusOf([
+        tab('parent'),
+        tab('worker', { spawned_by: 'parent', done: false, status: 'working' }),
+      ]),
+      commands: [running],
+    });
+    const blocks = box.querySelectorAll('.chat-drawer__block');
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]?.getAttribute('data-block')).toBe('running');
+    expect(blocks[0]?.querySelector('.chat-drawer__group-count')?.textContent).toBe('2');
+    expect(box.querySelectorAll('.chat-drawer__tab')[0]?.textContent).toContain('2');
+    // …and the command row says what it is, quietly.
+    expect(
+      box.querySelector('[data-testid="drawer-command"] .chat-drawer__kind')?.textContent,
+    ).toBe('bash');
+  });
+
   it('is a row with what it is and whether it is running', () => {
     const box = mount({ commands: [running, finished] });
     const rows = box.querySelectorAll('[data-testid="drawer-command"]');

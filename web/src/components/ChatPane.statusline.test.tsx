@@ -482,35 +482,18 @@ describe('only one surface says the word', () => {
 });
 
 /**
- * BACKGROUND SHELL COMMANDS — the one piece of live work the cockpit used to
- * show nothing for.
- *
- * A `Bash` call the agent backgrounded keeps running after the turn that
- * started it ends. Nothing rendered while it ran; a completion notice arrived
- * in the log minutes later, and the reasonable reaction to it was "what is
- * this, and why is it not a sub-agent?".
- *
- * The answer the cell has to give is the WORD. A sub-agent is a conversation
- * with a pane, a transcript and a report; this is a process with an exit code,
- * and a cell saying "1 running" beside a rail that counts sub-agents would
- * merge the two in the reader's head.
+ * THERE IS NO BACKGROUND-COMMAND CELL. "This '2 bg commands' meaningless
+ * thing" — background commands are rows in the work drawer beside the
+ * sub-chats, and the strip says nothing about them at all.
  */
-describe('the background-command cell', () => {
-  let host: HTMLElement | null = null;
-  let root: ReturnType<typeof createRoot> | null = null;
-  afterEach(() => {
-    act(() => root?.unmount());
-    host?.remove();
-    host = null;
-    root = null;
-  });
-
-  function bar(props: Partial<Parameters<typeof SessionBar>[0]>) {
-    host = document.createElement('div');
+describe('the background-command cell is gone', () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  it('renders nothing that counts commands, and the CSS keeps no rule for it', () => {
+    const host = document.createElement('div');
     document.body.appendChild(host);
-    root = createRoot(host);
+    const root = createRoot(host);
     act(() => {
-      root?.render(
+      root.render(
         <SessionBar
           paneId="p1"
           folder={null}
@@ -519,69 +502,18 @@ describe('the background-command cell', () => {
           liveLabel={null}
           agents={[]}
           mode="agent"
-          {...props}
         />,
       );
     });
-    return host;
-  }
-  const cell = (box: HTMLElement) => box.querySelector('[data-testid="chat-status-bg"]');
-
-  it('renders nothing when no command is running — the common case', () => {
-    expect(cell(bar({}))).toBeNull();
-    expect(cell(bar({ background: 0 }))).toBeNull();
-  });
-
-  it('names the thing — a bg COMMAND, never an agent, never a bare number', () => {
-    const text = cell(bar({ background: 1 }))?.textContent ?? '';
-    expect(text).toBe('1 bg command');
-    expect(text.toLowerCase()).not.toContain('agent');
-  });
-
-  it('counts, and pluralises', () => {
-    expect(cell(bar({ background: 3 }))?.textContent).toBe('3 bg commands');
-  });
-
-  it('spells out in the tooltip what it is and what it is NOT', () => {
-    // The cell has two words; the hover is where the distinction can live.
-    const title = cell(bar({ background: 2 }))?.getAttribute('title') ?? '';
-    expect(title).toContain('Bash');
-    expect(title.toLowerCase()).toContain('not a sub-agent');
-    expect(title).toContain('exit code');
-  });
-
-  it('steps aside when the chat has a work drawer — the drawer carries them', () => {
-    // "Why do we have '2 bg commands' inside the composer box?" It moved: a
-    // chat with a drawer lists each command there, with its output, and the
-    // drawer's control spins while one runs.
-    expect(cell(bar({ background: 2, backgroundInDrawer: true }))).toBeNull();
-  });
-
-  it('in a chat with no drawer of its own, is a plain count — nothing to open', () => {
-    // A sub-chat mounted inside its parent's drawer has no drawer to send the
-    // reader to. The count stays so the fact is not lost; the popover that
-    // could only say "task id · launcher unknown" is gone.
-    const c = cell(bar({ background: 2 })) as HTMLElement;
-    expect(c.tagName).toBe('SPAN');
-    expect(c.getAttribute('aria-haspopup')).toBeNull();
-  });
-
-  it('does not animate — a composer strip that pulses for minutes is worse', () => {
-    const css = readFileSync(join(import.meta.dirname, 'ChatPane.css'), 'utf8');
-    const rule = /\.chat-status-seg\.-bg\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
-    expect(rule).not.toContain('animation');
-    // IT IS NOW THE CELL THAT GIVES WAY, and deliberately: this strip gets
-    // ~320px for four cells, and it used to hold 180px at `flex-shrink: 0`
-    // while `Chat` rendered as `(` and `rebase` as `r(`. A count can
-    // ellipsize — its icon still says what it is — but a control nobody can
-    // read or aim at is not a control.
-    expect(rule).toContain('flex: 0 1 auto');
-  });
-
-  it('coexists with the other cells rather than replacing them', () => {
-    const box = bar({ background: 1, mode: 'chat', liveLabel: liveStatusLabel({ chats: 2 }) });
-    expect(cell(box)).not.toBeNull();
-    expect(box.querySelector('.chat-status-seg.-mode')).not.toBeNull();
+    expect(host.querySelector('[data-testid="chat-status-bg"]')).toBeNull();
+    expect(host.textContent ?? '').not.toMatch(/bg command/);
+    act(() => root.unmount());
+    host.remove();
+    const flat = readFileSync(join(import.meta.dirname, 'ChatPane.css'), 'utf8').replace(
+      /\/\*[\s\S]*?\*\//g,
+      '',
+    );
+    expect(flat).not.toMatch(/\.chat-status-seg\.-bg/);
   });
 });
 

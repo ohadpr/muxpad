@@ -1,8 +1,16 @@
 import type { ChatAction } from '@muxpad/shared';
 import { describe, expect, it } from 'vitest';
+import type { BackgroundCommandRow } from './background-commands';
 import type { MentionChat } from './chat-mention';
 import type { SubChat } from './sub-chats';
-import { artifactsOf, subChatIsOpen, subChatLiveWord, subChatsOf } from './sub-chats';
+import {
+  FINISHED_COMMANDS_SHOWN,
+  artifactsOf,
+  subChatIsOpen,
+  subChatLiveWord,
+  subChatsOf,
+  workGroups,
+} from './sub-chats';
 
 /**
  * THE DRAWER'S TWO LISTS, as rules rather than as a rendered panel.
@@ -234,5 +242,43 @@ describe('a worker that stopped to ask you something is not "working"', () => {
     const crashed = sub({ done: true, report: { state: 'crashed' } as MentionChat['report'] });
     expect(subChatLiveWord(crashed)).toBeNull();
     expect(subChatIsOpen(crashed)).toBe(false);
+  });
+});
+
+describe('workGroups — one list, two models', () => {
+  const NOW_ = new Date(2026, 11, 7, 15, 0, 0).getTime();
+  const cmd = (key: string, over: Partial<BackgroundCommandRow> = {}): BackgroundCommandRow => ({
+    key,
+    taskId: key,
+    state: 'running',
+    ...over,
+  });
+
+  it('puts running commands in Running and finished ones by when they ended', () => {
+    const g = workGroups(
+      [],
+      [
+        cmd('live', { startedAt: NOW_ - 1000 }),
+        cmd('done-today', { state: 'ended', status: 'completed', endedAt: NOW_ - 60_000 }),
+        cmd('done-old', { state: 'ended', status: 'completed', endedAt: NOW_ - 5 * 86_400_000 }),
+      ],
+      NOW_,
+    );
+    expect(g.map((x) => [x.key, x.items.map((i) => i.key)])).toEqual([
+      ['running', ['b:live']],
+      ['today', ['b:done-today']],
+      ['earlier', ['b:done-old']],
+    ]);
+  });
+
+  it('never caps RUNNING commands, and caps the finished record', () => {
+    const many = Array.from({ length: 30 }, (_, i) =>
+      cmd(`f${i}`, { state: 'gone', startedAt: NOW_ - i * 1000 }),
+    );
+    const live = Array.from({ length: 15 }, (_, i) => cmd(`r${i}`));
+    const g = workGroups([], [...live, ...many], NOW_);
+    const count = (k: string) => g.find((x) => x.key === k)?.items.length ?? 0;
+    expect(count('running')).toBe(15);
+    expect(count('today')).toBe(FINISHED_COMMANDS_SHOWN);
   });
 });
