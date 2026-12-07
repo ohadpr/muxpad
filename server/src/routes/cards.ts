@@ -8,7 +8,6 @@ import type Database from 'better-sqlite3';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AgentBridge } from '../agent-bridge.js';
-import { agentPaneForTab } from '../browser/ResumeAfterHandback.js';
 import type { EventBus } from '../events.js';
 import { TabCardStore } from '../store/TabCardStore.js';
 import { TabStore } from '../store/TabStore.js';
@@ -125,6 +124,28 @@ export type ToldResult = { ok: true; queued: boolean } | { ok: false; reason: st
  * what `agent send` is for), and clearing litter from a chat you finished with
  * must not wake it up to discuss the litter.
  */
+/**
+ * The pane carrying a chat's agent: the newest pane in the tab with an
+ * `agent_sessions` row, which is what makes a pane a chat rather than a
+ * terminal.
+ *
+ * NOT `agentPaneForTab` (browser/ResumeAfterHandback), which this first used
+ * and which answered "no agent" for every real chat: it selects
+ * `panes.kind = 'agent'`, and no production pane has that kind — measured on
+ * the live database, 2,688 panes, every one `shell` or `url`, 2,658 of them
+ * with an agent session. Its tests insert `kind='agent'` rows by hand, so
+ * they pass. Found by driving this page against a real instance.
+ */
+export function chatAgentPane(db: Database.Database, tabId: string): string | null {
+  const row = db
+    .prepare(
+      `SELECT p.id FROM panes p JOIN agent_sessions s ON s.pane_id = p.id
+        WHERE p.tab_id = ? ORDER BY p.created_at DESC LIMIT 1`,
+    )
+    .get(tabId) as { id: string } | undefined;
+  return row?.id ?? null;
+}
+
 function tellChat(
   deps: { db: Database.Database; agentBridge?: Pick<AgentBridge, 'send'> | undefined },
   retired: boolean,
@@ -132,7 +153,7 @@ function tellChat(
   text: string,
 ): ToldResult {
   if (retired) return { ok: false, reason: 'that chat is finished, so nobody was told' };
-  const pane = agentPaneForTab(deps.db, tabId);
+  const pane = chatAgentPane(deps.db, tabId);
   if (!pane) return { ok: false, reason: 'that chat has no agent to tell' };
   if (!deps.agentBridge) return { ok: false, reason: 'agent relay unavailable' };
   return deps.agentBridge.send(pane, text);

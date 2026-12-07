@@ -26,10 +26,17 @@ const tab = (id: string, retiredAt: number | null = null) =>
     )
     .run(id, `s-${id}`, id, retiredAt);
 
-const agentPane = (id: string, tabId: string) =>
-  db
-    .prepare(`INSERT INTO panes (id, tab_id, kind, cwd, created_at) VALUES (?, ?, 'agent', '/', 0)`)
-    .run(id, tabId);
+// A chat pane AS PRODUCTION MAKES IT: kind `shell`, with an agent session.
+// A hand-written `kind='agent'` row is what let a resolver that never matches
+// a real chat pass its tests (see chatAgentPane).
+const agentPane = (id: string, tabId: string) => {
+  db.prepare(
+    `INSERT INTO panes (id, tab_id, kind, cwd, created_at) VALUES (?, ?, 'shell', '/', 0)`,
+  ).run(id, tabId);
+  db.prepare(
+    'INSERT INTO agent_sessions (id, pane_id, created_at, updated_at) VALUES (?, ?, 0, 0)',
+  ).run(`s-${id}`, id);
+};
 
 const card = (tabId: string, name: string, at = 0) =>
   new TabCardStore(db).set({ tabId, name, content: 'x', at });
@@ -65,6 +72,19 @@ beforeEach(() => {
   app.route('/api/cards', allCardsRoutes({ db }));
   tab('t1');
   agentPane('p1', 't1');
+});
+
+describe('which pane hears it', () => {
+  it('a terminal in the same tab is never told — only a pane with an agent session', async () => {
+    tab('t3');
+    db.prepare(
+      `INSERT INTO panes (id, tab_id, kind, cwd, created_at) VALUES ('sh', 't3', 'shell', '/', 0)`,
+    ).run();
+    card('t3', 'm');
+    const res = await post('/api/tabs/t3/cards/m/dismiss');
+    expect(await res.json()).toMatchObject({ removed: true, told: { ok: false } });
+    expect(sent).toHaveLength(0);
+  });
 });
 
 describe('POST …/cards/:name/dismiss', () => {
