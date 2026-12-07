@@ -227,12 +227,16 @@ for (const [label, opts] of [
     );
     assert.equal(f.calls.length, 0);
   });
-test('timed broad grant crosses all five actions and destinations but never sweeps queued requests', async () => {
+test('timed broad grant crosses all five actions and destinations, and sweeps what was queued', async () => {
+  // It used to assert `queued` stayed pending. That was the bug, not the
+  // contract: the grant was consulted once per request at mint time, so an
+  // agent that fired several Slack calls in a turn got a dialog for each one
+  // no matter how broad the permission just granted. See Broker.sweepPending.
   const f = fixture(),
     r = await f.request(),
     queued = await f.request('slack.read', { ref: 'C999' });
   assert.equal((await f.approve(r, '10m')).state, 'complete');
-  assert.equal(f.broker.get(queued.id).state, 'pending');
+  assert.equal(f.broker.get(queued.id).state, 'complete');
   for (const [a, p] of [
     ['slack.channels', {}],
     ['slack.read', { ref: 'C456' }],
@@ -241,7 +245,8 @@ test('timed broad grant crosses all five actions and destinations but never swee
     ['slack.post', { ref: 'C555', text: 'second' }],
   ])
     assert.equal((await f.request(a, p)).state, 'complete');
-  assert.equal(f.calls.length, 6);
+  // Six, plus the one that was queued when the grant arrived.
+  assert.equal(f.calls.length, 7);
   f.config.teamID = 'OTHER';
   assert.equal((await f.request()).state, 'pending');
   await assert.rejects(f.request('slack.future', {}));

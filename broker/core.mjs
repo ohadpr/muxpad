@@ -465,39 +465,7 @@ export class Broker {
      * capability that declares `timedReadOnly` has no standing permission for
      * anything outside its read set, whatever a grant says it covers.
      */
-    const spendable = (g) => {
-      const cap = this.capabilityOfRequest(request);
-      // ── A READ-SCOPED GRANT NEVER AUTHORISES A WRITE ──────────────────
-      //
-      // This used to read `cap.timedReadOnly && …`, which made it dead the
-      // moment msgvault stopped being read-only for durations (the owner's
-      // call: drafts ride the blanket approval, because nothing here can
-      // send). The property worth keeping is not about the capability at
-      // all — it is about THIS grant: whatever its action list says, a grant
-      // somebody approved for READING must not dispatch a write.
-      //
-      // Stated about the scope the owner actually agreed to, so it survives
-      // the `timedGrants` switch, a wider capability, and an action list
-      // that is one edit away from being wrong in the silent direction.
-      // Read the grant's OWN permissionScope out of its scope JSON
-      // ({teamID, origin, permissionScope}). Comparing `g.scope` to a bare
-      // `cap.readScope` never matched — different shapes — and the guard was
-      // dead; comparing it to `grantScope(a read)` matched everything,
-      // because that function keys on the capability and not on the action.
-      // The field is the only thing that actually says what was agreed to.
-      let agreed = null;
-      try {
-        agreed = JSON.parse(g.scope)?.permissionScope ?? null;
-      } catch {
-        agreed = null;
-      }
-      if (agreed === cap.readScope && !cap.readActions.includes(request.action)) return false;
-      return (
-        g.teamID === request.teamID &&
-        g.actions.includes(request.action) &&
-        equal(g.scope, this.grantScope(request))
-      );
-    };
+    const spendable = (g) => this.grantCovers(g, request);
     const grant = timedOriginTrusted(origin, originVerified)
       ? this.activeGrants().find(spendable)
       : undefined;
@@ -694,6 +662,106 @@ export class Broker {
   capabilityOfRequest(r) {
     return capabilityOf(r.action) ?? CAPABILITIES.slack;
   }
+  /**
+   * Does THIS grant authorise THIS request? Extracted from `create`, where it
+   * was a closure, so that {@link sweepPending} can ask the identical
+   * question — a sweep with its own near-copy of this rule is a second
+   * authorisation path, and the one that drifts is the one that says yes.
+   */
+  grantCovers(g, request) {
+    const cap = this.capabilityOfRequest(request);
+    // ── A READ-SCOPED GRANT NEVER AUTHORISES A WRITE ──────────────────
+    //
+    // This used to read `cap.timedReadOnly && …`, which made it dead the
+    // moment msgvault stopped being read-only for durations (the owner's
+    // call: drafts ride the blanket approval, because nothing here can
+    // send). The property worth keeping is not about the capability at
+    // all — it is about THIS grant: whatever its action list says, a grant
+    // somebody approved for READING must not dispatch a write.
+    //
+    // Stated about the scope the owner actually agreed to, so it survives
+    // the `timedGrants` switch, a wider capability, and an action list
+    // that is one edit away from being wrong in the silent direction.
+    // Read the grant's OWN permissionScope out of its scope JSON
+    // ({teamID, origin, permissionScope}). Comparing `g.scope` to a bare
+    // `cap.readScope` never matched — different shapes — and the guard was
+    // dead; comparing it to `grantScope(a read)` matched everything,
+    // because that function keys on the capability and not on the action.
+    // The field is the only thing that actually says what was agreed to.
+    let agreed = null;
+    try {
+      agreed = JSON.parse(g.scope)?.permissionScope ?? null;
+    } catch {
+      agreed = null;
+    }
+    if (agreed === cap.readScope && !cap.readActions.includes(request.action)) return false;
+    return (
+      g.teamID === request.teamID &&
+      g.actions.includes(request.action) &&
+      equal(g.scope, this.grantScope(request))
+    );
+  }
+
+  /**
+   * ── THE REQUESTS THAT WERE ALREADY WAITING WHEN THE GRANT ARRIVED ──────
+   *
+   * A grant is consulted in `create`, ONCE, as the request is minted. Nothing
+   * looked at it again — so a request that existed a moment before the grant
+   * did kept its dialog for ever, and the grant it is covered by sat there
+   * unused.
+   *
+   * That is not an edge case, it is the common one: an agent fires several
+   * Slack calls in a turn, each mints a request, none of them finds a grant.
+   * The owner approves the first with "until I revoke it" and the rest are
+   * STILL pending, each demanding its own approval. Reported as, simply, "why
+   * does it keep asking me?" — with the grant already on screen saying all
+   * agents could do this until revoked.
+   *
+   * Dispatching them is what the grant already means: each would have gone
+   * through without a dialog had it arrived a second later, and the rule
+   * applied is the same `grantCovers` the mint path uses. The ORIGIN test
+   * lives in there too, so a pending request from a machine that never proved
+   * it asked is not swept in on a grant another machine earned.
+   *
+   * Failures are contained per request: one that cannot be dispatched must
+   * not stop the next being swept, and must not take the approval that minted
+   * the grant down with it.
+   */
+  async sweepPending(grant) {
+    const waiting = [...this.requests.values()].filter(
+      (r) =>
+        r.state === 'pending' &&
+        r.expires > this.now() &&
+        !(inlineMode(this.config) && r.elapsedExpires <= this.elapsed()) &&
+        timedOriginTrusted(r.origin, r.originVerified) &&
+        this.grantCovers(grant, r),
+    );
+    for (const r of waiting) {
+      // Re-check per request: the grant can be revoked, or expire, while an
+      // earlier one in this loop is still executing.
+      if (!this.activeGrants().some((g) => g.id === grant.id)) return;
+      if (r.state !== 'pending' || r.expires <= this.now()) continue;
+      // Consume before the await, exactly as the mint path does, so a human
+      // decision arriving now cannot race this automatic dispatch.
+      r.state = 'verifying';
+      try {
+        this.recordAuthorization({
+          id: r.id,
+          hash: this.fingerprint(r),
+          decision: 'approve',
+          at: this.now(),
+          mode: 'timed-grant',
+          grantID: grant.id,
+        });
+        r.grantID = grant.id;
+        await this.execute(r);
+      } catch {
+        r.state = 'failed';
+        r.error = 'Authorization could not be recorded; nothing sent';
+      }
+    }
+  }
+
   grantScope(request) {
     // Versioned explicit action scope; never authorizes future Slack APIs.
     //
@@ -905,6 +973,10 @@ export class Broker {
               if (g.scope === grant.scope && g.owner === grant.owner) this.grants.delete(g.id);
             this.grants.set(grant.id, Object.freeze(grant));
             r.grantID = grant.id;
+            // AND THE ONES ALREADY WAITING. See sweepPending: without this a
+            // request minted a moment before the grant keeps its dialog for
+            // ever, which is what "why does it keep asking me?" was.
+            await this.sweepPending(grant);
           } else
             r.grantWarning =
               'Action completed; no timed permission was created because the session, permission state, expiry or grant limit changed';
