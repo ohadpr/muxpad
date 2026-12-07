@@ -43,6 +43,75 @@ describe('tabs routes', () => {
       body: JSON.stringify({ workspace_id: workspaceId, ...body }),
     });
 
+  /**
+   * ADOPTION — the HTTP half of `muxpad agent adopt`.
+   *
+   * One PATCH moves a chat into another chat's work drawer, turns its
+   * reporting off and pins it, because those three are one act: adopting a
+   * STANDING worker without the other two is the configuration that breaks —
+   * it floods the parent at every turn and is then retired out from under
+   * whatever is routing to it.
+   */
+  describe('moving a chat into another chat', () => {
+    const patch = (id: string, body: object) =>
+      test.app.request(`/api/tabs/${id}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    const newTab = async (name: string) => {
+      const res = await postTab({ name });
+      return ((await res.json()) as { id: string }).id;
+    };
+
+    it('adopts, silences and pins in one request', async () => {
+      const parent = await newTab('Kalshi');
+      const child = await newTab('alert triage');
+      const res = await patch(child, {
+        spawned_by: parent,
+        spawn_deliver: 'none',
+        pinned: true,
+      });
+      expect(res.status).toBe(200);
+      const tabs = new TabStore(db);
+      expect(tabs.getById(child)?.spawned_by).toBe(parent);
+      expect(tabs.spawnDeliver(child)).toBe('none');
+      expect(tabs.getById(child)?.pinned).toBe(true);
+    });
+
+    it('refuses a cycle and writes NOTHING when it does', async () => {
+      const a = await newTab('A');
+      const b = await newTab('B');
+      await patch(b, { spawned_by: a });
+      // Making A a child of B would leave neither with a top-level row. The
+      // name in the same request must not survive the refusal.
+      const res = await patch(a, { spawned_by: b, name: 'renamed anyway' });
+      expect(res.status).toBe(409);
+      const tabs = new TabStore(db);
+      expect(tabs.getById(a)?.spawned_by).toBeUndefined();
+      expect(tabs.getById(a)?.name).toBe('A');
+    });
+
+    it('refuses to adopt itself, and a parent that does not exist', async () => {
+      const a = await newTab('A');
+      expect((await patch(a, { spawned_by: a })).status).toBe(409);
+      expect((await patch(a, { spawned_by: '01NOPE' })).status).toBe(404);
+    });
+
+    it('promotes a sub-chat back to the rail with null', async () => {
+      const parent = await newTab('Kalshi');
+      const child = await newTab('triage');
+      await patch(child, { spawned_by: parent });
+      expect((await patch(child, { spawned_by: null })).status).toBe(200);
+      expect(new TabStore(db).getById(child)?.spawned_by).toBeUndefined();
+    });
+
+    it('rejects a delivery mode it has never heard of', async () => {
+      const a = await newTab('A');
+      expect((await patch(a, { spawn_deliver: 'nonce' })).status).toBe(400);
+    });
+  });
+
   it('creates a tab', async () => {
     const res = await postTab({ name: 'Dev' });
     expect(res.status).toBe(201);

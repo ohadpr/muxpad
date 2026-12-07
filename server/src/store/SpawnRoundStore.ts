@@ -539,7 +539,17 @@ export class SpawnRoundStore {
       .prepare(
         `UPDATE spawn_rounds SET delivered_at = NULL, abandoned_at = NULL
           WHERE abandoned_at IS NOT NULL
-            AND tab_id IN (SELECT id FROM tabs WHERE spawned_by = ?)`,
+            AND tab_id IN (
+              SELECT id FROM tabs
+               WHERE spawned_by = ?
+                 -- EXCEPT A WORKER WHOSE DELIVERY IS OFF. Its rounds are
+                 -- abandoned BY DESIGN, once each, as they land — not because
+                 -- there was nobody to tell. Re-queueing them would hand a
+                 -- revived parent every report --deliver=none exists to
+                 -- suppress, in one go: for the standing triage agent that
+                 -- asked for the mode, a day of "ignored X" at once.
+                 AND COALESCE(spawn_deliver, '') != 'none'
+            )`,
       )
       .run(parentTabId).changes;
   }

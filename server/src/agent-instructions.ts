@@ -962,12 +962,37 @@ while it runs, and the chip when it reports.
 
     muxpad agent new "…"                    # instant: tell me as each one finishes
     muxpad agent new --deliver=batch "…"    # hold this one until its siblings are done
+    muxpad agent new --deliver=none "…"     # a STANDING worker: never report to me
 
 Batching turns a twenty-way fan-out into ONE message instead of twenty turns,
 which is what you want for a SURVEY — twenty independent answers that want
 reading together. It is wrong for a PIPELINE: a worker that finished in thirty
 seconds would wait behind the slowest one while you sit with nothing to do and
 work you could already act on is finished.
+
+\`none\` is neither, and it is for a different kind of worker: one that RUNS FOR
+EVER and decides for itself what is worth passing on. A triage agent taking a
+hundred alerts a day does not have a hundred results for you — it has two, and
+it will send them itself with \`muxpad agent send\`. Without this it reports at
+the end of every turn, and the parent's context is gone by lunchtime. Its turns
+still happen, its transcript still holds them, and you can still read it from
+the drawer or through \`@\`; nothing wakes you.
+
+Pair it with \`--pin\`: a sub-chat is a worker, so the retirement sweep retires
+one whose work has settled, and a pin is the universal override. Delivery off
+without the pin is a standing agent that stops running; the pin without
+delivery off is the flood.
+
+**A CHAT THAT ALREADY EXISTS CAN BE MOVED INTO A DRAWER.**
+
+    muxpad agent adopt <paneId> --into=<paneId> --deliver=none --pin
+    muxpad agent adopt <paneId> --detach        # back out to a top-level chat
+
+It keeps its id, its panes AND THEIR PANE IDS, its transcript and its session —
+the rail and the drawer are both derived from one column. That is the point:
+anything addressing the pane from outside muxpad (a watcher that wrote the pane
+id to a file) keeps working across the move, which re-creating the chat as a
+sub-chat would have broken.
 
 Only you know which shape the job is. Waiting is therefore the thing you ASK
 for: if you do not think about it, you get told as soon as there is something

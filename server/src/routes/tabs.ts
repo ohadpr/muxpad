@@ -127,7 +127,9 @@ export function tabsRoutes(deps: {
         // one message instead of N turns. Only the caller knows which shape
         // the job is, so only the caller can say — and waiting is the thing
         // it asks for rather than the thing it gets by not thinking.
-        deliver: z.enum(['batch', 'instant']).optional(),
+        // `none` is a STANDING worker: it reports nothing to its parent ever.
+        // See TabStore.setSpawnDeliver for the case that asked for it.
+        deliver: z.enum(['batch', 'instant', 'none']).optional(),
         // Agent mode for an 'agent' bootstrap (Chat / Agent). Omitted →
         // DEFAULT_AGENT_MODE (Chat), applied in bootstrapTab so every door
         // into "make me an agent tab" agrees. Rides the pane row AND the
@@ -290,7 +292,7 @@ export function tabsRoutes(deps: {
     // Written AFTER the bootstrap rather than threaded through it: this is a
     // fact about how the worker's RESULT is joined, which nothing in
     // provisioning a pane needs to know. `setSpawnDeliver` ignores anything
-    // but the two values, so a request cannot invent a third delivery mode
+    // but the three values, so a request cannot invent a fourth delivery mode
     // that the barrier would then fall through on.
     if (body.deliver) tabs.setSpawnDeliver(created.tab.id, body.deliver);
     // caller no longer decides it: a spawn is told where it landed. The CLI
@@ -763,6 +765,20 @@ export function tabsRoutes(deps: {
         // has not heard of would make a new theme unselectable until both
         // sides ship. The client resolves an unknown value to its default.
         theme: z.string().max(64).nullable().optional(),
+        // ── RE-PARENT, KEEPING THE PANE IDS ───────────────────────────────
+        //
+        // The rail and the work drawer are derived from `spawned_by` alone, so
+        // this one column is what moves a top-level chat into another chat's
+        // drawer — and the panes, with their ids, come along untouched. That
+        // matters to anything addressing the pane from outside: the case this
+        // was built for routes watcher alerts to a pane id written in a file,
+        // and re-creating the chat to get it into a drawer would have broken
+        // that. `null` promotes it back to a top-level row.
+        spawned_by: z.string().nullable().optional(),
+        // How this chat's turns report to its parent, for a chat that already
+        // exists — `deliver` on the create route is the same setting at spawn
+        // time. A standing worker wants `none`.
+        spawn_deliver: z.enum(['batch', 'instant', 'none']).optional(),
       })
       // safeParse, not parse: a malformed body is the caller's fault (400),
       // not a 500 from an uncaught ZodError escaping the handler.
@@ -798,7 +814,23 @@ export function tabsRoutes(deps: {
     // once up front, and both writes now commit or roll back together.
     if (!tabs.getById(id))
       return c.json({ error: { code: 'not_found', message: 'tab not found' } }, 404);
-    const { pinned, ...rowPatch } = body;
+    const { pinned, spawned_by: newParent, spawn_deliver: deliver, ...rowPatch } = body;
+    // ── REFUSED BEFORE ANYTHING IS WRITTEN ──────────────────────────────────
+    // A chat that is its own ancestor has no top-level row to draw it under,
+    // and the retirement sweep walks the same pointer. Checked out here rather
+    // than inside the transaction so the answer is a 409 with a reason, like
+    // the duplicate-slug case below.
+    if (newParent !== undefined && newParent !== null) {
+      if (newParent === id)
+        return c.json({ error: { code: 'conflict', message: 'a chat cannot adopt itself' } }, 409);
+      if (!tabs.getById(newParent))
+        return c.json({ error: { code: 'not_found', message: 'parent chat not found' } }, 404);
+      if (tabs.wouldCycle(id, newParent))
+        return c.json(
+          { error: { code: 'conflict', message: 'that would make the chat its own ancestor' } },
+          409,
+        );
+    }
     let updated: Tab;
     try {
       updated = deps.db.transaction((): Tab => {
@@ -827,6 +859,12 @@ export function tabsRoutes(deps: {
         // `tabs.update` runs after this and would write the empty string back,
         // so the release happens below it, outside this block.
         if (rowPatch.icon) tabs.setIconSticky(id);
+        // Inside the transaction with the pin, because the two are one act for
+        // the caller that uses them: adopting a STANDING worker into a drawer
+        // without pinning it leaves it to the retirement sweep, and pinning it
+        // without turning delivery off floods the parent it just moved under.
+        if (newParent !== undefined) tabs.setSpawnedBy(id, newParent);
+        if (deliver !== undefined) tabs.setSpawnDeliver(id, deliver);
         if (pinned !== undefined) {
           tabs.setPinned(id, pinned);
           // Newly pinned tabs land at the END of the pinned block: appending is

@@ -278,4 +278,58 @@ describe('TabStore', () => {
     expect('spawn_report_at' in row).toBe(false);
     expect('spawn_report_state' in row).toBe(false);
   });
+
+  /**
+   * RE-PARENTING AND A DELIVERY MODE OF `none` — a chat moved into another
+   * chat's work drawer, keeping its id, and running there without reporting.
+   */
+  describe('adopting a chat into another chat', () => {
+    const tab = (name: string) => store.create({ name, layout: 'p', workspace_id: workspaceId }).id;
+
+    it('moves it under a new parent without touching anything else', () => {
+      const parent = tab('Kalshi');
+      const child = tab('alert triage');
+      const before = store.getById(child);
+      store.setSpawnedBy(child, parent);
+      const after = store.getById(child);
+      expect(after?.spawned_by).toBe(parent);
+      // The ID IS THE CONTRACT: a watcher outside muxpad routes to the pane by
+      // an id written in a file, so re-creating the chat was never an option.
+      expect(after?.id).toBe(before?.id);
+      expect(after?.slug).toBe(before?.slug);
+      expect(after?.name).toBe(before?.name);
+    });
+
+    it('promotes it back to a top-level chat with null', () => {
+      const parent = tab('Kalshi');
+      const child = tab('alert triage');
+      store.setSpawnedBy(child, parent);
+      store.setSpawnedBy(child, null);
+      expect(store.getById(child)?.spawned_by).toBeUndefined();
+    });
+
+    it('refuses a loop before it is written — directly, and at a distance', () => {
+      const a = tab('A');
+      const b = tab('B');
+      const c = tab('C');
+      store.setSpawnedBy(b, a);
+      store.setSpawnedBy(c, b);
+      // A chat cannot be its own parent, nor its grandchild's child: either
+      // leaves it with no top-level row for the rail to draw it under.
+      expect(store.wouldCycle(a, a)).toBe(true);
+      expect(store.wouldCycle(a, c)).toBe(true);
+      // …and the legitimate move is still allowed.
+      expect(store.wouldCycle(c, a)).toBe(false);
+    });
+
+    it('stores none, and still drops a mode it has never heard of', () => {
+      const t = tab('triage');
+      expect(store.spawnDeliver(t)).toBe('instant');
+      store.setSpawnDeliver(t, 'none');
+      expect(store.spawnDeliver(t)).toBe('none');
+      // A typo at the CLI must not invent a mode the barrier falls through on.
+      store.setSpawnDeliver(t, 'nonce');
+      expect(store.spawnDeliver(t)).toBe('none');
+    });
+  });
 });

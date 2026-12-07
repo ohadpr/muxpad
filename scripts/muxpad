@@ -3752,7 +3752,7 @@ cmd_agent_new() {
   parse_flags workspace cwd name model mode backend deliver -- ${_argv+"${_argv[@]}"}
   local message="${POSITIONAL[0]:-}"
   if [ -z "$message" ]; then
-    echo 'usage: muxpad agent new [--workspace=<id>] [--cwd=<dir>] [--name=<tab name>] [--model=<model>] [--mode=chat|agent] [--backend=claude|codex|cursor|antigravity|pick] [--deliver=batch|instant] [--detached] [--new] [--force] "first message"' >&2
+    echo 'usage: muxpad agent new [--workspace=<id>] [--cwd=<dir>] [--name=<tab name>] [--model=<model>] [--mode=chat|agent] [--backend=claude|codex|cursor|antigravity|pick] [--deliver=batch|instant|none] [--detached] [--new] [--force] "first message"' >&2
     exit 1
   fi
   # Agent mode (see agent-modes.ts): 'chat' overlays muxpad's terse, decisive
@@ -3780,10 +3780,17 @@ cmd_agent_new() {
   # Waiting is the thing you ask for, not the thing you get by forgetting:
   # the cost of forgetting is then a few extra turns, rather than a finished
   # result nobody sees until the slowest sibling lands.
+  #
+  # `none` is neither: this worker never reports to its parent at all. It is
+  # for a STANDING agent — one that runs for ever and decides for itself what
+  # is worth passing on — where a report at the end of every turn is not a
+  # result but noise, and a hundred of them a day is the context of the parent
+  # gone. The report is still written and still in the transcript; nothing
+  # wakes the parent with it.
   if [ -n "${FLAG_deliver:-}" ]; then
     case "$FLAG_deliver" in
-      batch|instant) ;;
-      *) echo "muxpad: --deliver must be 'batch' or 'instant' (got '$FLAG_deliver')" >&2; exit 1 ;;
+      batch|instant|none) ;;
+      *) echo "muxpad: --deliver must be 'batch', 'instant' or 'none' (got '$FLAG_deliver')" >&2; exit 1 ;;
     esac
   fi
   # Which harness the worker runs. POST /api/tabs has always accepted this; the
@@ -4314,7 +4321,13 @@ cmd_agent_stop() {
 # to type the BARE `muxpad agent` (see the guard below for what that used to do).
 agent_subcommand_usage() {
   case "$1" in
-    new) echo 'usage: muxpad agent new [--workspace=<id>] [--cwd=<dir>] [--name=<tab name>] [--model=<model>] [--mode=chat|agent] [--backend=claude|codex|cursor|antigravity|pick] [--deliver=batch|instant] [--detached] [--new] [--force] "first message"' ;;
+    new) echo 'usage: muxpad agent new [--workspace=<id>] [--cwd=<dir>] [--name=<tab name>] [--model=<model>] [--mode=chat|agent] [--backend=claude|codex|cursor|antigravity|pick] [--deliver=batch|instant|none] [--detached] [--new] [--force] "first message"' ;;
+    adopt) echo 'usage: muxpad agent adopt <paneId|tabId> --into=<paneId|tabId> [--deliver=none|instant|batch] [--pin]
+       muxpad agent adopt <paneId|tabId> --detach   — back out to a top-level chat
+
+  Moves an existing chat into another chat'"'"'s work drawer, keeping its id,
+  its panes and their pane ids. For a STANDING worker pass --deliver=none --pin:
+  without them it floods the parent at every turn and is eventually retired.' ;;
     list) echo 'usage: muxpad agent list' ;;
     fork) echo 'usage: muxpad agent fork [<paneId>] [--at=<message id>] [--name=<tab name>]   (defaults to this chat)' ;;
     rebase) echo 'usage: muxpad agent rebase [<paneId>] [--mode=chat|agent]   — same chat, fresh context, current instructions' ;;
@@ -4324,6 +4337,106 @@ agent_subcommand_usage() {
     transcript) echo 'usage: muxpad agent transcript <paneId> [--tail=N]' ;;
     wait) echo 'usage: muxpad agent wait <paneId> [--timeout=SEC]' ;;
   esac
+}
+
+# `muxpad agent adopt <paneId|tabId> --into=<paneId|tabId>` — move an existing
+# chat into another chat's WORK DRAWER, or (with --detach) back out to the rail.
+#
+# ── WHY THIS EXISTS, AND WHY IT IS NOT "MAKE A NEW SUB-CHAT" ────────────────
+# The rail and the drawer are both derived from one column, `tabs.spawned_by`,
+# so the move is that column and nothing else: the chat keeps its id, its
+# panes, its pane ids, its transcript and its session. That is the whole point.
+# The case it was built for routes watcher alerts to a PANE ID WRITTEN IN A
+# FILE, so re-creating the chat as a sub-chat — the only way to do this before
+# — would have silently broken the routing it depends on.
+#
+# ── THE THREE SETTINGS THAT GO TOGETHER FOR A STANDING WORKER ──────────────
+# A sub-chat is a worker, and muxpad treats workers as temporary: it reports to
+# its parent at the end of every turn, and the retirement sweep retires it when
+# its work settles. Both are wrong for an agent that runs for ever, and each
+# has an answer:
+#   · `--deliver=none` — report to nobody. Without it, a standing worker floods
+#     the parent it was just moved under, which is the reason it was out in the
+#     rail in the first place.
+#   · `--pin` — pinning is the universal override for retirement, so the sweep
+#     leaves it alone. Without it the chat is eventually retired and the thing
+#     stops running.
+# Pass them together, which is why this one command takes all three: adopting
+# without them is the configuration that breaks.
+cmd_agent_adopt() {
+  reset_flags into deliver
+  # `--pin` and `--detach` are BARE, and parse_flags only knows --k=v and
+  # --k v: a valueless flag there eats the next argument as its value, so a
+  # plain `--pin` would silently swallow the id. Pre-stripped, the same way
+  # `agent new` handles `--detached`.
+  FLAG_pin=''
+  FLAG_detach=''
+  local _argv=() _a
+  for _a in "$@"; do
+    case "$_a" in
+      --pin) FLAG_pin=1 ;;
+      --detach) FLAG_detach=1 ;;
+      *) _argv+=("$_a") ;;
+    esac
+  done
+  parse_flags into deliver -- ${_argv+"${_argv[@]}"}
+  if [ "${#POSITIONAL[@]}" -lt 1 ]; then
+    agent_subcommand_usage adopt >&2
+    exit 1
+  fi
+  require_api_url
+  require_jq
+  local child_tab parent_tab body
+  child_tab="$(resolve_tab_id "${POSITIONAL[0]}")" || exit 1
+  if [ -n "${FLAG_detach:-}" ]; then
+    [ -z "${FLAG_into:-}" ] || { echo 'muxpad: --detach and --into are opposites; pass one' >&2; exit 1; }
+    body='{"spawned_by":null'
+  else
+    [ -n "${FLAG_into:-}" ] || { echo 'muxpad: adopt needs --into=<paneId|tabId> (or --detach)' >&2; exit 1; }
+    parent_tab="$(resolve_tab_id "$FLAG_into")" || exit 1
+    body="{\"spawned_by\":$(json_string "$parent_tab")"
+  fi
+  if [ -n "${FLAG_deliver:-}" ]; then
+    case "$FLAG_deliver" in
+      batch|instant|none) ;;
+      *) echo "muxpad: --deliver must be 'batch', 'instant' or 'none' (got '$FLAG_deliver')" >&2; exit 1 ;;
+    esac
+    body+=",\"spawn_deliver\":$(json_string "$FLAG_deliver")"
+  fi
+  [ -n "${FLAG_pin:-}" ] && body+=',"pinned":true'
+  body+='}'
+  local res
+  res="$(http_request PATCH "/api/tabs/$child_tab" "$body")"
+  if [ "$JSON_OUTPUT" = "1" ]; then
+    printf '%s\n' "$res"
+    return 0
+  fi
+  local name
+  name="$(printf '%s' "$res" | jq -r '.name // .id')"
+  if [ -n "${FLAG_detach:-}" ]; then
+    printf '%s✓%s %s is a top-level chat again\n' "$C_GREEN" "$C_RESET" "$name"
+  else
+    printf '%s✓%s %s now lives in the work drawer of %s\n' "$C_GREEN" "$C_RESET" "$name" "$FLAG_into"
+    [ "${FLAG_deliver:-}" = "none" ] && printf '  %sreports:%s nobody — its turns stay in its own chat\n' "$C_DIM" "$C_RESET"
+    [ -n "${FLAG_pin:-}" ] && printf '  %spinned:%s the retirement sweep will leave it running\n' "$C_DIM" "$C_RESET"
+  fi
+}
+
+# A pane id or a tab id, in — the TAB id out. Both are ULIDs and tell nothing
+# apart by shape, so it is asked rather than guessed: a pane lookup first,
+# because a pane id is what every other `agent` verb takes and therefore what
+# anyone will reach for here.
+resolve_tab_id() {
+  local id="$1" pane_json
+  pane_json="$(http_request GET "/api/panes/$id" 2>/dev/null || true)"
+  if [ -n "$pane_json" ]; then
+    local tab
+    tab="$(printf '%s' "$pane_json" | jq -r '.tab_id // empty')"
+    if [ -n "$tab" ]; then printf '%s\n' "$tab"; return 0; fi
+  fi
+  if http_request GET "/api/tabs/$id" >/dev/null 2>&1; then printf '%s\n' "$id"; return 0; fi
+  echo "muxpad: no pane or chat with id '$id'" >&2
+  return 1
 }
 
 cmd_agent_fork() {
@@ -4443,7 +4556,7 @@ cmd_agent() {
   # `muxpad agent --resume <sid>`).
   local _sub="${1:-}" _a
   case "$_sub" in
-    new|list|fork|rebase|respawn|send|stop|transcript|wait)
+    new|adopt|list|fork|rebase|respawn|send|stop|transcript|wait)
       # STOPS AT `--`, like every other argv scan should. Past the separator a
       # token is DATA, and `muxpad agent send <pane> -- "--help"` is someone
       # sending the literal text `--help` to a worker — printing usage and
@@ -4457,6 +4570,7 @@ cmd_agent() {
   esac
   case "$_sub" in
     new) shift; cmd_agent_new "$@"; return ;;
+    adopt) shift; cmd_agent_adopt "$@"; return ;;
     list) shift; require_jq; cmd_agent_list "$@"; return ;;
     fork) shift; cmd_agent_fork "$@"; return ;;
     rebase) shift; cmd_agent_rebase "$@"; return ;;
