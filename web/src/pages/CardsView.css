@@ -211,3 +211,250 @@
     display: none;
   }
 }
+
+/* ─── Remove, move, ask ──────────────────────────────────────────────────
+   The three verbs a card can be acted on with from here. See CardsView's
+   header for why two of them message the card's agent. */
+
+/* pan-y: the browser keeps the vertical scroll and hands every horizontal
+   movement to the row, which is what lets a left swipe be seen at all —
+   SwipeRow's shell does the same for the same reason. */
+.cards-tile {
+  position: relative;
+  touch-action: pan-y;
+}
+/* The header is the HOLD target on touch. Unselectable and calloutless there,
+   because iOS's text selection and link preview both start on the same long
+   press, and either one racing the lift leaves a highlight or a sheet over
+   the card being dragged. */
+.cards-tile-head {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+/* LIFTED: above its neighbours, visibly picked up, and following the finger
+   with no easing — any transition here is lag under the pointer. */
+.cards-tile.-lifted {
+  z-index: 5;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+  border-color: color-mix(in srgb, var(--accent, var(--fg)) 45%, var(--border));
+  transition: none;
+  cursor: grabbing;
+}
+.cards-list.-dragging {
+  -webkit-user-select: none;
+  user-select: none;
+  cursor: grabbing;
+}
+/* An html card's frame would swallow the pointer as the row slides under it
+   mid-drag, and the drag would stop dead over the first iframe it crossed. */
+.cards-list.-dragging iframe {
+  pointer-events: none;
+}
+
+/* HOVER-REVEALED, as ChatCards' own controls are: a card is its value, and
+   three glyphs parked on every row is chrome on somebody else's chart. Still
+   IN the tab order while invisible, and shown on focus, so the keyboard
+   reaches every verb without a pointer ever hovering. */
+.cards-tile-acts {
+  flex: 0 0 auto;
+  display: inline-flex;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.cards-tile:hover .cards-tile-acts,
+.cards-tile:focus-within .cards-tile-acts,
+.cards-tile.-lifted .cards-tile-acts {
+  opacity: 1;
+}
+.cards-tile-act {
+  appearance: none;
+  border: 0;
+  background: var(--bg-hover, rgba(127, 127, 127, 0.18));
+  color: var(--fg-dim);
+  border-radius: 5px;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  min-width: 24px;
+  padding: 4px 6px;
+}
+.cards-tile-act:hover,
+.cards-tile-act:focus-visible,
+.cards-tile-act.-on {
+  color: var(--fg);
+}
+.cards-tile-grip {
+  cursor: grab;
+  touch-action: none;
+}
+.cards-tile-remove:hover {
+  color: var(--danger);
+}
+
+/* TOUCH: the gestures carry remove and move, so their buttons go — a phone
+   row has no hover to hide them behind, and a × one stray thumb from the
+   chat link is how a card gets removed by accident. ✎ stays, always shown:
+   there is no gesture for "I want to say something about this". */
+@media (hover: none) {
+  .cards-tile-acts {
+    opacity: 1;
+  }
+  .cards-tile-grip,
+  .cards-tile-remove {
+    display: none;
+  }
+  .cards-tile-ask {
+    min-width: 32px;
+    padding: 6px 8px;
+  }
+}
+.cards-touch-hint {
+  display: none;
+}
+@media (hover: none) {
+  .cards-touch-hint {
+    display: inline;
+  }
+}
+
+/* The change request: the person's words, in a box under the header. */
+.cards-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--fg) 8%, transparent);
+  background: color-mix(in srgb, var(--fg) 3%, transparent);
+}
+.cards-ask-input {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  min-height: 44px;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--fg);
+  /* 16px on purpose: iOS zooms the page into any focused field under it. */
+  font: inherit;
+  font-size: 16px;
+  line-height: 1.35;
+}
+.cards-ask-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.cards-ask-err {
+  margin-right: auto;
+  font-size: 0.75rem;
+  color: var(--danger);
+}
+.cards-ask-cancel,
+.cards-ask-send {
+  padding: 5px 11px;
+  border-radius: 7px;
+  font: inherit;
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+.cards-ask-cancel {
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--fg-dim);
+}
+.cards-ask-send {
+  border: 1px solid transparent;
+  background: var(--accent, var(--fg));
+  color: var(--accent-fg, var(--bg));
+  font-weight: 600;
+}
+.cards-ask-send:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+/* What was asked, on the card, until the card changes — the receipt that the
+   words went somewhere. */
+.cards-asked {
+  margin: 0;
+  padding: 6px 12px;
+  font-size: 0.75rem;
+  color: var(--fg-dim);
+  border-bottom: 1px solid color-mix(in srgb, var(--fg) 8%, transparent);
+  overflow-wrap: anywhere;
+}
+.cards-asked-what {
+  color: var(--fg);
+}
+
+.cards-notice {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  max-width: 860px;
+  margin: 0 0 10px;
+  padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--border));
+  border-radius: 10px;
+  font-size: 0.8125rem;
+}
+.cards-notice-x {
+  margin-left: auto;
+  border: 0;
+  background: transparent;
+  color: var(--fg-dim);
+  font: inherit;
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+/* The undo, pinned to the bottom of the screen where a thumb already is.
+   Above the home indicator in the installed PWA. */
+.cards-undo {
+  position: fixed;
+  left: 50%;
+  bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  max-width: calc(100vw - 32px);
+  padding: 10px 12px 10px 16px;
+  border-radius: 12px;
+  background: var(--fg);
+  color: var(--bg);
+  font-size: 0.8125rem;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+}
+.cards-undo-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cards-undo-btn {
+  flex: 0 0 auto;
+  border: 0;
+  border-radius: 7px;
+  padding: 6px 12px;
+  background: color-mix(in srgb, var(--bg) 18%, transparent);
+  color: var(--bg);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.cards-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
