@@ -598,3 +598,86 @@ describe('slack reaches the host it is scoped to', () => {
     expect(fetched).toHaveLength(0);
   });
 });
+
+/**
+ * ── LISTING ROOMS IS NOT USING SLACK ────────────────────────────────────
+ *
+ * The allowlist carried `channels` and nothing else that reads, so a chat on
+ * the machine Slack is scoped to could enumerate rooms, post into them, and
+ * do nothing else. Reported from that chat, to its owner: "muxpad's Slack
+ * connection can only list channels and post. It can't look up people or
+ * read messages, so I have no way to find Andrey's ID myself" — and it asked
+ * him to paste a member ID by hand.
+ *
+ * `channels` takes no parameters, which is why the caller rebuild that drops
+ * every other parameter was sufficient for it and would have been useless
+ * for these even if they had been listed.
+ */
+describe('a scoped host can actually read Slack, not just list it', () => {
+  it('passes read, users, search and thread WITH the parameters they need', async () => {
+    const cases: Array<[string, string]> = [
+      [`/api/slack/read?pane=${remote.paneId}&key=abc123&ref=C123&limit=50`, '/api/slack/read'],
+      [`/api/slack/users?pane=${remote.paneId}&key=abc123&name=andrey`, '/api/slack/users'],
+      [`/api/slack/search?pane=${remote.paneId}&key=abc123&q=deploy&limit=20`, '/api/slack/search'],
+      [
+        `/api/slack/thread?pane=${remote.paneId}&key=abc123&ref=C123&ts=1.2&limit=50`,
+        '/api/slack/thread',
+      ],
+    ];
+    for (const [ask, path] of cases) {
+      fetched.length = 0;
+      const res = await api.handle('trayo', 'GET', ask);
+      expect(res.status, ask).toBe(200);
+      const url = new URL((fetched[0] as Request).url);
+      expect(url.pathname).toBe(path);
+      // The caller still leads, rebuilt — and the parameters arrived.
+      expect(url.search).toContain(`pane=${remote.paneId}`);
+      expect(url.search).toContain('key=abc123');
+    }
+  });
+
+  it('still drops anything the route did not name', async () => {
+    fetched.length = 0;
+    await api.handle(
+      'trayo',
+      'GET',
+      `/api/slack/read?pane=${remote.paneId}&key=abc123&ref=C1&as=admin&scope=all`,
+    );
+    const url = new URL((fetched[0] as Request).url);
+    expect(url.search).toContain('ref=C1');
+    expect(url.search).not.toContain('admin');
+    expect(url.search).not.toContain('scope');
+  });
+
+  it('refuses a parameter carrying a newline or a blob', async () => {
+    for (const bad of [`ref=${'x'.repeat(400)}`, 'ref=a%0Ab']) {
+      fetched.length = 0;
+      const res = await api.handle(
+        'trayo',
+        'GET',
+        `/api/slack/read?pane=${remote.paneId}&key=abc123&${bad}`,
+      );
+      expect(res.status, bad).toBe(404);
+      expect(fetched).toHaveLength(0);
+    }
+  });
+
+  it('and a pane that is not this host’s is still refused', async () => {
+    fetched.length = 0;
+    const res = await api.handle(
+      'trayo',
+      'GET',
+      `/api/slack/users?pane=${local.paneId}&key=abc123&name=x`,
+    );
+    expect(res.status).toBe(404);
+    expect(fetched).toHaveLength(0);
+  });
+
+  it('a WRITE is still not relayed — that rule is unchanged', async () => {
+    for (const path of ['/api/slack/post', '/api/slack/dm']) {
+      fetched.length = 0;
+      const res = await api.handle('trayo', 'POST', `${path}?pane=${remote.paneId}&key=k`);
+      expect(res.status, path).toBe(404);
+    }
+  });
+});

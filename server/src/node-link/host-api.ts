@@ -124,6 +124,38 @@ const callerQuery = (query: string | null, ctx: BodyContext): string | null => {
   return `pane=${encodeURIComponent(pane)}&key=${encodeURIComponent(key)}`;
 };
 
+/**
+ * `?pane=…&key=…` PLUS the named parameters a particular read needs.
+ *
+ * The caller rebuild above carries two values and drops everything else,
+ * which is right for `channels` (it takes nothing) and wrong for every other
+ * read: `slack read` needs its channel, `users` a name, `thread` a ts. With
+ * their parameters dropped they could not have worked even if they had been
+ * listed — and they were not listed, so a chat on the VM got a flat 404 from
+ * the relay: "muxpad's Slack connection can only list channels and post. It
+ * can't look up people or read messages."
+ *
+ * Each name is still declared here, checked, and rebuilt in a fixed order.
+ * Nothing travels that this list does not name.
+ */
+const callerQueryWith =
+  (names: readonly string[]) =>
+  (query: string | null, ctx: BodyContext): string | null => {
+    const caller = callerQuery(query, ctx);
+    if (!caller) return null;
+    const p = new URLSearchParams(query ?? '');
+    const extra: string[] = [];
+    for (const n of names) {
+      const v = p.get(n);
+      if (v === null) continue;
+      // One line of printable text. A Slack ref, a ts, a limit or a search
+      // phrase all fit; a newline or a 10KB blob is not one of those.
+      if (v.length > 300 || /[\u0000-\u001f]/.test(v)) return null;
+      extra.push(`${n}=${encodeURIComponent(v)}`);
+    }
+    return extra.length ? `${caller}&${extra.join('&')}` : caller;
+  };
+
 const ALLOWED: Allowed[] = [
   // ── muxpad slack ────────────────────────────────────────────────────────
   //
@@ -141,6 +173,44 @@ const ALLOWED: Allowed[] = [
   // What a VM gains from these: it can list channels and read the status of
   // an approval it asked for. Every one of them still goes through the
   // broker and the host policy, and the pane in the query must be its own.
+  // ── THE REST OF THE READS ───────────────────────────────────────────
+  //
+  // `channels` alone was never enough to use Slack from the machine Slack is
+  // scoped to: finding a person needs `users`, and reading a channel needs
+  // `read`. Without them a VM chat could list rooms and post into them, and
+  // nothing else — which is how an agent ended up asking its owner to paste
+  // a colleague's member ID by hand.
+  //
+  // Still READS ONLY. A write has a body to rebuild and is a separate
+  // decision; that rule is unchanged.
+  {
+    method: 'GET',
+    pattern: /^\/api\/slack\/read$/,
+    parts: [],
+    rebuild: () => '/api/slack/read',
+    rebuildQuery: callerQueryWith(['ref', 'limit', 'oldest']),
+  },
+  {
+    method: 'GET',
+    pattern: /^\/api\/slack\/users$/,
+    parts: [],
+    rebuild: () => '/api/slack/users',
+    rebuildQuery: callerQueryWith(['name']),
+  },
+  {
+    method: 'GET',
+    pattern: /^\/api\/slack\/search$/,
+    parts: [],
+    rebuild: () => '/api/slack/search',
+    rebuildQuery: callerQueryWith(['q', 'limit']),
+  },
+  {
+    method: 'GET',
+    pattern: /^\/api\/slack\/thread$/,
+    parts: [],
+    rebuild: () => '/api/slack/thread',
+    rebuildQuery: callerQueryWith(['ref', 'ts', 'limit', 'cursor']),
+  },
   {
     method: 'GET',
     pattern: /^\/api\/slack\/channels$/,
