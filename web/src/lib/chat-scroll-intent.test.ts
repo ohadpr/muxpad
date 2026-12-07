@@ -12,6 +12,7 @@ import {
   next,
   phase,
   recordFor,
+  restoreUnreachable,
   scrollEventIsTheReader,
   shouldPageOlder,
   targetFor,
@@ -737,6 +738,45 @@ describe('shouldPageOlder', () => {
   it('never pages a pane it cannot measure, or one with no session yet', () => {
     expect(shouldPageOlder({ ...base, phase: 'ANCHORED', measurable: false })).toBe('no');
     expect(shouldPageOlder({ ...base, phase: 'ANCHORED', sessionBound: false })).toBe('no');
+  });
+
+  it('never pages fill-viewport before the opening history arrives (haveEvents: false)', () => {
+    // On a real network, `session` binds one frame before the 128 KB `history`
+    // payload arrives. The empty list trivially satisfies scrollHeight <= clientHeight,
+    // which used to fire a premature `load-older` colliding with the initial load.
+    const empty = { scrollTop: 0, scrollHeight: 844, clientHeight: 844 };
+    expect(
+      shouldPageOlder({
+        ...base,
+        phase: 'FOLLOWING',
+        placed: true,
+        haveEvents: false,
+        geo: empty,
+      }),
+    ).toBe('no');
+  });
+});
+
+describe('restoreUnreachable', () => {
+  it('flags an absent remembered restore', () => {
+    const state: ScrollState = {
+      intent: { at: 'row', id: 'ancient', offset: -20 },
+      pages: 0,
+      placed: true,
+    };
+    expect(restoreUnreachable(state, { rowLoaded: false, hasMoreOlder: true })).toBe(true);
+  });
+
+  it('never flags a LIVE reading position whose row disappeared during a prepend', () => {
+    // A reader scrolling back into history whose leading ActionGroup merged or
+    // orphan tool_result was consumed must NEVER be treated as a stranded
+    // restore and teleported to the bottom.
+    const state: ScrollState = {
+      intent: { at: 'row', id: 'm0', offset: -20, live: true },
+      pages: 0,
+      placed: true,
+    };
+    expect(restoreUnreachable(state, { rowLoaded: false, hasMoreOlder: true })).toBe(false);
   });
 });
 
