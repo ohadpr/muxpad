@@ -530,3 +530,74 @@ describe('the artifacts tab manages the links', () => {
     expect(SRC).toMatch(/\.catch\(\(\) => setLive\(null\)\)/);
   });
 });
+
+describe('background commands, beside the sub-chats', () => {
+  const running = {
+    key: 'b1',
+    taskId: 'b1',
+    toolUseId: 't1',
+    command: 'pnpm --filter server test',
+    description: 'Run the server suite',
+    state: 'running' as const,
+    startedAt: Date.now() - 60_000,
+  };
+  const finished = {
+    key: 'b0',
+    taskId: 'b0',
+    command: 'du -sh .',
+    state: 'ended' as const,
+    status: 'completed',
+    summary: 'Background command "du" completed (exit code 0)',
+    endedAt: Date.now(),
+  };
+
+  it('is a row with what it is and whether it is running', () => {
+    const box = mount({ commands: [running, finished] });
+    const rows = box.querySelectorAll('[data-testid="drawer-command"]');
+    expect(rows).toHaveLength(2);
+    expect(rows[0]?.textContent).toContain('Run the server suite');
+    expect(rows[0]?.textContent?.toLowerCase()).toContain('running');
+    expect(rows[1]?.textContent?.toLowerCase()).toContain('done');
+    // Running work counts on the tab.
+    expect(box.querySelectorAll('.chat-drawer__tab')[0]?.textContent).toContain('1');
+    // And the empty-state essay does not sit under real rows.
+    expect(box.textContent).not.toMatch(/Nothing yet/i);
+  });
+
+  it('opens into its command and its LIVE output, re-read while it runs', async () => {
+    vi.useFakeTimers();
+    try {
+      const reads: string[] = [];
+      const box = mount({
+        commands: [running],
+        outputs: { b1: { output: 'line 1\nline 2', totalBytes: 20000, truncated: true, at: 1 } },
+        onReadOutput: (id) => reads.push(id),
+      });
+      act(() => (box.querySelector('[data-testid="drawer-command"]') as HTMLButtonElement).click());
+      const detail = box.querySelector('[data-testid="drawer-command-detail"]');
+      expect(detail?.textContent).toContain('pnpm --filter server test');
+      expect(detail?.textContent).toContain('line 2');
+      expect(detail?.textContent).toContain('last 8 KB of 20 KB');
+      expect(reads).toEqual(['b1']);
+      act(() => vi.advanceTimersByTime(4_100));
+      expect(reads.length).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reads a finished one ONCE, and does not poll it', async () => {
+    vi.useFakeTimers();
+    try {
+      const reads: string[] = [];
+      const box = mount({ commands: [finished], onReadOutput: (id) => reads.push(id) });
+      act(() => (box.querySelector('[data-testid="drawer-command"]') as HTMLButtonElement).click());
+      act(() => vi.advanceTimersByTime(10_000));
+      expect(reads).toEqual(['b0']);
+      // No answer at all — an old runner — is said, not spun on forever.
+      expect(box.textContent).toMatch(/No answer from the agent/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

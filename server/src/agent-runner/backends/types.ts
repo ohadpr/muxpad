@@ -159,6 +159,13 @@ export interface AgentBackend {
    * nothing to implement. The harness calls it with `?.`.
    */
   notifyResult?(nid: string, status: NotifyStatus): void;
+  /**
+   * Read the tail of a background command's output and answer with a
+   * `task-output` frame. OPTIONAL for the same reason as `notifyResult`: only a
+   * backend whose harness backgrounds shell commands (claude) has anything to
+   * read. The harness answers for the others, so a chat never waits on silence.
+   */
+  taskOutput?(taskId: string): void;
   /** ws (re)connected: re-deliver anything the server lost (pending questions,
    *  last status) so chat clients recover after a blip. */
   onConnected(): void;
