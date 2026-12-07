@@ -252,7 +252,21 @@ export function connectorRoutes(deps: Deps): { slack: Hono; archive: Hono } {
   const brokerAction = async (
     action: string,
     payload: unknown,
-    /** The authorized caller: the pane, and the host relaying for it. */
+    /**
+     * The authorized caller: the pane, and THE HOST RELAYING FOR IT.
+     *
+     * PASS `auth`, NEVER `auth.pane`. The bare string drops `caller`, and
+     * `caller` is what gets the request signed as coming from that machine
+     * (origin-sign.ts). Without it the broker sees an unproven origin and
+     * refuses a lasting permission — the dialog says "asked by trayo —
+     * unverified, so approve-once only" and asks again on every single call,
+     * while a live grant sits there unusable.
+     *
+     * Five routes did exactly that (post, read, thread, react, upload) while
+     * the others passed `auth`, which is why looking a user up went straight
+     * through under a grant and posting asked every time. The string form is
+     * still accepted because a LOCAL pane has no relay to name.
+     */
     caller: { pane: string; caller?: { nodeId: string; callId: string } } | string,
   ) => {
     const pane = typeof caller === 'string' ? caller : caller.pane;
@@ -536,7 +550,7 @@ export function connectorRoutes(deps: Deps): { slack: Hono; archive: Hono } {
           text: body.text,
           ...(body.thread_ts ? { thread_ts: body.thread_ts } : {}),
         },
-        auth.pane,
+        auth,
       ),
       202,
     );
@@ -571,7 +585,7 @@ export function connectorRoutes(deps: Deps): { slack: Hono; archive: Hono } {
           limit: q.limit,
           ...(q.oldest ? { oldest: q.oldest } : {}),
         },
-        auth.pane,
+        auth,
       ),
       202,
     );
@@ -604,7 +618,7 @@ export function connectorRoutes(deps: Deps): { slack: Hono; archive: Hono } {
       await brokerAction(
         'slack.thread',
         { ref: q.ref, ts: q.ts, limit: q.limit, ...(q.cursor ? { cursor: q.cursor } : {}) },
-        auth.pane,
+        auth,
       ),
       202,
     );
@@ -634,7 +648,7 @@ export function connectorRoutes(deps: Deps): { slack: Hono; archive: Hono } {
       await brokerAction(
         'slack.react',
         { ref: b.ref, ts: b.ts, name: b.name, operation: b.operation },
-        auth.pane,
+        auth,
       ),
       202,
     );
@@ -680,7 +694,7 @@ export function connectorRoutes(deps: Deps): { slack: Hono; archive: Hono } {
           text: b.text,
           thread_ts: b.thread_ts,
         },
-        auth.pane,
+        auth,
       ),
       202,
     );

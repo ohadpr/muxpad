@@ -383,25 +383,24 @@ dialog.slack-passkey-dialog button:disabled {
 
 /* ── THE CARD WHILE THE PASSKEY IS BEING ENGAGED ─────────────────────────
    Same element, demoted from modal to ordinary flow with `show()` so that a
-   password manager's overlay — which lives near the top of the z-index range
+   password manager's overlay — which sits near the top of the z-index range
    — paints ABOVE it. A `showModal()` dialog is in the top layer and would be
-   over the picker, which is the bug where 1Password was visible and
-   unclickable.
+   over the picker: the bug where 1Password was visible and unclickable.
 
-   It must therefore keep its own backdrop by hand (a modal dialog gets one
-   free) and sit LOW. Raising this z-index re-creates that bug. */
+   KEEP THIS RULE MINIMAL. The first version set `inset: 0` and `margin:
+   auto` and drew its own backdrop with a `::before`, which fought every
+   layout property the base rule above already sets — the card came out
+   washed grey with a white band behind the buttons. A non-modal dialog needs
+   exactly two things the modal one got for free: a place to sit, and a
+   z-index LOW enough to lose to the picker. It does NOT need a backdrop;
+   `::backdrop` does not apply to a non-modal dialog and faking one is what
+   broke it. */
 .slack-passkey-dialog[open]:not(:modal) {
   position: fixed;
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+  /* 1Password and friends inject near the top of the range; we must lose. */
   z-index: 40;
-  margin: auto;
-  inset: 0;
-}
-.slack-passkey-dialog[open]:not(:modal)::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  z-index: -1;
-  background: color-mix(in srgb, #000 46%, transparent);
-  /* Informational only: never swallow a click meant for the picker above. */
-  pointer-events: none;
+  box-shadow: 0 16px 48px rgb(0 0 0 / 45%);
 }
