@@ -1320,7 +1320,7 @@ export function SessionBar({
           It was an icon-only button on this strip — the one cell that was a
           verb rather than a fact. It is a COMMAND, and the composer already
           has a place for commands: the tool row on a desktop, the `+` sheet on
-          a phone, where Fork sits beside Attach and Review a screen. See
+          a phone, where Fork sits beside Attach. See
           composerTools in ChatPane.
 
           This strip is back to being only facts about the session. */}

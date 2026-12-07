@@ -1493,8 +1493,8 @@
    off the top of the pane in the first place. */
 
 /* ── THE COLLAPSED LEFT CLUSTER ───────────────────────────────────────────
-   One `+` standing for attach / review a screen / dictate, on touch layouts
-   only, and only while all three are idle. The wrapper is the anchor the sheet
+   One `+` standing for attach / dictate / fork, on touch layouts only, and
+   only while nothing in it is live. The wrapper is the anchor the sheet
    hangs from; it takes no width of its own beyond the button inside it. */
 .chat-tools {
   position: relative;

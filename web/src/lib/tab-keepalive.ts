@@ -45,9 +45,6 @@ import { createContext, useContext, useEffect, useSyncExternalStore } from 'reac
  *    reader back to the bottom.
  *  - `voice` — a live WebRTC Realtime voice session (`connecting`, `listening`,
  *    `thinking`, `speaking`); unmounting hangs up the call and drops the mic.
- *  - `review` — an active screen+mic review recording or unsent in-memory
- *    review notes (`useReview` stops capture on unmount and does not persist
- *    notes to storage).
  *  - `browser` — the user has a live browser viewer modal open (holding a
  *    wheel lease and renewal timer).
  *
@@ -66,7 +63,6 @@ export type HoldReason =
   | 'blocked'
   | 'history'
   | 'voice'
-  | 'review'
   | 'browser';
 
 /**

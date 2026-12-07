@@ -1284,8 +1284,6 @@ describe('no text, placeholder, or focus ring leans on --fg-faint', () => {
     'components/NavTree.css :: .sidenav :: scrollbar-color',
     'components/MobileNav.css :: .mobile-chat-list :: scrollbar-color',
     'components/MobileNav.css :: .ws-tabbar:has(.mobile-chat-head) :: scrollbar-color',
-    // Idle indicator dot paired with explicit "Watching" text label.
-    'components/ReviewControl.css :: .review-dot :: background',
     // Legacy mosaic/desktop-tab rules in pages/tab.css (left for owner cleanup).
     'pages/tab.css :: .workspace-body .mosaic-window:not([data-focused="true"]) .mosaic-window-toolbar :: color',
     'pages/tab.css :: .desktop-tab-kind :: color',
@@ -1761,30 +1759,6 @@ describe('component surfaces, diffs, washes, focus rings and badges clear AA on 
       bar: 4.5,
     },
     // Filled danger / accent / waiting buttons & badges (formerly hardcoded #fff)
-    {
-      name: 'review live button',
-      file: 'components/ReviewControl.css',
-      sel: '.review-btn.is-live',
-      ground: 'var(--bg-elev)',
-      useBg: true,
-      bar: 4.5,
-    },
-    {
-      name: 'review stop button',
-      file: 'components/ReviewControl.css',
-      sel: '.review-stop',
-      ground: 'var(--bg-elev)',
-      useBg: true,
-      bar: 4.5,
-    },
-    {
-      name: 'review send button',
-      file: 'components/ReviewControl.css',
-      sel: '.review-send',
-      ground: 'var(--bg-elev)',
-      useBg: true,
-      bar: 4.5,
-    },
     {
       name: 'voice bar stop button',
       file: 'components/VoiceControl.css',
