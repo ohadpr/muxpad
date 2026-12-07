@@ -673,10 +673,49 @@ describe('a scoped host can actually read Slack, not just list it', () => {
     expect(fetched).toHaveLength(0);
   });
 
-  it('a WRITE is still not relayed — that rule is unchanged', async () => {
-    for (const path of ['/api/slack/post', '/api/slack/dm']) {
+  it('POST and DM are carried, with the body rebuilt a field at a time', async () => {
+    // The relay used to carry reads only, which made the one machine Slack is
+    // scoped to able to read every channel and send nothing: `muxpad slack
+    // post @andrey` resolved the user and then died on `/api/slack/dm (404)`.
+    fetched.length = 0;
+    const res = await api.handle(
+      'trayo',
+      'POST',
+      '/api/slack/post',
+      JSON.stringify({ pane: remote.paneId, key: 'abc123', ref: 'C1', text: 'hello' }),
+    );
+    expect(res.status).toBe(200);
+    const sent = JSON.parse(await (fetched[0] as Request).text()) as Record<string, unknown>;
+    expect(sent).toEqual({ pane: remote.paneId, key: 'abc123', ref: 'C1', text: 'hello' });
+  });
+
+  it('drops a field the write did not name, and refuses a foreign pane', async () => {
+    fetched.length = 0;
+    const res = await api.handle(
+      'trayo',
+      'POST',
+      '/api/slack/dm',
+      JSON.stringify({ pane: remote.paneId, key: 'abc123', user: 'U1', as: 'admin' }),
+    );
+    expect(res.status).toBe(200);
+    const sent = JSON.parse(await (fetched[0] as Request).text()) as Record<string, unknown>;
+    expect(sent).toEqual({ pane: remote.paneId, key: 'abc123', user: 'U1' });
+
+    fetched.length = 0;
+    const foreign = await api.handle(
+      'trayo',
+      'POST',
+      '/api/slack/dm',
+      JSON.stringify({ pane: local.paneId, key: 'abc123', user: 'U1' }),
+    );
+    expect(foreign.status, 'a VM must not act as a chat on the mac').toBe(404);
+    expect(fetched).toHaveLength(0);
+  });
+
+  it('the other writes are still NOT relayed', async () => {
+    for (const path of ['/api/slack/unpost', '/api/slack/edit', '/api/slack/upload']) {
       fetched.length = 0;
-      const res = await api.handle('trayo', 'POST', `${path}?pane=${remote.paneId}&key=k`);
+      const res = await api.handle('trayo', 'POST', path, JSON.stringify({ pane: remote.paneId }));
       expect(res.status, path).toBe(404);
     }
   });

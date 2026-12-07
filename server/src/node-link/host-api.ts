@@ -156,6 +156,43 @@ const callerQueryWith =
     return extra.length ? `${caller}&${extra.join('&')}` : caller;
   };
 
+/**
+ * A Slack WRITE body, rebuilt field by field.
+ *
+ * These carry the caller in the BODY rather than the query (routes/slack.ts
+ * parses `pane`/`key` from the JSON), so the caller check that `callerQuery`
+ * does for the reads has to happen here — same rule, same reason: the pane
+ * must be one of THIS host's, or a VM could act as a chat on the mac.
+ *
+ * Everything else is named explicitly. `text` is the message a person will
+ * read, so it is length-capped and otherwise untouched; the rest are Slack
+ * refs and timestamps.
+ */
+const slackWriteBody =
+  (names: readonly string[]) =>
+  (raw: string | undefined, ctx: BodyContext): string | null => {
+    let v: Record<string, unknown>;
+    try {
+      v = JSON.parse(raw ?? '{}') as Record<string, unknown>;
+    } catch {
+      return null;
+    }
+    const pane = v.pane;
+    const key = v.key;
+    if (typeof pane !== 'string' || !ID.test(pane) || !ctx.paneIsOurs(pane)) return null;
+    if (typeof key !== 'string' || !/^[A-Za-z0-9_.:-]{1,256}$/.test(key)) return null;
+    const out: Record<string, unknown> = { pane, key };
+    for (const n of names) {
+      const value = v[n];
+      if (value === undefined) continue;
+      if (typeof value !== 'string' || !value) return null;
+      // A Slack message can be long; anything beyond this is not a message.
+      if (value.length > (n === 'text' ? 12_000 : 300)) return null;
+      out[n] = value;
+    }
+    return JSON.stringify(out);
+  };
+
 const ALLOWED: Allowed[] = [
   // ── muxpad slack ────────────────────────────────────────────────────────
   //
@@ -173,6 +210,38 @@ const ALLOWED: Allowed[] = [
   // What a VM gains from these: it can list channels and read the status of
   // an approval it asked for. Every one of them still goes through the
   // broker and the host policy, and the pane in the query must be its own.
+  // ── THE TWO WRITES THAT MAKE SLACK USABLE AT ALL ────────────────────
+  //
+  // "READS AND THE APPROVAL POLL ONLY" was the right rule when the relay had
+  // no body rebuild to hand and six verbs would have been added untested in
+  // one go. It is the wrong rule as a permanent state: the policy puts Slack
+  // ON the VM, so a machine that can read every channel and send nothing is
+  // a machine that cannot use Slack. Reported from exactly there, after
+  // `muxpad slack post @andrey` resolved the user and then died:
+  // `/api/slack/dm (HTTP 404)`.
+  //
+  // Only `post` and `dm` — the two the owner actually hit. `unpost`, `edit`,
+  // `react` and `upload` stay out until something needs them, for the reason
+  // the original comment gives.
+  //
+  // THE AUTHORISATION IS UNCHANGED AND IS NOT HERE. Every one of these still
+  // reaches the broker, still meets the connector policy, and still needs a
+  // passkey approval or a live grant. This gate only decides what may be
+  // CARRIED, and it carries a rebuilt body naming one field at a time.
+  {
+    method: 'POST',
+    pattern: /^\/api\/slack\/post$/,
+    parts: [],
+    rebuild: () => '/api/slack/post',
+    rebuildBody: slackWriteBody(['ref', 'text', 'thread_ts']),
+  },
+  {
+    method: 'POST',
+    pattern: /^\/api\/slack\/dm$/,
+    parts: [],
+    rebuild: () => '/api/slack/dm',
+    rebuildBody: slackWriteBody(['user']),
+  },
   // ── THE REST OF THE READS ───────────────────────────────────────────
   //
   // `channels` alone was never enough to use Slack from the machine Slack is
