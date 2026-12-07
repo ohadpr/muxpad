@@ -219,7 +219,7 @@ import {
 } from '../lib/chat-scroll';
 import { ChatScrollController, FOLLOW_THRESHOLD_PX } from '../lib/chat-scroll-controller';
 import { ANCHOR_ATTR, domScrollSurface } from '../lib/chat-scroll-dom';
-import { shouldPageOlder, topPageZone } from '../lib/chat-scroll-intent';
+import { shouldPageOlder } from '../lib/chat-scroll-intent';
 import { companionTextForImagePaste, splitClipboard } from '../lib/clipboard-detect';
 import { trackKeyboardInset } from '../lib/keyboard-inset';
 import { useChatLive } from '../lib/live-gate';
@@ -977,18 +977,32 @@ export const ChatPane = memo(function ChatPane({
    * why the rows and not just the container.
    */
   const rowWatcher = useRef<ResizeObserver | null>(null);
+  const observedRows = useRef(new WeakSet<Element>());
   const watchRows = useCallback(() => {
     const ro = rowWatcher.current;
     const el = scrollRef.current;
     if (!ro || !el) return;
-    ro.observe(el);
+    if (!observedRows.current.has(el)) {
+      observedRows.current.add(el);
+      ro.observe(el);
+    }
     const list = el.querySelector('.chat-list');
     if (!list) return;
     // BORDER-BOX on the list: the composer's clearance is a sibling row at the
     // end of it, and a content-box observer would not see that resize.
-    ro.observe(list, { box: 'border-box' });
+    if (!observedRows.current.has(list)) {
+      observedRows.current.add(list);
+      ro.observe(list, { box: 'border-box' });
+    }
     for (const row of list.children) {
-      if (row instanceof HTMLElement && row.hasAttribute(ANCHOR_ATTR)) ro.observe(row);
+      if (
+        row instanceof HTMLElement &&
+        row.hasAttribute(ANCHOR_ATTR) &&
+        !observedRows.current.has(row)
+      ) {
+        observedRows.current.add(row);
+        ro.observe(row);
+      }
     }
   }, []);
 
@@ -2222,6 +2236,9 @@ export const ChatPane = memo(function ChatPane({
   useEffect(() => {
     byId.current = new Set();
     ordered.current = [];
+    deferredOlder.current = [];
+    pagedIds.current.clear();
+    setParkedInPaged(false);
     setEvents([]);
     setSession(undefined);
     setSending(false);
@@ -2276,6 +2293,9 @@ export const ChatPane = memo(function ChatPane({
         if (newSid && renderedSid.current && renderedSid.current !== newSid) {
           byId.current = new Set();
           ordered.current = [];
+          deferredOlder.current = [];
+          pagedIds.current.clear();
+          setParkedInPaged(false);
           setEvents([]);
           streamBuffer.current = '';
           setStreamingText('');
@@ -2394,13 +2414,20 @@ export const ChatPane = memo(function ChatPane({
           ordered.current = merged.events;
           byId.current = new Set(merged.events.map((e) => e.id));
           if (merged.reset) {
-            // Everything the reader had paged in is gone with the old list, so
-            // the paging cursor has to go back to "there may be more" and any
-            // paged-history hold lifts immediately.
+            // Everything the reader had paged in (including any buffered older
+            // page waiting on a touch glide) belongs to the pre-reset list, so
+            // drop it and reset the paging cursor cleanly.
+            deferredOlder.current = [];
             pagedIds.current.clear();
             setParkedInPaged(false);
             setHasMoreOlder(true);
             hasMoreOlderRef.current = true;
+          } else if (deferredOlder.current.length > 0) {
+            // Keep any still-deferred older events deduped against the new
+            // snapshot and registered in `byId` so a post-reconnect `load-older`
+            // cannot emit duplicates with colliding `data-eid`s.
+            deferredOlder.current = deferredOlder.current.filter((e) => !byId.current.has(e.id));
+            for (const e of deferredOlder.current) byId.current.add(e.id);
           }
           // The transcript moved, so re-derive the preview from the untouched
           // buffer. A reconnect's history replay is the case that matters: the
@@ -3329,6 +3356,32 @@ export const ChatPane = memo(function ChatPane({
     })();
   };
 
+  // ── RE-ENTRY (DECLARED BEFORE THE COMMIT PLACEMENT EFFECT) ────────────────
+  // Becoming visible is an INPUT, and it MUST run before the general commit
+  // placement effect below: otherwise an `active` false -> true transition,
+  // `showEpoch` iOS resume, or `paneId` switch runs `place()` and
+  // `syncScrollDownArrow()` against the OLD pane's intent or a zeroed
+  // `scrollTop` before `mounted`/`shown` has restored the reader's position.
+  //
+  // biome-ignore lint/correctness/useExhaustiveDependencies: showEpoch is a re-run trigger — becoming visible again must re-place.
+  useLayoutEffect(() => {
+    const c = scroll.current;
+    if (!c) return;
+    if (enteredPane.current !== paneId) {
+      enteredPane.current = paneId;
+      c.dispatch({ t: 'mounted' });
+    }
+    if (!active) {
+      c.dispatch({ t: 'hidden' });
+      return;
+    }
+    const mem = recallChatScroll(paneId);
+    c.dispatch({
+      t: 'shown',
+      mem: mem && scrollMemorySidMatches(mem.sid, renderedSid.current) ? mem : null,
+    });
+  }, [active, paneId, showEpoch]);
+
   // ── THE DOCUMENT CHANGED: SATISFY THE INTENT ──────────────────────────────
   // One of two subscriptions. This one is "React committed, so the document may
   // have changed"; the ResizeObserver below is "something changed outside a
@@ -3350,13 +3403,20 @@ export const ChatPane = memo(function ChatPane({
   // to keep it without the poll is to subscribe to the commit itself rather than
   // to a guess about which state matters.
   //
-  // The cost is one `place()` per commit: two rect reads, and a write only when
-  // the intent is not already satisfied.
+  // `strandedRestore` runs HERE — before paint and before `shouldPageOlder`'s
+  // passive effect — so an opening tail missing an old remembered anchor lands
+  // at the newest message on the very first paint without flashing `scrollTop=0`
+  // or firing a bogus `load-older` request.
   useLayoutEffect(() => {
     if (!active) return;
     // New rows are new things that can change height under the reader.
     watchRows();
-    scroll.current?.place();
+    const c = scroll.current;
+    if (c?.strandedRestore(hasMoreOlderRef.current)) {
+      c.dispatch({ t: 'jump-to-latest' });
+    } else if (c?.place()) {
+      saveScroll();
+    }
     // …and the arrow follows the placement. It used to be derived ONLY inside
     // `onScroll`, so a pane that opened somewhere other than the bottom without
     // producing a scroll event — a restore that lands exactly where the document
@@ -3558,56 +3618,9 @@ export const ChatPane = memo(function ChatPane({
     return () => window.removeEventListener('keydown', onKey);
   }, [foreground]);
 
-  // ── RE-ENTRY ──────────────────────────────────────────────────────────────
-  // Becoming visible is an INPUT, and the placement is one call. What was here
-  // before was a 120-line animation-frame loop with a 2500ms fuse, extended
-  // 1500ms per history page, capped at 15s, killed early by a sticky flag — all
-  // of it polling for "has the document finished settling?" while the
-  // ResizeObserver twenty lines down was already being told.
-  //
-  // `showEpoch` is a re-run trigger for the visibility transitions that never
-  // touch `active`: a browser-tab switch, an iOS app backgrounding, a bfcache
-  // restore. Those hide the pane as thoroughly as display:none does.
-  //
-  // Sid matching is soft: memory may be saved before the hello binds
-  // `renderedSid` (or a remount starts with sid null). Requiring equality skipped
-  // every restore for the whole window. Only a REAL mismatch — both set,
-  // different — is a different conversation, and that is treated as no memory at
-  // all rather than as a position to distrust, because "restore nothing but also
-  // do not follow" was the worst of both.
-  // ONE effect, because the ORDER of these two dispatches is load-bearing and a
-  // second effect is a place to get it wrong. It was wrong: `mounted` was
-  // declared after `shown`, React runs layout effects in declaration order, and
-  // so every fresh mount read the memory, set the intent from it, and then
-  // immediately reset that intent to "we do not know". The pane then opened at
-  // the top of the conversation, paged its entire history because nothing said a
-  // reader was following, and stored nothing — three headline failures from one
-  // reordering, none of which a module test could see.
-  //
-  // Keyed on `paneId` for the reset, not on mount: the seek budget has to
-  // survive every visibility flip of one visit (it used to be a local of the
-  // restore effect, so three tab switches spent 24 `load-older` round trips
-  // hunting the same unreachable message) and must not survive a different
-  // conversation.
-  //
-  // biome-ignore lint/correctness/useExhaustiveDependencies: showEpoch is a re-run trigger — becoming visible again must re-place.
-  useLayoutEffect(() => {
-    const c = scroll.current;
-    if (!c) return;
-    if (enteredPane.current !== paneId) {
-      enteredPane.current = paneId;
-      c.dispatch({ t: 'mounted' });
-    }
-    if (!active) {
-      c.dispatch({ t: 'hidden' });
-      return;
-    }
-    const mem = recallChatScroll(paneId);
-    c.dispatch({
-      t: 'shown',
-      mem: mem && scrollMemorySidMatches(mem.sid, renderedSid.current) ? mem : null,
-    });
-  }, [active, paneId, showEpoch]);
+  // Re-entry (`mounted` / `hidden` / `shown`) moved directly above the general
+  // commit placement `useLayoutEffect` so it always runs first on visibility
+  // transitions and `paneId` changes.
 
   /*
    * ── NO PREPEND COMPENSATION ───────────────────────────────────────────────
@@ -3740,15 +3753,6 @@ export const ChatPane = memo(function ChatPane({
     if (!active || loadingOlder) return;
     const c = scroll.current;
     if (!c) return;
-    // A RESTORE THAT CANNOT LAND OPENS AT THE NEWEST MESSAGE. Without this the
-    // intent is merely unsatisfied and therefore silent — `place` computes no
-    // target, writes no scrollTop, and a fresh list leaves the reader at the
-    // TOP of whatever loaded rather than in the conversation. Checked on every
-    // commit, not once at mount, because the anchor may yet arrive in the tail.
-    if (c.strandedRestore(hasMoreOlder)) {
-      c.dispatch({ t: 'jump-to-latest' });
-      return;
-    }
     if (deferredOlder.current.length > 0) return;
     if (!c.wantsOlder(hasMoreOlder)) return;
     if (requestOlder()) c.dispatch({ t: 'sought' });
@@ -4205,10 +4209,12 @@ export const ChatPane = memo(function ChatPane({
     if (!el || !active) return;
     const ro = new ResizeObserver(() => scroll.current?.place());
     rowWatcher.current = ro;
+    observedRows.current = new WeakSet();
     watchRows();
     return () => {
       ro.disconnect();
       rowWatcher.current = null;
+      observedRows.current = new WeakSet();
     };
   }, [active, pendingPick]);
 
@@ -4224,30 +4230,39 @@ export const ChatPane = memo(function ChatPane({
    */
   const onScroll = () => {
     const el = scrollRef.current;
-    if (!el) return;
-    if (scroll.current?.onScroll()) saveScroll();
+    const c = scroll.current;
+    if (!el || !c) return;
+    if (c.onScroll()) saveScroll();
     // Hysteresis: only reveal the arrow once meaningfully scrolled up, so it
     // doesn't flicker on tiny nudges near the bottom. Derived from current
     // geometry and self-correcting, so it is deliberately outside the
     // reader-or-layout question.
     syncScrollDownArrow();
-    // Near the top → page in earlier messages. A reader at the bottom is not
-    // paging history, and a pane that has not been placed yet has not had its
-    // layout read (the old version needed a 250ms window here, because a
-    // just-shown pane reports scrollTop 0 while it settles and paging on that
-    // prepended a batch of history on every tab visit).
+    // Near the top → page in earlier messages. Uses the exact same pure
+    // `shouldPageOlder` decision as the post-commit effect, so an unplaced iOS
+    // resume scroll-to-0 or collapsed pane can never fire a bogus `load-older`.
+    const why = shouldPageOlder({
+      phase: c.phase(hasMoreOlderRef.current),
+      placed: c.hasPlaced(),
+      geo: {
+        scrollTop: Math.max(0, el.scrollTop),
+        scrollHeight: el.scrollHeight,
+        clientHeight: el.clientHeight,
+      },
+      measurable: el.clientHeight >= 40,
+      hasMoreOlder: hasMoreOlderRef.current,
+      loadingOlder: loadingOlderRef.current,
+      haveEvents: events.length > 0,
+      sessionBound: !!(renderedSid.current || session?.current_sid),
+    });
     if (
-      el.scrollTop < topPageZone(el.clientHeight) &&
-      events.length > 0 &&
+      why === 'top-zone' &&
       // Back-pressure: a page already waiting on the reader's gesture is a
       // page we have, so asking for another buys nothing and costs a flush.
       deferredOlder.current.length === 0 &&
-      // THE BUDGET. This path is the one that ran away: it pages whenever the
-      // reader is near the top, and its only limit was reaching the start of
-      // the transcript. Measured at 1,775 rows / 202,971 px and still climbing.
-      // Past the budget the reader gets a button instead — see `showLoadEarlier`.
-      canAutoPageHistory({ loaded: events.length, grants: olderGrants }) &&
-      scroll.current?.phase(hasMoreOlderRef.current) !== 'FOLLOWING'
+      // THE BUDGET. Past the budget the reader gets a button instead — see
+      // `showLoadEarlier`.
+      canAutoPageHistory({ loaded: events.length, grants: olderGrants })
     ) {
       requestOlder();
     }
@@ -5077,11 +5092,6 @@ export const ChatPane = memo(function ChatPane({
 
     return (
       <>
-        {loadingOlder ? (
-          <div className="chat-load-earlier-spinner" aria-hidden="true">
-            <div className="chat-empty-spinner" />
-          </div>
-        ) : null}
         {/* The spawn cards, dropped in WHERE THE SPAWN HAPPENED — the child's
             `created_at` against the entries' own times. Everything that makes
             them what they are is in that one call: they scroll with the
@@ -5320,7 +5330,6 @@ export const ChatPane = memo(function ChatPane({
   }, [
     showTranscript,
     voiced,
-    loadingOlder,
     // Read by the spawn-card interleave below, to decide whether a card older
     // than the loaded window can be placed yet. It was missing, so a card
     // could sit at the wrong edge until some other dependency changed.
@@ -6019,6 +6028,15 @@ export const ChatPane = memo(function ChatPane({
           aria-label="Conversation"
         >
           <div className="chat-list">
+            {/* Out-of-flow top spinner: kept outside `body`'s useMemo so
+              toggling `loadingOlder` mid-scroll never rebuilds the transcript
+              tree on a phone. Still a direct child of `.chat-list` (position:
+              relative) so it rides with the log at 0px flow height. */}
+            {showTranscript && loadingOlder ? (
+              <div className="chat-load-earlier-spinner" aria-hidden="true">
+                <div className="chat-empty-spinner" />
+              </div>
+            ) : null}
             {/* ── THE END OF THE AUTOMATIC BUDGET ────────────────────────────
               Not an error and not a spinner: the history is all still there,
               muxpad has simply stopped dragging it in on its own. One click

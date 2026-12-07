@@ -300,3 +300,45 @@ describe('the mention picker’s ceiling is MEASURED, not derived', () => {
     expect(box).not.toContain('--chat-keyboard-inset');
   });
 });
+
+describe('mobile & load-time scroll wiring invariants', () => {
+  it('runs re-entry (mounted/shown) BEFORE general commit placement', () => {
+    const reentryAt = code.search(/c\.dispatch\(\{\s*t:\s*'shown'/);
+    const placeAt = code.indexOf('if (c?.strandedRestore(hasMoreOlderRef.current))');
+    expect(reentryAt).toBeGreaterThan(-1);
+    expect(placeAt).toBeGreaterThan(reentryAt);
+  });
+
+  it('resolves stranded restores inside useLayoutEffect (before paint and shouldPageOlder)', () => {
+    const layoutStranded = code.indexOf('if (c?.strandedRestore(hasMoreOlderRef.current))');
+    const pagerEffect = code.indexOf('const why = shouldPageOlder({');
+    expect(layoutStranded).toBeGreaterThan(-1);
+    expect(pagerEffect).toBeGreaterThan(layoutStranded);
+    // Must not keep a second post-paint strandedRestore in useEffect.
+    expect(code.match(/strandedRestore\(/g)?.length).toBe(1);
+  });
+
+  it('routes onScroll paging through shouldPageOlder so unplaced resumes never page', () => {
+    const onScrollStart = code.indexOf('const onScroll = () => {');
+    const onScrollEnd = code.indexOf('const deferredOlder = useRef', onScrollStart);
+    const onScrollBody = code.slice(onScrollStart, onScrollEnd);
+    expect(onScrollBody).toContain('shouldPageOlder({');
+    expect(onScrollBody).toContain('placed: c.hasPlaced()');
+  });
+
+  it('keeps loadingOlder out of the transcript body useMemo deps', () => {
+    const bodyStart = code.indexOf('const body = useMemo(() => {');
+    const bodyClose = code.indexOf(']);', bodyStart);
+    expect(bodyStart).toBeGreaterThan(-1);
+    expect(bodyClose).toBeGreaterThan(bodyStart);
+    const bodyBlock = code.slice(bodyStart, bodyClose + 3);
+    const deps = bodyBlock.slice(bodyBlock.lastIndexOf('}, ['));
+    expect(deps).not.toMatch(/\bloadingOlder\b/);
+  });
+
+  it('clears deferredOlder across pane switches, sid rotations, and history resets', () => {
+    // 1x pane reset + 1x sid rotation + 1x merged.reset + 1x flush drain = 4 assignments to []
+    const clears = code.match(/deferredOlder\.current = \[\];/g) ?? [];
+    expect(clears.length).toBeGreaterThanOrEqual(4);
+  });
+});
