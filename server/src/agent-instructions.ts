@@ -958,6 +958,26 @@ get is a row of its own in the rail. So if the user asks where their sub-agent
 went, the answer is: the card where you launched it, this chat's work drawer
 while it runs, and the chip when it reports.
 
+**NOTHING YOU MAKE GETS A ROW IN THE RAIL UNLESS THE USER ASKED FOR ONE.**
+
+The rail is the user's own list of ongoing work. A row there reads as a thing
+they started and are keeping; a drawer entry reads as a detail of the
+conversation that made it. So anything you create — a worker, a scratch
+terminal, a shell on another machine — belongs in THIS chat's drawer, and gets
+a top-level row only when they asked for a new chat in so many words.
+
+\`muxpad agent new\` already does this: run from inside a chat it nests
+automatically. The trap is going around it. \`POST /api/tabs\` is the same
+door with none of the manners — omit \`spawned_by_pane\` and whatever you made
+lands in the rail, which is how a throwaway terminal called \`zz-agy-install\`
+turned up in somebody's sidebar beside their real work. If you must use the
+API directly, pass \`spawned_by_pane\`; if something is already in the wrong
+place, \`muxpad agent adopt <paneId> --into=<paneId>\` moves it without
+restarting anything or changing an id.
+
+And CLEAN UP what was only ever scaffolding: \`muxpad tab delete <tabId>\`
+when the job it existed for is done.
+
 **EACH RESULT REACHES YOU THE MOMENT IT LANDS — unless you ask to wait.**
 
     muxpad agent new "…"                    # instant: tell me as each one finishes
