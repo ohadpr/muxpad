@@ -2110,6 +2110,36 @@ const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    version: 64,
+    /**
+     * CARDS PAGE ORDER — `tab_cards.position`, the owner's own arrangement.
+     *
+     * The page used to order itself: newest-written first, overdue on top.
+     * That is a fine default and a bad permanent answer, because "newest
+     * written" is decided by whichever cron fired last — a quota card that
+     * refreshes hourly climbs over a portfolio card you read every morning,
+     * every hour. Asked for in so many words: "allow reordering cards in cards
+     * view and maintaining their order".
+     *
+     * NULLABLE, and null means "never placed". A card nobody has dragged yet
+     * has no opinion to preserve, so the page puts it ABOVE the placed ones,
+     * newest first — a card an agent just made is the one you have not seen,
+     * and appending it under twelve you have arranged is how it would go
+     * unnoticed. REAL rather than INTEGER so a later "drop between" can take
+     * a midpoint without renumbering the set; today every write renumbers.
+     *
+     * ONE ORDER FOR THE PAGE, not per chat. The page interleaves every chat's
+     * cards, and a per-tab position could not say "the backup card goes
+     * between two of the market chat's".
+     */
+    apply: (db) => {
+      const cols = db.prepare('PRAGMA table_info(tab_cards)').all() as { name: string }[];
+      if (!cols.some((c) => c.name === 'position')) {
+        db.exec('ALTER TABLE tab_cards ADD COLUMN position REAL');
+      }
+    },
+  },
 ];
 
 /** Highest version in the migration list. Exported so a test can assert the

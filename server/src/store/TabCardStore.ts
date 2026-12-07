@@ -140,11 +140,13 @@ export class TabCardStore {
    * `listByTab` calls for one 763-byte answer), and this page would have made
    * the same mistake at a smaller scale.
    *
-   * NEWEST FIRST, because the page is read as "what has happened", and an
-   * ordering by creation would put a card you set this morning under six you
-   * forgot about. A chat with no row (deleted out from under its cards) is
-   * dropped by the inner join rather than rendered as an orphan nobody can
-   * navigate to.
+   * THE OWNER'S ORDER WHERE THERE IS ONE, newest first where there is not.
+   * Cards never placed (`position` null — see migration 64) come FIRST, newest
+   * first, because the page is read as "what has happened" and a card an
+   * agent made this morning is the one you have not seen yet. Placed cards
+   * follow in the order they were put in. A chat with no row (deleted out from
+   * under its cards) is dropped by the inner join rather than rendered as an
+   * orphan nobody can navigate to.
    */
   listAll(): CardWithChat[] {
     const rows = this.db
@@ -158,7 +160,7 @@ export class TabCardStore {
            FROM tab_cards c
            JOIN tabs t ON t.id = c.tab_id
            JOIN workspaces w ON w.id = t.workspace_id
-          ORDER BY c.updated_at DESC, c.id DESC`,
+          ORDER BY c.position IS NOT NULL, c.position ASC, c.updated_at DESC, c.id DESC`,
       )
       .all() as Array<
       RawCard & {
@@ -190,6 +192,32 @@ export class TabCardStore {
         n: number;
       }
     ).n;
+  }
+
+  /**
+   * Put the cards page in this order: `ids[0]` first. Returns how many rows
+   * took a position.
+   *
+   * THE WHOLE LIST, renumbered, rather than one card's move. The client holds
+   * the full order it is showing, and sending all of it makes the write
+   * idempotent — a retried or duplicated request lands the same arrangement
+   * instead of moving a card twice. At the per-chat cap of 12 the largest
+   * install conceivable is a few hundred rows, one transaction.
+   *
+   * An id that is not a card is skipped, not an error: the page was drawn
+   * from a poll up to 30s old, and a card its agent cleared in that window
+   * must not fail the arrangement of every other one. Cards the list leaves
+   * out keep whatever position they had.
+   */
+  reorder(ids: readonly string[]): number {
+    const stmt = this.db.prepare('UPDATE tab_cards SET position = ? WHERE id = ?');
+    let n = 0;
+    this.db.transaction(() => {
+      ids.forEach((id, i) => {
+        n += stmt.run(i, id).changes;
+      });
+    })();
+    return n;
   }
 
   /** Remove one card. True if it existed. */

@@ -16,6 +16,7 @@ export * from './build-id.js';
 export * from './browser-app-slug.js';
 export * from './browser-summons.js';
 export * from './cards.js';
+export * from './card-requests.js';
 export * from './chat-context.js';
 export * from './spawn-delivery.js';
 export * from './task-marker.js';
