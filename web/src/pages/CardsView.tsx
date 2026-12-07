@@ -257,7 +257,8 @@ export function CardsView() {
     const id = refocus.current;
     if (!id) return;
     refocus.current = null;
-    findTile(document, id)?.querySelector<HTMLElement>('.cards-tile-grip')?.focus();
+    // The card itself — the ⠿ it used to focus is gone.
+    findTile(document, id)?.focus();
   });
 
   // ── DRAG ──────────────────────────────────────────────────────────────────
@@ -555,6 +556,8 @@ function scrollerOf(el: HTMLElement): HTMLElement {
 /** Long enough that a resting thumb on a scroll is not a lift, short enough
  *  not to feel like waiting: under use-long-press's 500ms because this hold
  *  starts a MOTION, and the finger is already committed to moving. */
+/** A mouse press shorter than this much movement is a click, not a drag. */
+const DRAG_SLOP_PX = 5;
 const LIFT_HOLD_MS = 350;
 /** How far a thumb may wander during the hold and still lift. 10px, a
  *  little over swipe-axis.ts's 8px tap slop: a thumb pressed on glass is never
@@ -688,11 +691,53 @@ function CardTile({
   } | null>(null);
   const suppressClick = useRef(false);
   const onPointerDown = (e: ReactPointerEvent) => {
+    // ── A MOUSE DRAG, NOW THAT THERE IS NO HANDLE ─────────────────────
+    //
+    // The ⠿ could start a drag on pointerdown because pressing a handle can
+    // only mean "move this". The CARD cannot: a press on it is usually a
+    // click on the chat link, or the start of selecting the text to copy it.
+    //
+    // So a mouse arms and waits. Past DRAG_SLOP_PX of movement it is a drag;
+    // anything shorter stays a click, and a press that begins on a control,
+    // a link, or inside live text selection is never a drag at all.
+    if (e.pointerType === 'mouse') {
+      if (e.button !== 0 || lifted || archived || !onBeginDrag) return;
+      const t = e.target as HTMLElement;
+      if (t.closest('a, button, textarea, input, select, .cards-ask, iframe')) return;
+      if (!document.getSelection()?.isCollapsed) return;
+      const host = e.currentTarget;
+      const pid = e.pointerId;
+      const x0 = e.clientX;
+      const y0 = e.clientY;
+      const arm = (m: PointerEvent) => {
+        if (m.pointerId !== pid) return;
+        if (Math.hypot(m.clientX - x0, m.clientY - y0) < DRAG_SLOP_PX) return;
+        stand();
+        grab(host, pid, false);
+        onBeginDrag(y0);
+      };
+      const stand = () => {
+        window.removeEventListener('pointermove', arm);
+        window.removeEventListener('pointerup', stand);
+        window.removeEventListener('pointercancel', stand);
+      };
+      window.addEventListener('pointermove', arm);
+      window.addEventListener('pointerup', stand);
+      window.addEventListener('pointercancel', stand);
+      return;
+    }
     if (e.pointerType !== 'touch' || lifted) return;
     const target = e.target as HTMLElement;
     // The controls and the request box are their own targets.
     if (target.closest('button, textarea, input, .cards-ask')) return;
-    const inHead = !!target.closest('.cards-tile-head');
+    // THE WHOLE CARD IS THE HANDLE. It used to be the header only, with a
+    // 44px ⠿ beside it — "absolutely hideous", and he is right: a grip on
+    // every row is chrome repeated N times to serve a gesture that can simply
+    // be the card. Hold anywhere that is not a control.
+    //
+    // An HTML card's body is a sandboxed frame that swallows touches, so
+    // there the header is still the only surface a hold can land on. That is
+    // a limit of the frame, not a rule of this component.
     const gesture = {
       x: e.clientX,
       y: e.clientY,
@@ -705,7 +750,7 @@ function CardTile({
       acted: false,
     };
     g.current = gesture;
-    if (inHead && onBeginDrag && !archived) {
+    if (onBeginDrag && !archived) {
       const y = e.clientY;
       const host = e.currentTarget;
       const pid = e.pointerId;
@@ -779,6 +824,24 @@ function CardTile({
       ref={el}
       data-card-id={card.id}
       className={`cards-tile${stale ? ' -stale' : ''}${lifted ? ' -lifted' : ''}`}
+      // ── THE CARD IS THE HANDLE, INCLUDING FOR A KEYBOARD ─────────────
+      //
+      // Removing the ⠿ removed the only thing a keyboard could focus to move
+      // a card, so the card takes that job: focus it and press ↑/↓. Deleting
+      // a control must never delete the only route that does not need a
+      // pointer.
+      tabIndex={0}
+      aria-roledescription="Card, movable with the up and down arrow keys"
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return; // typing in the ask box
+        if (e.key === 'ArrowUp' && canUp) {
+          e.preventDefault();
+          onStep?.(-1);
+        } else if (e.key === 'ArrowDown' && canDown) {
+          e.preventDefault();
+          onStep?.(1);
+        }
+      }}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
@@ -829,36 +892,6 @@ function CardTile({
           </button>
         ) : (
           <span className="cards-tile-acts">
-            {/* ⠿ is the drag handle for a mouse AND the move control for a
-                keyboard: ↑/↓ while it has focus. One target for one verb,
-                rather than a handle plus two arrow buttons per row. */}
-            <button
-              type="button"
-              className="cards-tile-act cards-tile-grip"
-              aria-label={`Move the ${card.name} card. Use the up and down arrow keys.`}
-              title="Drag to move · ↑/↓ with the keyboard"
-              // IMMEDIATE on every pointer, touch included: the handle is
-              // `touch-action: none`, so a press on it can only mean "move
-              // this" and needs no hold to tell it from a scroll.
-              onPointerDown={(e) => {
-                if (!onBeginDrag || (e.pointerType === 'mouse' && e.button !== 0)) return;
-                e.preventDefault();
-                e.stopPropagation();
-                grab(e.currentTarget, e.pointerId, e.pointerType === 'touch');
-                onBeginDrag(e.clientY);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'ArrowUp' && canUp) {
-                  e.preventDefault();
-                  onStep?.(-1);
-                } else if (e.key === 'ArrowDown' && canDown) {
-                  e.preventDefault();
-                  onStep?.(1);
-                }
-              }}
-            >
-              ⠿
-            </button>
             <button
               type="button"
               className={`cards-tile-act cards-tile-ask${asking ? ' -on' : ''}`}

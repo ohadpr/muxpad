@@ -301,14 +301,17 @@ describe('acting on a card', () => {
   it('moves a card with the keyboard and saves the whole arrangement', async () => {
     payload = [card('a'), card('b'), card('c')];
     const el = await render();
-    const grip = el.querySelector<HTMLElement>('[data-card-id="c-a"] .cards-tile-grip');
+    // THE CARD IS THE TARGET, not a handle inside it. The ⠿ was removed —
+    // "absolutely hideous", a 44px grip repeated on every row — and the
+    // keyboard route had to move with it rather than disappear with it.
+    const tile = el.querySelector<HTMLElement>('[data-card-id="c-a"]');
     await act(async () => {
-      grip?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+      tile?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
     });
     expect(tileNames(el)).toEqual(['b', 'a', 'c']);
     expect(calls[0]).toMatchObject({ method: 'PUT', url: '/api/cards/order' });
     expect(JSON.parse(calls[0]?.body ?? '{}')).toEqual({ ids: ['c-b', 'c-a', 'c-c'] });
-    // Focus stays on the handle, so ↓↓↓ keeps moving the same card.
+    // Focus stays on the CARD, so ↓↓↓ keeps moving the same one.
     expect(document.activeElement?.closest('[data-card-id]')?.getAttribute('data-card-id')).toBe(
       'c-a',
     );

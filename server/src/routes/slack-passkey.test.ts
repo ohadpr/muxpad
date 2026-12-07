@@ -123,3 +123,44 @@ it('relay uncertainty makes only one attempt and does not mutate tracking', asyn
   expect(slackBrokerRequest).toHaveBeenCalledTimes(1);
   expect(track).not.toHaveBeenCalled();
 });
+
+/**
+ * ── THE REFUSAL HAS TO ARRIVE INTACT ────────────────────────────────────
+ *
+ * slack-broker.ts preserves the broker's own sentence on a 4xx, because "a
+ * 4xx is a DECISION and its reason is safe to repeat". This relay then threw
+ * it away and answered 502 "Passkey relay unavailable" for everything, so a
+ * refusal the broker had explained precisely reached the owner as "unable
+ * something" — and he sat pressing Approve at a dialog that could never
+ * succeed, because nothing on screen said why.
+ */
+it('repeats the broker’s own sentence on a refusal, with its status', async () => {
+  vi.mocked(slackBrokerRequest).mockRejectedValueOnce(
+    Object.assign(new Error('passkey is not enrolled for this origin'), {
+      status: 403,
+      brokerReason: 'passkey is not enrolled for this origin',
+    }),
+  );
+  const { app } = setup();
+  const r = await app.request('/passkey/decision', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: 'http://localhost' },
+    body: JSON.stringify({ body: { id: 'x' } }),
+  });
+  expect(r.status).toBe(403);
+  expect(await r.json()).toEqual({ error: 'passkey is not enrolled for this origin' });
+});
+
+it('keeps a FAULT generic — a 5xx is not a decision', async () => {
+  vi.mocked(slackBrokerRequest).mockRejectedValueOnce(
+    Object.assign(new Error('boom'), { status: 500, brokerReason: 'internal table missing' }),
+  );
+  const { app } = setup();
+  const r = await app.request('/passkey/decision', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: 'http://localhost' },
+    body: JSON.stringify({ body: { id: 'x' } }),
+  });
+  expect(r.status).toBe(502);
+  expect(JSON.stringify(await r.json())).not.toContain('internal table');
+});

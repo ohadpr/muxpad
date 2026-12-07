@@ -14,7 +14,18 @@ export async function passkeyAPI(path: string, body?: Record<string, unknown>) {
           }),
     });
     const value = await r.json();
-    if (!r.ok) throw Error('Approval unavailable. Check status before trying another decision.');
+    if (!r.ok) {
+      // SAY WHAT IT SAID. This threw one fixed sentence for every failure, so
+      // a refusal the broker had explained precisely reached the person as
+      // "Approval unavailable" — unactionable, and it left them pressing
+      // Approve again at a dialog that could never succeed.
+      const said = (value as { error?: unknown })?.error;
+      throw Error(
+        typeof said === 'string' && said.trim()
+          ? said.trim()
+          : 'Approval unavailable. Check status before trying another decision.',
+      );
+    }
     return value;
   } finally {
     clearTimeout(deadline);
