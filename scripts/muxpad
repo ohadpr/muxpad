@@ -4428,14 +4428,25 @@ cmd_agent_adopt() {
 # anyone will reach for here.
 resolve_tab_id() {
   local id="$1" pane_json
-  pane_json="$(http_request GET "/api/panes/$id" 2>/dev/null || true)"
+  # ── EACH PROBE IN ITS OWN SUBSHELL, AND THAT IS NOT STYLE ───────────────
+  #
+  # `http_request` reports an HTTP error and calls `exit 1`. An `exit` inside
+  # a function is NOT contained by the `if` that called it — it leaves the
+  # whole shell, and here "the whole shell" is the command substitution this
+  # function runs in. So the unresolvable-id message below was unreachable and
+  # a bad id died in COMPLETE SILENCE: no output, exit 1. Measured by passing
+  # one, which is the only reason it was found before it shipped.
+  #
+  # `( … )` contains the exit, so a 404 is a status again and the message is
+  # ours to write.
+  pane_json="$( (http_request GET "/api/panes/$id") 2>/dev/null || true )"
   if [ -n "$pane_json" ]; then
     local tab
     tab="$(printf '%s' "$pane_json" | jq -r '.tab_id // empty')"
     if [ -n "$tab" ]; then printf '%s\n' "$tab"; return 0; fi
   fi
-  if http_request GET "/api/tabs/$id" >/dev/null 2>&1; then printf '%s\n' "$id"; return 0; fi
-  echo "muxpad: no pane or chat with id '$id'" >&2
+  if ( http_request GET "/api/tabs/$id" ) >/dev/null 2>&1; then printf '%s\n' "$id"; return 0; fi
+  echo "muxpad: no pane or chat with id '$id' — pass a pane id or a chat id" >&2
   return 1
 }
 
