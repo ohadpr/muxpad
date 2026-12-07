@@ -584,15 +584,22 @@ describe('slack reaches the host it is scoped to', () => {
     );
   });
 
-  it('still refuses a WRITE — those are a separate decision', async () => {
-    // Reads and the approval poll only. Six write verbs with six bodies to
-    // rebuild, added untested in one go, is how an allowlist stops being one.
-    for (const [method, path] of [
-      ['POST', '/api/slack/post'],
-      ['POST', '/api/slack/dm'],
-      ['POST', '/api/slack/upload'],
-    ] as const) {
-      const res = await api.handle('trayo', method, `${path}?pane=${remote.paneId}&key=k`);
+  it('refuses a write that puts its caller in the QUERY', async () => {
+    // These were once refused outright — "reads and the approval poll only".
+    // They are carried now, and what this pins is the OTHER half: a write
+    // names its pane in the BODY, and a shape that takes no query string does
+    // not get one. (The test that used to live here read as proof the writes
+    // were blocked, while actually proving this; it outlived the rule it
+    // named.)
+    for (const path of [
+      '/api/slack/post',
+      '/api/slack/dm',
+      '/api/slack/upload',
+      '/api/slack/react',
+      '/api/slack/edit',
+      '/api/slack/unpost',
+    ]) {
+      const res = await api.handle('trayo', 'POST', `${path}?pane=${remote.paneId}&key=k`);
       expect(res.status, path).toBe(404);
     }
     expect(fetched).toHaveLength(0);
@@ -687,6 +694,108 @@ describe('a scoped host can actually read Slack, not just list it', () => {
     expect(res.status).toBe(200);
     const sent = JSON.parse(await (fetched[0] as Request).text()) as Record<string, unknown>;
     expect(sent).toEqual({ pane: remote.paneId, key: 'abc123', ref: 'C1', text: 'hello' });
+  });
+
+  /**
+   * ── THE UPLOAD THAT LOOKED LIKE A BROKEN ROUTE ────────────────────────
+   *
+   * Asked to send an image to a test channel, a VM chat ran `muxpad slack
+   * upload` twice, got `curl: (56) Recv failure: Connection reset by peer`
+   * each time, read the channel after each attempt to confirm nothing landed,
+   * and reported that muxpad's upload route was broken. The route was fine —
+   * it was not CARRIED, and a shape this gate does not name never reaches the
+   * Mac at all.
+   */
+  it('carries an upload, with the file bytes intact', async () => {
+    fetched.length = 0;
+    const content = Buffer.from('a'.repeat(400_000)).toString('base64');
+    const res = await api.handle(
+      'trayo',
+      'POST',
+      '/api/slack/upload',
+      JSON.stringify({
+        pane: remote.paneId,
+        key: 'abc123',
+        ref: 'C1',
+        filename: 'shot.png',
+        content,
+        text: 'here',
+      }),
+    );
+    expect(res.status).toBe(200);
+    const sent = JSON.parse(await (fetched[0] as Request).text()) as Record<string, unknown>;
+    // The BYTES SURVIVE. The shared write rule caps every field but `text` at
+    // 300 characters, so routing upload through it would have refused every
+    // real file while looking like it worked.
+    expect(sent.content).toBe(content);
+    expect(sent.filename).toBe('shot.png');
+  });
+
+  it('refuses an upload that is not base64, or is past the route’s own cap', async () => {
+    for (const bad of [
+      { content: 'not base64!!' },
+      { content: 'A'.repeat(13_981_017) },
+      { content: '' },
+      { filename: 'x'.repeat(201) },
+    ]) {
+      fetched.length = 0;
+      const res = await api.handle(
+        'trayo',
+        'POST',
+        '/api/slack/upload',
+        JSON.stringify({
+          pane: remote.paneId,
+          key: 'abc123',
+          ref: 'C1',
+          filename: 'a.png',
+          content: 'QUJD',
+          ...bad,
+        }),
+      );
+      expect(res.status, JSON.stringify(bad).slice(0, 40)).toBe(404);
+      expect(fetched).toHaveLength(0);
+    }
+  });
+
+  it('carries react, edit and unpost — and unpost keeps its own field name', async () => {
+    const cases: Array<[string, Record<string, unknown>]> = [
+      ['/api/slack/react', { ref: 'C1', ts: '1.2', name: 'tada', operation: 'add' }],
+      ['/api/slack/edit', { ref: 'C1', ts: '1.2', text: 'fixed' }],
+      // `channel`, not `ref`: this one route names it differently, and a
+      // rebuild that guessed would forward a body with the field missing.
+      ['/api/slack/unpost', { channel: 'C1', ts: '1.2' }],
+    ];
+    for (const [path, fields] of cases) {
+      fetched.length = 0;
+      const res = await api.handle(
+        'trayo',
+        'POST',
+        path,
+        JSON.stringify({ pane: remote.paneId, key: 'abc123', ...fields }),
+      );
+      expect(res.status, path).toBe(200);
+      const sent = JSON.parse(await (fetched[0] as Request).text()) as Record<string, unknown>;
+      expect(sent, path).toEqual({ pane: remote.paneId, key: 'abc123', ...fields });
+    }
+  });
+
+  it('refuses every new write for a pane that is not this host’s', async () => {
+    for (const [path, fields] of [
+      ['/api/slack/upload', { ref: 'C1', filename: 'a.png', content: 'QUJD' }],
+      ['/api/slack/react', { ref: 'C1', ts: '1.2', name: 'tada', operation: 'add' }],
+      ['/api/slack/edit', { ref: 'C1', ts: '1.2', text: 'x' }],
+      ['/api/slack/unpost', { channel: 'C1', ts: '1.2' }],
+    ] as Array<[string, Record<string, unknown>]>) {
+      fetched.length = 0;
+      const res = await api.handle(
+        'trayo',
+        'POST',
+        path,
+        JSON.stringify({ pane: local.paneId, key: 'abc123', ...fields }),
+      );
+      expect(res.status, path).toBe(404);
+      expect(fetched, path).toHaveLength(0);
+    }
   });
 
   it('drops a field the write did not name, and refuses a foreign pane', async () => {

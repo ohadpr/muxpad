@@ -193,6 +193,58 @@ const slackWriteBody =
     return JSON.stringify(out);
   };
 
+/**
+ * `slack.upload` carries FILE BYTES, so it cannot use {@link slackWriteBody}:
+ * that caps every field but `text` at 300 characters, and base64 of even a
+ * small screenshot is hundreds of kilobytes. A separate rule rather than a
+ * looser shared one — the cap is what stops this shape being a way to push an
+ * arbitrary megabyte payload at the Mac, and widening it for everything to
+ * admit one field would have given that up for `ref` and `filename` too.
+ *
+ * The ceiling is the ROUTE'S OWN (`content: z.string().max(13981016)`), so the
+ * relay refuses what the route would refuse rather than forwarding a body that
+ * is going to 400 at the far end.
+ */
+const slackUploadBody = (raw: string | undefined, ctx: BodyContext): string | null => {
+  let v: Record<string, unknown>;
+  try {
+    v = JSON.parse(raw ?? '{}') as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  const pane = v.pane;
+  const key = v.key;
+  if (typeof pane !== 'string' || !ID.test(pane) || !ctx.paneIsOurs(pane)) return null;
+  if (typeof key !== 'string' || !/^[A-Za-z0-9_.:-]{1,256}$/.test(key)) return null;
+  const str = (x: unknown, max: number): string | null =>
+    typeof x === 'string' && x.length > 0 && x.length <= max ? x : null;
+  const ref = str(v.ref, 300);
+  const filename = str(v.filename, 200);
+  // Base64 and nothing else. The route hands this straight to the broker,
+  // which decodes it: a charset test here means a body that is not base64
+  // never travels at all.
+  const content =
+    typeof v.content === 'string' &&
+    v.content.length > 0 &&
+    v.content.length <= 13_981_016 &&
+    /^[A-Za-z0-9+/]+={0,2}$/.test(v.content)
+      ? v.content
+      : null;
+  if (!ref || !filename || !content) return null;
+  const out: Record<string, unknown> = { pane, key, ref, filename, content };
+  if (v.text !== undefined) {
+    const text = str(v.text, 35_000);
+    if (!text) return null;
+    out.text = text;
+  }
+  if (v.thread_ts !== undefined) {
+    const ts = str(v.thread_ts, 300);
+    if (!ts) return null;
+    out.thread_ts = ts;
+  }
+  return JSON.stringify(out);
+};
+
 const ALLOWED: Allowed[] = [
   // ── muxpad slack ────────────────────────────────────────────────────────
   //
@@ -241,6 +293,50 @@ const ALLOWED: Allowed[] = [
     parts: [],
     rebuild: () => '/api/slack/dm',
     rebuildBody: slackWriteBody(['user']),
+  },
+  // ── AND THE FOUR THAT WERE STILL OUT ────────────────────────────────
+  //
+  // "`unpost`, `edit`, `react` and `upload` stay out until something needs
+  // them" — something did. Asked to send an image to a test channel, a VM
+  // chat ran `muxpad slack upload` twice and got
+  // `curl: (56) Recv failure: Connection reset by peer`, read the channel
+  // after each attempt to check, and concluded the upload route was broken.
+  // It was not: the route was simply not carried, and a shape this gate does
+  // not name never reaches the Mac at all.
+  //
+  // All four now, rather than one more at a time. The original caution was
+  // about adding six untested bodies in one go; each of these has a body rule
+  // naming one field at a time and a test for what it refuses.
+  {
+    method: 'POST',
+    pattern: /^\/api\/slack\/upload$/,
+    parts: [],
+    rebuild: () => '/api/slack/upload',
+    // Its own rule: see slackUploadBody. The shared one caps at 300 bytes.
+    rebuildBody: slackUploadBody,
+  },
+  {
+    method: 'POST',
+    pattern: /^\/api\/slack\/react$/,
+    parts: [],
+    rebuild: () => '/api/slack/react',
+    rebuildBody: slackWriteBody(['ref', 'ts', 'name', 'operation']),
+  },
+  {
+    method: 'POST',
+    pattern: /^\/api\/slack\/edit$/,
+    parts: [],
+    rebuild: () => '/api/slack/edit',
+    rebuildBody: slackWriteBody(['ref', 'ts', 'text']),
+  },
+  {
+    // `channel`, not `ref` — this one route names it that way, and a rebuild
+    // that guessed `ref` would forward a body with the field missing.
+    method: 'POST',
+    pattern: /^\/api\/slack\/unpost$/,
+    parts: [],
+    rebuild: () => '/api/slack/unpost',
+    rebuildBody: slackWriteBody(['channel', 'ts']),
   },
   // ── THE REST OF THE READS ───────────────────────────────────────────
   //
