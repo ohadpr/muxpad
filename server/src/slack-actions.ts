@@ -20,11 +20,23 @@ import { ChatActionStore } from './store/ChatActionStore.js';
 
 /** The verbs worth a card, and what each one's line says. */
 const TITLES: Record<string, (p: Payload) => string> = {
-  'slack.post': (p) => `Posted to ${channel(p)}`,
-  'slack.dm': (p) => `Sent a DM to ${channel(p)}`,
+  // A DM IS NOT A CHANNEL, and `slack post @someone` is TWO broker calls:
+  // `slack.dm` opens the conversation, `slack.post` sends into it. That
+  // produced two cards for one act — "Sent a DM to Slack" followed by
+  // "Posted to a channel (D0AFB3DGGF5)" — the second naming the DM by an
+  // opaque id and calling it a channel. Reported as "why do we have two
+  // cards in the chat for this".
+  //
+  // So the POST says what actually happened, reading the ref: Slack's `D`
+  // prefix is a direct message, `C`/`G` are channels.
+  'slack.post': (p) => (isDM(p) ? 'Sent a DM' : `Posted to ${channel(p)}`),
   'slack.edit': (p) => `Edited a message in ${channel(p)}`,
   'slack.upload': (p) => `Uploaded a file to ${channel(p)}`,
   'slack.react': (p) => `Reacted in ${channel(p)}`,
+  // NO `slack.dm` ENTRY, deliberately: opening a DM conversation delivers
+  // nothing and is always followed by the `slack.post` that does. A card is
+  // "a record of a send", and this is an address lookup wearing a write's
+  // permissions. `recordSlackAction` skips any action with no title here.
   'slack.unpost': (p) => `Deleted a message in ${channel(p)}`,
   // ── SAY WHAT IT IS, NOT WHAT WE CALL IT ───────────────────────────────
   //
@@ -101,10 +113,17 @@ interface Payload {
  * is named as a channel and anything else is shown as given; this is a LABEL,
  * and resolving ids would mean a Slack call per card.
  */
+/** Slack ids are prefixed: `D` a direct message, `C`/`G` a channel. */
+function isDM(p: Payload): boolean {
+  const raw = typeof p.ref === 'string' ? p.ref : typeof p.channel === 'string' ? p.channel : '';
+  return /^D[A-Z0-9]{6,}$/.test(raw) || raw.startsWith('@');
+}
+
 function channel(p: Payload): string {
   const raw = typeof p.ref === 'string' ? p.ref : typeof p.channel === 'string' ? p.channel : '';
   if (!raw) return 'Slack';
-  if (/^[CDG][A-Z0-9]{6,}$/.test(raw)) return `a channel (${raw})`;
+  if (/^D[A-Z0-9]{6,}$/.test(raw)) return 'a DM';
+  if (/^[CG][A-Z0-9]{6,}$/.test(raw)) return `a channel (${raw})`;
   return raw.startsWith('#') || raw.startsWith('@') ? raw : `#${raw}`;
 }
 

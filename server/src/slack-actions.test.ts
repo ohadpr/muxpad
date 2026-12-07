@@ -81,8 +81,20 @@ describe('recording a post', () => {
     expect(store().listForPane(pane)[0]?.title).toBe('Posted to #general');
   });
 
+  it('says DM, not "a channel (D0…)", when the post went to a person', () => {
+    // `slack post @andrey` resolves the person to a conversation id first, so
+    // what the post carries is a `D…` — which is a DM and not a channel.
+    recordSlackAction(db, {
+      action: 'slack.post',
+      payload: { ref: 'D0AFB3DGGF5', text: 'x' },
+      pane,
+      result: { id: REQ, state: 'pending' },
+    });
+    expect(store().listForPane(pane)[0]?.title).toBe('Sent a DM');
+  });
+
   it('draws every verb that is an ACT, and nothing that is a read', () => {
-    const verbs = ['slack.post', 'slack.dm', 'slack.edit', 'slack.upload', 'slack.react'];
+    const verbs = ['slack.post', 'slack.edit', 'slack.upload', 'slack.react'];
     for (const [i, action] of verbs.entries()) {
       recordSlackAction(db, {
         action,
@@ -91,13 +103,18 @@ describe('recording a post', () => {
         result: { id: `${REQ.slice(0, -1)}${i}`, state: 'pending' },
       });
     }
-    // A read is not an act: `slack.read` has no title and records nothing.
-    recordSlackAction(db, {
-      action: 'slack.read',
-      payload: { ref: '#g' },
-      pane,
-      result: { id: REQ, state: 'pending' },
-    });
+    // Neither a read nor a LOOKUP is an act, and so neither has a title or
+    // records anything. `slack.dm` only opens the conversation that the post
+    // above then sends into: carding it put TWO cards in the chat for one
+    // message, the second of them naming the DM by its raw id.
+    for (const action of ['slack.read', 'slack.dm']) {
+      recordSlackAction(db, {
+        action,
+        payload: { ref: '#g', user: 'U01ABCDEF' },
+        pane,
+        result: { id: `${REQ.slice(0, -2)}9${action.length % 10}`, state: 'pending' },
+      });
+    }
     expect(store().listForPane(pane)).toHaveLength(verbs.length);
   });
 
