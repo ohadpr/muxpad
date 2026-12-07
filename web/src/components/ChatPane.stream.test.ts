@@ -238,6 +238,41 @@ describe('the optimistic user echo', () => {
     expect(optimisticEchoLanded([ev('u1', 'user', typed)], sent)).toBe(true);
   });
 
+  /**
+   * ── THE ATTACHMENT CASE, ON A REMOTE CHAT ────────────────────────────────
+   * "I keep seeing double inputted messages after sending them in. A refresh
+   * resolves this" — a screenshot of one message drawn twice with the agent's
+   * `Read` of the attached image between the copies.
+   *
+   * A message names its attachments by the SERVER's path. On a remote host
+   * that path does not exist, so the runner fetches the bytes and rewrites the
+   * text to its own copy before the backend sees it. The echo holds what was
+   * SENT and the transcript holds what was RUN, and the difference is in the
+   * MIDDLE of the string — which neither `===` nor `endsWith` can bridge.
+   * Remote chats only, which is why it took a while to be seen as a bug rather
+   * than a glitch, and a reload cleared it because a reload has no echo.
+   */
+  it('is retired when a remote runner rewrote the attachment path', () => {
+    const sent =
+      'but these numbers differ from the funnel viz we make /Users/ohadpr/.muxpad/attachments/0c0c056a.png';
+    const line =
+      'but these numbers differ from the funnel viz we make /home/ohad/.muxpad/attachments/0c0c056a.png';
+    expect(optimisticEchoLanded([ev('u1', 'user', line)], sent)).toBe(true);
+  });
+
+  it('is retired for a LOCAL attachment too — the path is simply unchanged', () => {
+    const same = 'look at this /Users/ohadpr/.muxpad/attachments/62b45fbb.png';
+    expect(optimisticEchoLanded([ev('u1', 'user', same)], same)).toBe(true);
+  });
+
+  it('does NOT confuse two different attachments', () => {
+    // The bare name is the content hash, so a different file is a different
+    // message — normalising the DIRECTORY away must not normalise that away.
+    const sent = 'see /Users/ohadpr/.muxpad/attachments/aaaaaaaa.png';
+    const line = 'see /home/ohad/.muxpad/attachments/bbbbbbbb.png';
+    expect(optimisticEchoLanded([ev('u1', 'user', line)], sent)).toBe(false);
+  });
+
   it('still refuses an unrelated line that merely carries a context block', () => {
     const sent =
       'ask @Builder v2 about the browser\n\n<muxpad-context count="1">\n- x\n</muxpad-context>';

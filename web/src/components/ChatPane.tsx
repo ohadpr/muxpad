@@ -14,6 +14,7 @@ import {
   type ToolResultEvent,
   type ToolUseEvent,
   attachmentExtForMime,
+  attachmentPathRe,
   composeReviewMessage,
   imageExtForMime,
   isAgentLaunchTool,
@@ -678,14 +679,40 @@ export function streamingPreview(
  * Both sides are therefore normalised the same way before comparing — the
  * decoration the renderer removes is removed here too, rather than this
  * function growing a list of prefixes and suffixes to forgive.
+ *
+ * ── AND A THIRD TIME, FOR AN ATTACHMENT ON A REMOTE CHAT ──────────────────
+ * Reported as "I keep seeing double inputted messages after sending them in. A
+ * refresh resolves this" — with a screenshot of one message drawn twice, the
+ * agent's `Read` of the attached image sitting between the copies.
+ *
+ * A message names its attachments by the SERVER's path. On a REMOTE host that
+ * path does not exist, so the runner fetches the bytes and rewrites the text
+ * to its own copy before the backend sees it (`localizeAttachments`) — so
+ * `/Users/ohadpr/.muxpad/attachments/0c0c056a.png` is stored in the transcript
+ * as `/home/ohad/.muxpad/attachments/0c0c056a.png`. The echo holds what was
+ * SENT and the transcript holds what was RUN, and neither `===` nor `endsWith`
+ * can bridge a difference in the MIDDLE of the string. The bubble therefore
+ * stayed for the length of the turn, on remote chats only, and a reload cleared
+ * it because a reload has no echo to keep.
+ *
+ * The attachment is the same attachment — same bare filename, which is the
+ * content hash — so both sides are reduced to it. Using the shared
+ * `attachmentPathRe` rather than a local path-ish regex is the same rule the
+ * rest of this surface follows: the runner rewrites with that pattern, and a
+ * second opinion about what an attachment path looks like is how the two ends
+ * come to disagree.
  */
+const sameAttachments = (text: string): string =>
+  text.replace(attachmentPathRe(), (_whole, name: string) => name);
+
 export function optimisticEchoLanded(events: readonly ChatEvent[], optimistic: string): boolean {
-  const want = stripMentionContext(optimistic).trimEnd();
+  const normalize = (text: string) => sameAttachments(stripMentionContext(text)).trimEnd();
+  const want = normalize(optimistic);
   if (!want) return false;
   for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i];
     if (e?.kind !== 'user') continue;
-    const have = stripMentionContext(e.text).trimEnd();
+    const have = normalize(e.text);
     return have === want || have.endsWith(want);
   }
   return false;
