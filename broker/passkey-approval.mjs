@@ -520,7 +520,20 @@ export class PasskeyApproval {
     // permission may only rest on the one claim that is already true. Same
     // rule as the session path; enforced here too, because this is the mode
     // this install runs in and a rule in one of two doors is not a rule.
-    if (body.duration !== 'once' && !this.timedOriginTrusted(r.origin))
+    //
+    // THE PROOF HAS TO BE PASSED, NOT JUST CHECKED FOR. `timedOriginTrusted`
+    // takes (origin, proven) and returns `proven === true` for anything that
+    // is not local — so called with ONE argument it answers false for every
+    // remote host, forever, including one that signed its request correctly.
+    // core.mjs passes both at all four of its call sites; this door passed
+    // one, which is the failure the comment above was written to prevent:
+    // "a rule in one of two doors is not a rule".
+    //
+    // What it cost: a verified Trayo request, shown in the dialog as "asked
+    // by trayo — verified", refused every time with a sentence about not
+    // being able to attribute the machine it had just attributed. The owner:
+    // "unable to send slack message for the life of me".
+    if (body.duration !== 'once' && !this.timedOriginTrusted(r.origin, r.originVerified))
       throw Error('Timed approval needs a machine the broker can attribute');
     if (
       r.state !== 'pending' ||
