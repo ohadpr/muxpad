@@ -810,3 +810,97 @@
 [data-theme="memphis"] :is(.chat-drawer__tab, .chat-drawer__row) {
   border-radius: 0;
 }
+
+/* ── A BACKGROUND COMMAND, OPENED ──────────────────────────────────────────
+   The command, how it is doing, and what it has printed — the tail the SDK
+   keeps (at most 8 KB), polled while it runs. Monospace and pre-wrapped
+   because this is a process's output, not prose; its own scroller so a long
+   tail does not push the command off the top. */
+.chat-drawer__cmd {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 100%;
+  min-height: 0;
+  padding: 10px 12px 12px;
+  box-sizing: border-box;
+}
+.chat-drawer__cmd-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.chat-drawer__cmd-meta .chat-drawer__row-live {
+  margin-inline-start: 0;
+}
+.chat-drawer__cmd-id {
+  margin-inline-start: auto;
+  font-size: 0.6875rem;
+  color: var(--d-dim);
+}
+.chat-drawer__cmd-text,
+.chat-drawer__cmd-out {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--d-ink) 6%, transparent);
+  border: 1px solid var(--d-border);
+  font-family: var(--mono-font, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 0.71875rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--d-ink);
+}
+.chat-drawer__cmd-text {
+  flex: 0 0 auto;
+  max-height: 30%;
+  overflow: auto;
+}
+.chat-drawer__cmd-text > span {
+  color: var(--d-dim);
+}
+.chat-drawer__cmd-summary {
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--d-dim);
+}
+.chat-drawer__cmd-out-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--d-dim);
+}
+.chat-drawer__cmd-out-head .chat-drawer__row-sub {
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 400;
+}
+.chat-drawer__cmd-out {
+  flex: 1 1 auto;
+  min-height: 80px;
+  overflow: auto;
+}
+.chat-drawer__cmd .chat-drawer__empty {
+  padding: 0;
+}
+.chat-drawer__cmd-meta .chat-drawer__row-sub {
+  margin-inline-start: 0;
+}
+/* What a command row IS, said once and quietly: a bash script the main
+   agent backgrounded, not a worker with a brief. Faint, lowercase, mono —
+   a tag, not a state. */
+.chat-drawer__kind {
+  flex: 0 0 auto;
+  font-family: var(--mono-font, ui-monospace, monospace);
+  font-size: 0.625rem;
+  color: var(--d-dim);
+  padding: 0 4px;
+  border: 1px solid var(--d-border);
+  border-radius: 4px;
+}

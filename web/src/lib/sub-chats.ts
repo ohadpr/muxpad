@@ -1,4 +1,5 @@
 import type { ChatAction } from '@muxpad/shared';
+import type { BackgroundCommandRow } from './background-commands';
 import { type MentionChat, spawnState } from './chat-mention';
 
 /**
@@ -233,4 +234,76 @@ export function subChatGroups(subs: readonly SubChat[], now: number = Date.now()
       { key: 'earlier', label: 'Earlier', heat: 0, subs: [...earlier].sort(newest) },
     ] as SubChatGroup[]
   ).filter((g) => g.subs.length > 0);
+}
+
+/**
+ * ── ONE PRIMITIVE ON SCREEN, TWO MODELS UNDERNEATH ───────────────────────
+ *
+ * "I only want to see sub-chats as primitives." So a background command — a
+ * Bash call the MAIN model left running — is a row in the same blocks as the
+ * sub-chats, counted the same way and opened the same way.
+ *
+ * The DATA stays separate on purpose. A sub-chat is a chat row in the corpus
+ * whose life is decided by the server's retirement; a command is a member of
+ * the SDK's background LEVEL set, decided by nothing but that set
+ * (server/src/agent-runner/background-commands.ts says why it must not be the
+ * roster). This function is the only place they meet, and it only sorts.
+ */
+export type WorkItem =
+  | { kind: 'chat'; key: string; sub: SubChat }
+  | { kind: 'command'; key: string; cmd: BackgroundCommandRow };
+
+export interface WorkGroup extends Omit<SubChatGroup, 'subs'> {
+  items: WorkItem[];
+}
+
+/** Finished commands kept in the list: the record is useful, a wall of forty
+ *  `cat`s from this morning is not. Running ones are never capped. */
+export const FINISHED_COMMANDS_SHOWN = 12;
+
+export function workGroups(
+  subs: readonly SubChat[],
+  commands: readonly BackgroundCommandRow[],
+  now: number = Date.now(),
+): WorkGroup[] {
+  const at = (i: WorkItem): number =>
+    i.kind === 'chat' ? (i.sub.chat.createdAt ?? 0) : (i.cmd.endedAt ?? i.cmd.startedAt ?? 0);
+  const started = (i: WorkItem): number =>
+    i.kind === 'chat' ? (i.sub.chat.createdAt ?? 0) : (i.cmd.startedAt ?? 0);
+  const items: WorkItem[] = [
+    ...subs.map((sub) => ({ kind: 'chat' as const, key: `c:${sub.chat.tabId}`, sub })),
+    ...commands
+      .filter((c) => c.state === 'running')
+      .map((cmd) => ({ kind: 'command' as const, key: `b:${cmd.key}`, cmd })),
+    ...commands
+      .filter((c) => c.state !== 'running')
+      .slice(0, FINISHED_COMMANDS_SHOWN)
+      .map((cmd) => ({ kind: 'command' as const, key: `b:${cmd.key}`, cmd })),
+  ];
+  const midnight = startOfDay(now);
+  const buckets: Record<SubChatGroup['key'], WorkItem[]> = {
+    running: [],
+    today: [],
+    yesterday: [],
+    earlier: [],
+  };
+  for (const i of items) {
+    const live = i.kind === 'chat' ? subChatIsOpen(i.sub) : i.cmd.state === 'running';
+    if (live) buckets.running.push(i);
+    else if (at(i) >= midnight) buckets.today.push(i);
+    else if (at(i) >= midnight - DAY) buckets.yesterday.push(i);
+    else buckets.earlier.push(i);
+  }
+  // Same orders as subChatGroups: running in start order (no reshuffle under
+  // the cursor), finished newest first.
+  buckets.running.sort((a, b) => started(a) - started(b));
+  const newest = (a: WorkItem, b: WorkItem) => at(b) - at(a);
+  return (
+    [
+      { key: 'running', label: 'Running', heat: 3, items: buckets.running },
+      { key: 'today', label: 'Today', heat: 2, items: buckets.today.sort(newest) },
+      { key: 'yesterday', label: 'Yesterday', heat: 1, items: buckets.yesterday.sort(newest) },
+      { key: 'earlier', label: 'Earlier', heat: 0, items: buckets.earlier.sort(newest) },
+    ] as WorkGroup[]
+  ).filter((g) => g.items.length > 0);
 }

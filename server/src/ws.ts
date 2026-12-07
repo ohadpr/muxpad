@@ -635,6 +635,15 @@ export function attachWsServer(deps: {
     streamBufs.set(paneId, next.length > STREAM_BUF_MAX ? next.slice(-STREAM_BUF_MAX) : next);
   };
   // Fan a frame out to every open chat view of a pane.
+  /**
+   * How each pane's recent background commands ENDED — the drawer's history
+   * (see background-commands.ts, FinishedCommand). Per pane and in the server
+   * rather than on the runner connection, so a runner reconnecting does not
+   * erase what a reader was about to look at. Bounded; never membership.
+   */
+  type EndedCommand = Extract<RunnerFrame, { t: 'background-done' }>['command'];
+  const BACKGROUND_ENDED_CAP = 20;
+  const backgroundEnded = new Map<string, EndedCommand[]>();
   const bcastToPane = (paneId: string, obj: unknown) => {
     for (const fn of chatClients.get(paneId) ?? []) fn(obj);
   };
@@ -877,7 +886,7 @@ export function attachWsServer(deps: {
     backgroundLive: number;
     /** The live set itself, so a (re)connecting client can LIST what is
      *  running rather than only count it. Empty whenever the count is 0. */
-    backgroundCommands: { taskId: string; toolUseId?: string }[];
+    backgroundCommands: { taskId: string; toolUseId?: string; description?: string }[];
     /**
      * When each roster entry's payload last CHANGED, by toolUseId. Not when a
      * frame last arrived — the 5s keepalive re-sends ghosts unchanged, so
@@ -3084,6 +3093,27 @@ export function attachWsServer(deps: {
               // generator still covers this worker.
               console.error('[report] stating failed', err);
             }
+          } else if (frame.t === 'background-done') {
+            const c = frame.command;
+            if (!c || typeof c.taskId !== 'string' || typeof c.status !== 'string') return;
+            const list = (backgroundEnded.get(paneId) ?? []).filter((e) => e.taskId !== c.taskId);
+            list.push(c);
+            backgroundEnded.set(paneId, list.slice(-BACKGROUND_ENDED_CAP));
+            bcastToPane(paneId, { t: 'background-done', command: c });
+          } else if (frame.t === 'task-output') {
+            // A background command's output tail, answering a chat's ask. To
+            // every open view of the pane rather than the one that asked: the
+            // runner frame does not say who, the payload is capped at 8 KiB by
+            // the SDK, and it is only ever produced while somebody is looking.
+            if (typeof frame.taskId !== 'string') return;
+            bcastToPane(paneId, {
+              t: 'task-output',
+              taskId: frame.taskId,
+              ...(typeof frame.output === 'string' ? { output: frame.output } : {}),
+              ...(typeof frame.totalBytes === 'number' ? { totalBytes: frame.totalBytes } : {}),
+              ...(frame.truncated === true ? { truncated: true } : {}),
+              ...(typeof frame.error === 'string' ? { error: frame.error } : {}),
+            });
           } else if (frame.t === 'background') {
             // THE DRAIN IS THE EDGE THAT MATTERS. A worker whose turn ended
             // with a command still running was left un-settled on purpose (see
@@ -3547,6 +3577,9 @@ export function attachWsServer(deps: {
                       : {}),
                   }
                 : {}),
+              ...(backgroundEnded.get(chatPaneId)?.length
+                ? { backgroundEnded: backgroundEnded.get(chatPaneId) }
+                : {}),
               // ── THIS PANE IS RUNNING CODE THE SERVER NO LONGER RUNS ─────
               // Only when true, so a healthy frame is the same bytes it has
               // always been. See runner-build.ts: this is NOT "the runner is
@@ -3754,6 +3787,8 @@ export function attachWsServer(deps: {
             /** `/compact` instructions — what the summary must keep. */
             args?: string;
             answers?: Array<{ question: string; answers: string[] }>;
+            /** `task-output`: the background command to peek at. */
+            taskId?: string;
           }>(data);
           if (!msg) return;
           // App-level heartbeat: the client pings on an interval and treats a
@@ -3797,6 +3832,17 @@ export function attachWsServer(deps: {
           // client's error handler treats errors as a rejected SEND and
           // resets sending/optimistic state — wrong for a menu action that
           // failed while a turn may be streaming.
+          if (msg.t === 'task-output') {
+            // Read-only, no turn, no queue: a peek at what a background
+            // command has printed. The id is bounded and shaped because it is
+            // handed to the SDK verbatim.
+            const taskId = typeof msg.taskId === 'string' ? msg.taskId : '';
+            if (!/^[\w-]{1,64}$/.test(taskId)) return;
+            if (!sendToRunner(chatPaneId, { t: 'task-output', taskId })) {
+              send({ t: 'task-output', taskId, error: 'the agent is not connected right now' });
+            }
+            return;
+          }
           if (msg.t === 'set-model') {
             if (typeof msg.model === 'string' && msg.model.length <= 128) {
               if (!sendToRunner(chatPaneId, { t: 'set-model', model: msg.model })) {

@@ -57,6 +57,11 @@ import {
   composeOutgoingMessage,
   splitMessageAttachments,
 } from '../lib/attachments';
+import {
+  type EndedCommand,
+  type LiveCommand,
+  backgroundCommandRows,
+} from '../lib/background-commands';
 import { browserOpenIntent, injectBrowserMoments } from '../lib/browser-card';
 import { useBrowserFontSize } from '../lib/browser-font';
 import { ACTIONS_POLL_MS, injectActionCards, useChatActions } from '../lib/chat-actions';
@@ -164,7 +169,7 @@ import { BrowserCard } from './BrowserCard';
 import { useBrowsers } from './BrowserCards';
 import { ChatCards } from './ChatCards';
 import { ChatDraft, type ChatDraftHandle } from './ChatDraft';
-import { ChatDrawer, SvgWorkDrawer } from './ChatDrawer';
+import { ChatDrawer, SvgWorkDrawer, type TaskOutput } from './ChatDrawer';
 import { HighlightedText, Markdown } from './ChatMarkdown';
 import { ChatMentionCard, ChatMentionPicker, ChatMentionPill } from './ChatMentionPicker';
 import {
@@ -464,7 +469,9 @@ type ServerMsg =
       /** Background SHELL COMMANDS running right now — see the `background`
        *  frame below. Absent means none. */
       background?: number;
-      backgroundCommands?: { taskId: string; toolUseId?: string }[];
+      backgroundCommands?: LiveCommand[];
+      /** How this pane's recent background commands ended (history only). */
+      backgroundEnded?: EndedCommand[];
       status?: AgentStatus;
       /** The pane's working dir + whether it has project context (git/rules/MCP). */
       cwd?: string;
@@ -481,7 +488,20 @@ type ServerMsg =
    * code. The status line says so in those words, because the only thing
    * worse than not showing this is showing it as something it is not.
    */
-  | { t: 'background'; live: number; commands?: { taskId: string; toolUseId?: string }[] }
+  | { t: 'background'; live: number; commands?: LiveCommand[] }
+  /** A background command ended, and how — the drawer's history, never
+   *  membership (that is the `background` level frame above, alone). */
+  | { t: 'background-done'; command: EndedCommand }
+  /** The tail of one background command's output, answering a `task-output`
+   *  ask (the SDK's own read: at most the last 8 KiB). */
+  | {
+      t: 'task-output';
+      taskId: string;
+      output?: string;
+      totalBytes?: number;
+      truncated?: boolean;
+      error?: string;
+    }
   | { t: 'events'; phase: 'history' | 'live' | 'older'; events: ChatEvent[] }
   | { t: 'older-done'; hasMore: boolean }
   | { t: 'send-ack' }
@@ -2104,9 +2124,31 @@ export const ChatPane = memo(function ChatPane({
   /** The live set itself, so the chip can LIST what is running. A command is
    *  known by its task id; `toolUseId` names the Bash call that launched it,
    *  when the SDK told us — the only thing tying it to the transcript. */
-  const [backgroundCommands, setBackgroundCommands] = useState<
-    { taskId: string; toolUseId?: string }[]
-  >([]);
+  const [backgroundCommands, setBackgroundCommands] = useState<LiveCommand[]>([]);
+  /** How recent commands ended, from the server (bounded there). */
+  const [backgroundEnded, setBackgroundEnded] = useState<EndedCommand[]>([]);
+  /** The last output tail read per task id, for the drawer's command view. */
+  const [taskOutputs, setTaskOutputs] = useState<Record<string, TaskOutput>>({});
+  // The drawer's command rows: the level set (running), joined to this chat's
+  // own Bash tool_uses (what each one IS) and the end records (how it ended).
+  const commandRows = useMemo(
+    () => backgroundCommandRows(events, backgroundCommands, backgroundEnded),
+    [events, backgroundCommands, backgroundEnded],
+  );
+  /** Ask the agent for one command's output tail. Stable, because the drawer
+   *  polls with it from an effect. A closed socket just skips a beat — the
+   *  next poll (or the next open) asks again. */
+  const drawerTitle =
+    backgroundLive > 0
+      ? `This chat’s work — ${backgroundLive} background command${
+          backgroundLive === 1 ? '' : 's'
+        } running${runningSubs > 0 ? `, ${runningSubs} sub-chat${runningSubs === 1 ? '' : 's'}` : ''}`
+      : 'This chat’s work — sub-chats and artifacts';
+  const readTaskOutput = useCallback((taskId: string) => {
+    const sock = wsRef.current;
+    if (sock && sock.readyState === WebSocket.OPEN)
+      sock.send(JSON.stringify({ t: 'task-output', taskId }));
+  }, []);
   // Last progress-frame arrival per task — the staleness horizon for the
   // running-subagents indicator (a background task that's gone silent past
   // it reads as done, not running; its tool_result may never stream here).
@@ -2410,6 +2452,7 @@ export const ChatPane = memo(function ChatPane({
         // unconditionally is what lets the last command clear on a resync.
         setBackgroundLive(msg.background ?? 0);
         setBackgroundCommands(Array.isArray(msg.backgroundCommands) ? msg.backgroundCommands : []);
+        setBackgroundEnded(Array.isArray(msg.backgroundEnded) ? msg.backgroundEnded : []);
       } else if (msg.t === 'events') {
         const fresh = msg.events.filter((e) => !byId.current.has(e.id));
         // A subagent's FINISH notice (matched by tool-use-id) ends it — prune
@@ -2652,6 +2695,16 @@ export const ChatPane = memo(function ChatPane({
       } else if (msg.t === 'background') {
         setBackgroundLive(msg.live);
         setBackgroundCommands(Array.isArray(msg.commands) ? msg.commands : []);
+      } else if (msg.t === 'background-done') {
+        const c = msg.command;
+        if (c && typeof c.taskId === 'string')
+          setBackgroundEnded((prev) =>
+            [...prev.filter((e) => e.taskId !== c.taskId), c].slice(-20),
+          );
+      } else if (msg.t === 'task-output') {
+        const { t: _t, taskId, ...rest } = msg;
+        if (typeof taskId === 'string')
+          setTaskOutputs((prev) => ({ ...prev, [taskId]: { ...rest, at: Date.now() } }));
       } else if (msg.t === 'subagent') {
         const { toolUseId, done } = msg.progress;
         if (done) {
@@ -5689,8 +5742,6 @@ export const ChatPane = memo(function ChatPane({
       {...(session?.assistant ? { assistant: session.assistant } : {})}
       liveLabel={liveLabel}
       agents={rosterAgents}
-      background={backgroundLive}
-      backgroundCommands={backgroundCommands}
       onOpenChat={openChat}
       mode={mode}
       stale={staleRunner}
@@ -5943,11 +5994,18 @@ export const ChatPane = memo(function ChatPane({
             <button
               type="button"
               className="chat-drawer-open"
-              data-running={runningSubs > 0 ? 'true' : undefined}
+              data-running={runningSubs > 0 || backgroundLive > 0 ? 'true' : undefined}
+              data-testid="chat-drawer-open"
               aria-expanded={drawerOpen}
-              aria-label="This chat’s work — sub-chats and artifacts"
-              title="This chat’s work — sub-chats and artifacts"
-              onClick={() => setDrawerOpen((o) => !o)}
+              aria-label={drawerTitle}
+              title={drawerTitle}
+              onClick={() => {
+                // Opened while a command runs, it opens ONTO the commands —
+                // unless the reader left a sub-chat open in there.
+                if (!drawerOpen && backgroundLive > 0)
+                  setDrawer((d) => (d.paneId ? d : { tab: 'subchats', paneId: null }));
+                setDrawerOpen((o) => !o);
+              }}
             >
               <SvgWorkDrawer />
               {/* ── THE BADGE IS A SPINNER WHILE ANYTHING RUNS ──────────
@@ -5962,15 +6020,18 @@ export const ChatPane = memo(function ChatPane({
                   own job, one tap away, and it is almost always one; whether
                   work is happening at all is the thing a closed drawer has
                   to be able to say. */}
-              {runningSubs > 0 ? (
+              {runningSubs > 0 || backgroundLive > 0 ? (
                 <span
                   className="chat-drawer-open__count -spinning"
-                  aria-label={`${runningSubs} running`}
+                  aria-label={`${runningSubs + backgroundLive} running`}
                 />
               ) : null}
             </button>
             {drawerOpen ? (
               <ChatDrawer
+                commands={commandRows}
+                outputs={taskOutputs}
+                onReadOutput={readTaskOutput}
                 tabId={spawnParent ?? tabId}
                 corpus={spawnCorpus}
                 actions={chatActions}

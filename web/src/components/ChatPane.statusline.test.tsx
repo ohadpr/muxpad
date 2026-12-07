@@ -482,35 +482,18 @@ describe('only one surface says the word', () => {
 });
 
 /**
- * BACKGROUND SHELL COMMANDS — the one piece of live work the cockpit used to
- * show nothing for.
- *
- * A `Bash` call the agent backgrounded keeps running after the turn that
- * started it ends. Nothing rendered while it ran; a completion notice arrived
- * in the log minutes later, and the reasonable reaction to it was "what is
- * this, and why is it not a sub-agent?".
- *
- * The answer the cell has to give is the WORD. A sub-agent is a conversation
- * with a pane, a transcript and a report; this is a process with an exit code,
- * and a cell saying "1 running" beside a rail that counts sub-agents would
- * merge the two in the reader's head.
+ * THERE IS NO BACKGROUND-COMMAND CELL. "This '2 bg commands' meaningless
+ * thing" — background commands are rows in the work drawer beside the
+ * sub-chats, and the strip says nothing about them at all.
  */
-describe('the background-command cell', () => {
-  let host: HTMLElement | null = null;
-  let root: ReturnType<typeof createRoot> | null = null;
-  afterEach(() => {
-    act(() => root?.unmount());
-    host?.remove();
-    host = null;
-    root = null;
-  });
-
-  function bar(props: Partial<Parameters<typeof SessionBar>[0]>) {
-    host = document.createElement('div');
+describe('the background-command cell is gone', () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  it('renders nothing that counts commands, and the CSS keeps no rule for it', () => {
+    const host = document.createElement('div');
     document.body.appendChild(host);
-    root = createRoot(host);
+    const root = createRoot(host);
     act(() => {
-      root?.render(
+      root.render(
         <SessionBar
           paneId="p1"
           folder={null}
@@ -519,96 +502,18 @@ describe('the background-command cell', () => {
           liveLabel={null}
           agents={[]}
           mode="agent"
-          {...props}
         />,
       );
     });
-    return host;
-  }
-  const cell = (box: HTMLElement) => box.querySelector('[data-testid="chat-status-bg"]');
-
-  it('renders nothing when no command is running — the common case', () => {
-    expect(cell(bar({}))).toBeNull();
-    expect(cell(bar({ background: 0 }))).toBeNull();
-  });
-
-  it('names the thing — a bg COMMAND, never an agent, never a bare number', () => {
-    const text = cell(bar({ background: 1 }))?.textContent ?? '';
-    expect(text).toBe('1 bg command');
-    expect(text.toLowerCase()).not.toContain('agent');
-  });
-
-  it('counts, and pluralises', () => {
-    expect(cell(bar({ background: 3 }))?.textContent).toBe('3 bg commands');
-  });
-
-  it('spells out in the tooltip what it is and what it is NOT', () => {
-    // The cell has two words; the hover is where the distinction can live.
-    const title = cell(bar({ background: 2 }))?.getAttribute('title') ?? '';
-    expect(title).toContain('Bash');
-    expect(title.toLowerCase()).toContain('not a sub-agent');
-    expect(title).toContain('exit code');
-  });
-
-  it('OPENS, and names what is running', async () => {
-    // It was inert, "because there is nothing to show yet". There is a
-    // little: a task id per command, and sometimes the Bash call that
-    // launched it. Reported as "it's not clickable" — an honest short list
-    // beats a chip you cannot interrogate.
-    const box = bar({
-      background: 2,
-      backgroundCommands: [
-        { taskId: 'task_aaaaaaaaaaaaaaa', toolUseId: 'toolu_1' },
-        { taskId: 'task_bbbbbbbbbbbbbbb' },
-      ],
-    });
-    const btn = cell(box) as HTMLButtonElement;
-    expect(btn.tagName).toBe('BUTTON');
-    expect(btn.getAttribute('aria-expanded')).toBe('false');
-    await act(async () => {
-      btn.click();
-    });
-    const dialog = box.querySelector('[role="dialog"]');
-    expect(dialog).not.toBeNull();
-    const text = dialog?.textContent ?? '';
-    expect(text).toContain('2 background commands running');
-    // Each one named by its id, and honest about whether we know its launcher.
-    expect(text).toContain('task_aaaaaaa');
-    expect(text).toContain('launched by a Bash call');
-    expect(text).toContain('launcher unknown');
-    // And what it is — the distinction the tooltip carries, where a reader
-    // who opened the panel will actually read it.
-    expect(text.toLowerCase()).toContain('no transcript');
-  });
-
-  it('says so plainly when the runner reports only a count', async () => {
-    // A version-skewed runner sends `live` and no set. The panel must not
-    // render an empty box that looks like nothing is running.
-    const box = bar({ background: 1 });
-    const btn = cell(box) as HTMLButtonElement;
-    await act(async () => {
-      btn.click();
-    });
-    const dialog = box.querySelector('[role="dialog"]');
-    expect(dialog?.textContent ?? '').toContain('reports only a count');
-  });
-
-  it('does not animate — a composer strip that pulses for minutes is worse', () => {
-    const css = readFileSync(join(import.meta.dirname, 'ChatPane.css'), 'utf8');
-    const rule = /\.chat-status-seg\.-bg\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
-    expect(rule).not.toContain('animation');
-    // IT IS NOW THE CELL THAT GIVES WAY, and deliberately: this strip gets
-    // ~320px for four cells, and it used to hold 180px at `flex-shrink: 0`
-    // while `Chat` rendered as `(` and `rebase` as `r(`. A count can
-    // ellipsize — its icon still says what it is — but a control nobody can
-    // read or aim at is not a control.
-    expect(rule).toContain('flex: 0 1 auto');
-  });
-
-  it('coexists with the other cells rather than replacing them', () => {
-    const box = bar({ background: 1, mode: 'chat', liveLabel: liveStatusLabel({ chats: 2 }) });
-    expect(cell(box)).not.toBeNull();
-    expect(box.querySelector('.chat-status-seg.-mode')).not.toBeNull();
+    expect(host.querySelector('[data-testid="chat-status-bg"]')).toBeNull();
+    expect(host.textContent ?? '').not.toMatch(/bg command/);
+    act(() => root.unmount());
+    host.remove();
+    const flat = readFileSync(join(import.meta.dirname, 'ChatPane.css'), 'utf8').replace(
+      /\/\*[\s\S]*?\*\//g,
+      '',
+    );
+    expect(flat).not.toMatch(/\.chat-status-seg\.-bg/);
   });
 });
 
