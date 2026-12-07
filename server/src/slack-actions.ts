@@ -88,6 +88,8 @@ interface Payload {
   text?: unknown;
   emoji?: unknown;
   filename?: unknown;
+  /** slack.users: the username that was looked up, on a refused card. */
+  name?: unknown;
   /** msgvault reads: the message id, or the query that was run. */
   id?: unknown;
   query?: unknown;
@@ -313,16 +315,52 @@ function refusedBy(action: string | undefined): string {
  * refused is not a record. `declined` rather than `failed` for the usual
  * reason — a rule said no, nothing broke.
  */
+/**
+ * What a REFUSAL of an untitled verb says.
+ *
+ * A read is not an act and gets no card, but a read muxpad REFUSED is exactly
+ * the thing worth a record — so {@link recordSlackRefusal} draws one for every
+ * verb, titled or not. Its fallback was the action id, which put rows reading
+ * literally `slack.thread` and `slack.channels` in the log: a machine
+ * identifier in the one line a person reads. `slack.dm` joined them the moment
+ * it stopped being an act of its own.
+ *
+ * So the refused verbs say what was asked for, in prose. The last-resort case
+ * is for a verb this build has never heard of — an older client against a
+ * newer broker — and names the system at least.
+ */
+const REFUSED: Record<string, (p: Payload) => string> = {
+  'slack.read': (p) => `Tried to read ${channel(p)}`,
+  'slack.thread': (p) => `Tried to read a thread in ${channel(p)}`,
+  'slack.search': (p) => `Tried to search Slack for ${JSON.stringify(p.query ?? '')}`,
+  'slack.channels': () => 'Tried to list the Slack channels',
+  'slack.users': (p) => `Tried to look up ${p.name ? `@${String(p.name)}` : 'a Slack user'}`,
+  'slack.dm': () => 'Tried to open a DM',
+};
+
+/** The title a refusal card carries: its own, the act's, or the system's. */
+function refusedTitle(action: string, p: Payload): string {
+  const own = REFUSED[action];
+  if (own) return own(p);
+  const act = TITLES[action];
+  if (act) return act(p);
+  // `slack.x` → "A Slack action muxpad does not know (x)". Never the bare id.
+  const [system, verb] = [
+    action.slice(0, action.indexOf('.')),
+    action.slice(action.indexOf('.') + 1),
+  ];
+  return system ? `An unknown ${system} action (${verb})` : action;
+}
+
 export function recordSlackRefusal(
   db: Database.Database,
   input: { action: string; payload: unknown; pane: string; why: string },
 ): void {
   try {
-    const title = TITLES[input.action];
     new ChatActionStore(db).record({
       pane_id: input.pane,
       kind: input.action,
-      title: title ? title((input.payload ?? {}) as Payload) : input.action,
+      title: refusedTitle(input.action, (input.payload ?? {}) as Payload),
       state: 'declined',
       body: bodyOf(input.action, (input.payload ?? {}) as Payload),
       detail: input.why,

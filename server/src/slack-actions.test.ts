@@ -7,6 +7,7 @@ import { hostMayPublishAs } from './publish-actions.js';
 import {
   readable,
   recordSlackAction,
+  recordSlackRefusal,
   resolveSlackAction,
   stateFromBroker,
 } from './slack-actions.js';
@@ -141,6 +142,32 @@ describe('recording a post', () => {
         result: { id: REQ, state: 'pending' },
       }),
     ).not.toThrow();
+  });
+});
+
+describe('a refusal muxpad made itself', () => {
+  // These card even for a read: "I asked and nothing happened" is the state
+  // the whole mechanism exists to make visible. What they must not say is the
+  // action id — the log held rows titled literally `slack.thread`.
+  const refused = (action: string, payload: Record<string, unknown> = {}) => {
+    recordSlackRefusal(db, { action, payload, pane, why: 'no' });
+    return store().listForPane(pane).at(-1)?.title;
+  };
+
+  it('says what was asked for, never the action id', () => {
+    expect(refused('slack.thread', { ref: '#general' })).toBe('Tried to read a thread in #general');
+    expect(refused('slack.channels')).toBe('Tried to list the Slack channels');
+    expect(refused('slack.users', { name: 'andrey' })).toBe('Tried to look up @andrey');
+    // No longer an act of its own, so it has no TITLES entry to fall back on.
+    expect(refused('slack.dm', { user: 'U01ABCDEF' })).toBe('Tried to open a DM');
+  });
+
+  it('still uses the act’s own words when it has them', () => {
+    expect(refused('slack.post', { ref: '#general', text: 'x' })).toBe('Posted to #general');
+  });
+
+  it('names the system for a verb this build has never heard of', () => {
+    expect(refused('slack.huddle')).toBe('An unknown slack action (huddle)');
   });
 });
 
