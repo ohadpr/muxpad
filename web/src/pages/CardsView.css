@@ -236,9 +236,14 @@
    with no easing — any transition here is lag under the pointer. */
 .cards-tile.-lifted {
   z-index: 5;
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+  /* THE LIFT MUST BE SEEN THE INSTANT IT HAPPENS. A phone has no cursor, and
+     "wonky" was partly not knowing whether the card was held. `scale` is its
+     own property, so it composes with the drag's translateY instead of being
+     overwritten by it. */
+  scale: 1.025;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.34);
   border-color: color-mix(in srgb, var(--accent, var(--fg)) 45%, var(--border));
-  transition: none;
+  transition: scale 90ms ease-out, box-shadow 90ms ease-out;
   cursor: grabbing;
 }
 .cards-list.-dragging {
@@ -302,9 +307,20 @@
   .cards-tile-acts {
     opacity: 1;
   }
-  .cards-tile-grip,
+  /* × goes on touch: one stray thumb from the chat link is a removal, and
+     the swipe already does it. ⠿ STAYS — it was hidden too, and hold-to-drag
+     with nothing to see was found only by accident, on the headline. A
+     gesture with no visible handle is a feature only its author knows. */
   .cards-tile-remove {
     display: none;
+  }
+  /* A thumb target: 44px, Apple's minimum. The glyph stays small; the box
+     around it is what has to be big. */
+  .cards-tile-grip {
+    min-width: 44px;
+    min-height: 44px;
+    margin: -8px 0;
+    font-size: 18px;
   }
   .cards-tile-ask {
     min-width: 32px;

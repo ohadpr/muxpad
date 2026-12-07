@@ -273,6 +273,16 @@ export function CardsView() {
     startY: number;
     lastY: number;
     startTop: number;
+    /** The page's scroll offset at lift, so a scroll mid-drag (the edge
+     *  auto-scroll, or one iOS began anyway) moves the row with the finger
+     *  instead of leaving it behind by the distance scrolled. */
+    startScroll: number;
+    /** How far the page could scroll at lift. The held card is transformed,
+     *  and a transformed box EXTENDS the scrollable area — so without this
+     *  cap, auto-scroll pushes the card down, the card grows the page, and
+     *  the page scrolls on into nothing. Measured on a touch run: 3,513px
+     *  scrolled on a page that was ~600px taller than the screen. */
+    maxScroll: number;
     before: string[];
   } | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
@@ -290,8 +300,11 @@ export function CardsView() {
     if (!d || !el) return;
     // offsetTop is layout, which a transform does not touch — so this is
     // where the row now SITS, and the transform is the rest of the way to
-    // the finger.
-    el.style.transform = `translateY(${d.lastY - d.startY - (el.offsetTop - d.startTop)}px)`;
+    // the finger. The scroll delta is added because the finger is in
+    // VIEWPORT coordinates and offsetTop is not: before this, any scroll
+    // during a drag left the card that many pixels away from the thumb.
+    const scrolled = scrollerOf(el).scrollTop - d.startScroll;
+    el.style.transform = `translateY(${d.lastY - d.startY + scrolled - (el.offsetTop - d.startTop)}px)`;
   }, [tileEl]);
   useLayoutEffect(() => {
     if (dragging) follow();
@@ -306,6 +319,8 @@ export function CardsView() {
         startY: clientY,
         lastY: clientY,
         startTop: el.offsetTop,
+        startScroll: scrollerOf(el).scrollTop,
+        maxScroll: scrollerOf(el).scrollHeight - scrollerOf(el).clientHeight,
         before: live.current.baseIds,
       };
       generation.current++;
@@ -316,10 +331,10 @@ export function CardsView() {
   );
   useEffect(() => {
     if (!dragging) return;
-    const onMove = (e: PointerEvent) => {
+    const reorderAt = () => {
       const d = drag.current;
       if (!d) return;
-      d.lastY = e.clientY;
+      const y = d.lastY;
       const group = live.current.groupOf(d.id);
       const i = group.indexOf(d.id);
       const prev = group[i - 1];
@@ -331,9 +346,9 @@ export function CardsView() {
       const prevMid = mid(prev);
       const nextMid = mid(next);
       let ids: string[] | null = null;
-      if (prev && prevMid !== null && e.clientY < prevMid)
+      if (prev && prevMid !== null && y < prevMid)
         ids = placeNextTo(live.current.baseIds, d.id, prev, 'before');
-      else if (next && nextMid !== null && e.clientY > nextMid)
+      else if (next && nextMid !== null && y > nextMid)
         ids = placeNextTo(live.current.baseIds, d.id, next, 'after');
       if (ids) {
         generation.current++;
@@ -341,6 +356,36 @@ export function CardsView() {
       }
       follow();
     };
+    const onMove = (e: PointerEvent) => {
+      const d = drag.current;
+      if (!d) return;
+      d.lastY = e.clientY;
+      reorderAt();
+    };
+    // EDGE AUTO-SCROLL. A list taller than a phone screen could not be
+    // reordered past the fold at all: the thumb hits the bottom of the glass
+    // and the target is still below it. Within EDGE px of the scroller's
+    // top or bottom the page scrolls under the held card, faster the closer.
+    const EDGE = 64;
+    let raf = 0;
+    const tick = () => {
+      raf = requestAnimationFrame(tick);
+      const d = drag.current;
+      const el = d ? tileEl(d.id) : null;
+      if (!d || !el) return;
+      const sc = scrollerOf(el);
+      const box = sc.getBoundingClientRect();
+      const top = Math.max(box.top, 0);
+      const bottom = Math.min(box.bottom, window.innerHeight);
+      let v = 0;
+      if (d.lastY < top + EDGE) v = -Math.ceil((top + EDGE - d.lastY) / 6);
+      else if (d.lastY > bottom - EDGE) v = Math.ceil((d.lastY - (bottom - EDGE)) / 6);
+      if (!v) return;
+      const before = sc.scrollTop;
+      sc.scrollTop = Math.max(0, Math.min(d.maxScroll, before + v));
+      if (sc.scrollTop !== before) reorderAt();
+    };
+    raf = requestAnimationFrame(tick);
     const finish = (commit: boolean) => {
       const d = drag.current;
       drag.current = null;
@@ -358,13 +403,20 @@ export function CardsView() {
       else setOverride(null);
     };
     const onUp = () => finish(true);
-    const onCancel = () => finish(false);
+    // A CANCELLED touch keeps the card where it was on screen, not where it
+    // started. A cancel is the browser's decision, not the person's, and a
+    // card that silently jumps back to its old slot after being carried there
+    // reads as the drag being broken — it was, in the first version. Escape,
+    // which IS the person's decision, still puts it back.
+    const onCancel = () => finish(true);
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') finish(false);
     };
-    // THE SCROLL HAS TO BE REFUSED, NOT IGNORED. A touch drag that the page
-    // also scrolls is two motions fighting; a non-passive touchmove that
-    // prevents default is the only lever iOS honours once the hold has fired.
+    // A BACKSTOP, not the mechanism. The ⠿ handle is `touch-action: none`,
+    // so a drag from it never starts a scroll in the first place — which is
+    // the only reliable way, because the browser decides pan-or-not at
+    // touchstart. A drag lifted by holding the HEADER started on a `pan-y`
+    // surface, and this is all that can stop that one scrolling.
     const noScroll = (e: TouchEvent) => e.preventDefault();
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
@@ -377,6 +429,7 @@ export function CardsView() {
       window.removeEventListener('pointercancel', onCancel);
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('touchmove', noScroll);
+      cancelAnimationFrame(raf);
     };
   }, [dragging, follow, tileEl]);
 
@@ -408,7 +461,7 @@ export function CardsView() {
               stopped — comes first.
               <span className="cards-touch-hint">
                 {' '}
-                Swipe a card left to remove it; hold its header to move it.
+                Swipe a card left to remove it; drag ⠿ to move it.
               </span>
             </p>
           </div>
@@ -489,13 +542,37 @@ function findTile(root: ParentNode, id: string): HTMLElement | null {
   return null;
 }
 
+/** The element the page scrolls in — `.hosted`, which is `overflow-y: auto`
+ *  — or the document when the page is not inside one. */
+function scrollerOf(el: HTMLElement): HTMLElement {
+  return (
+    el.closest<HTMLElement>('.hosted') ??
+    (document.scrollingElement as HTMLElement | null) ??
+    document.documentElement
+  );
+}
+
 /** Long enough that a resting thumb on a scroll is not a lift, short enough
  *  not to feel like waiting: under use-long-press's 500ms because this hold
  *  starts a MOTION, and the finger is already committed to moving. */
 const LIFT_HOLD_MS = 350;
-/** The tap-vs-drag slop — swipe-axis.ts's, so the two gestures on one row
- *  agree on when a touch stopped being a tap. */
-const HOLD_SLOP = 8;
+/** How far a thumb may wander during the hold and still lift. 10px, a
+ *  little over swipe-axis.ts's 8px tap slop: a thumb pressed on glass is never
+ *  still, and on the phone the first version's lift failed on real holds. */
+const HOLD_SLOP = 10;
+
+/** Lift `el` for this pointer: capture the stream, so iOS cannot retarget or
+ *  drop it as the row moves under the finger, and buzz where that exists —
+ *  on a phone there is no cursor to say the card is held. */
+function grab(el: Element, pointerId: number, touch: boolean): void {
+  try {
+    el.setPointerCapture(pointerId);
+  } catch {
+    // The pointer already ended (a hold timer firing just as the finger
+    // lifted). The drag's own pointerup listener ends it cleanly.
+  }
+  if (touch) navigator.vibrate?.(10);
+}
 
 /**
  * One card as a FULL-WIDTH ROW: the chat it belongs to across the top left,
@@ -630,10 +707,12 @@ function CardTile({
     g.current = gesture;
     if (inHead && onBeginDrag && !archived) {
       const y = e.clientY;
+      const host = e.currentTarget;
+      const pid = e.pointerId;
       gesture.hold = window.setTimeout(() => {
         gesture.hold = null;
         gesture.acted = true;
-        navigator.vibrate?.(10);
+        grab(host, pid, true);
         onBeginDrag(y);
       }, LIFT_HOLD_MS);
     }
@@ -758,9 +837,14 @@ function CardTile({
               className="cards-tile-act cards-tile-grip"
               aria-label={`Move the ${card.name} card. Use the up and down arrow keys.`}
               title="Drag to move · ↑/↓ with the keyboard"
+              // IMMEDIATE on every pointer, touch included: the handle is
+              // `touch-action: none`, so a press on it can only mean "move
+              // this" and needs no hold to tell it from a scroll.
               onPointerDown={(e) => {
-                if (e.pointerType !== 'mouse' || e.button !== 0 || !onBeginDrag) return;
+                if (!onBeginDrag || (e.pointerType === 'mouse' && e.button !== 0)) return;
                 e.preventDefault();
+                e.stopPropagation();
+                grab(e.currentTarget, e.pointerId, e.pointerType === 'touch');
                 onBeginDrag(e.clientY);
               }}
               onKeyDown={(e) => {
