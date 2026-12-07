@@ -150,6 +150,23 @@ export class SimScroller implements ScrollSurface {
     return { id: last.id, offset: this.contentHeight - last.height - viewportTop };
   }
 
+  backupAnchors(afterId: string): Anchor[] {
+    if (this.hidden || this.rows.length === 0) return [];
+    let top = 0;
+    const out: Anchor[] = [];
+    let found = false;
+    for (const r of this.rows) {
+      if (found) {
+        out.push({ id: r.id, offset: top - this.scrollTop });
+        if (out.length >= 2) break;
+      } else if (r.id === afterId) {
+        found = true;
+      }
+      top += r.height;
+    }
+    return out;
+  }
+
   hitBox(): RowBox | null {
     return this.hitId === null ? null : this.rowBox(this.hitId);
   }
@@ -227,6 +244,33 @@ export class SimScroller implements ScrollSurface {
   prepend(rows: SimRow[]): this {
     const grew = rows.reduce((n, r) => n + r.height, 0);
     this.rows = [...rows, ...this.rows];
+    return this.grewAbove(grew);
+  }
+
+  /**
+   * Older history arriving at the top AND replacing/merging the first existing
+   * row — models an ActionGroup whose head id moves earlier when a prepended
+   * batch ends in contiguous actions, or an orphan `tool_result` consumed by a
+   * prepended `tool_use`. `mergedRow` replaces `this.rows[0]`.
+   */
+  prependMergingFirst(rows: SimRow[], mergedRow: SimRow): this {
+    const oldFirst = this.rows[0];
+    if (!oldFirst) return this.prepend([...rows, mergedRow]);
+    const grew = rows.reduce((n, r) => n + r.height, 0) + (mergedRow.height - oldFirst.height);
+    this.rows = [...rows, mergedRow, ...this.rows.slice(1)];
+    return this.grewAbove(grew);
+  }
+
+  /**
+   * Older history arriving at the top AND consuming (removing) the first
+   * existing row — models a 128 KB byte tail that started on an orphan
+   * `tool_result` whose matching `tool_use` arrives in the older batch.
+   */
+  prependConsumingFirst(rows: SimRow[]): this {
+    const oldFirst = this.rows[0];
+    if (!oldFirst) return this.prepend(rows);
+    const grew = rows.reduce((n, r) => n + r.height, 0) - oldFirst.height;
+    this.rows = [...rows, ...this.rows.slice(1)];
     return this.grewAbove(grew);
   }
 
