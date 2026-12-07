@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
 import { browserTestDb } from '../test-helpers/browserTestDb.js';
+import { insertChatPane } from '../test-helpers/chatPane.js';
 import { SUMMONS_HOLD_MS, awaitingPanes, liveSummonsAt } from './AwaitingPerson.js';
 import { BrowserEvents } from './BrowserEvents.js';
 
@@ -53,12 +54,7 @@ describe('which panes are parked', () => {
       `INSERT INTO tabs (id, slug, name, layout, workspace_id, created_at, updated_at)
        VALUES (?,?,?,?,?,0,0)`,
     ).run(tab, tab.toLowerCase(), tab, JSON.stringify(pane), `ws-${tab}`);
-    d.prepare('INSERT INTO panes (id, tab_id, kind, created_at) VALUES (?,?,?,?)').run(
-      pane,
-      tab,
-      'agent',
-      1,
-    );
+    insertChatPane(d, { id: pane, tabId: tab, createdAt: 1 });
   };
 
   it('is the agent pane of every chat whose browser is waiting on a person', () => {

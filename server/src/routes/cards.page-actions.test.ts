@@ -28,7 +28,7 @@ const tab = (id: string, retiredAt: number | null = null) =>
 
 // A chat pane AS PRODUCTION MAKES IT: kind `shell`, with an agent session.
 // A hand-written `kind='agent'` row is what let a resolver that never matches
-// a real chat pass its tests (see chatAgentPane).
+// a real chat pass its tests (see agentPaneForTab).
 const agentPane = (id: string, tabId: string) => {
   db.prepare(
     `INSERT INTO panes (id, tab_id, kind, cwd, created_at) VALUES (?, ?, 'shell', '/', 0)`,
