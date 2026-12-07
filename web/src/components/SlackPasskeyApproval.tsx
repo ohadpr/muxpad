@@ -175,6 +175,8 @@ export function SlackPasskeyApproval({
    * layer is the thing that hid the password manager in the first place.
    */
   const [awaitingPasskey, setAwaitingPasskey] = useState(false);
+  /** Lets the dialog's Cancel stop a ceremony that is already on screen. */
+  const ceremonyAbort = useRef<AbortController | null>(null);
   const [error, setError] = useState('');
   const [secureURL, setSecureURL] = useState('');
   const [outcome, setOutcome] = useState('');
@@ -406,23 +408,47 @@ export function SlackPasskeyApproval({
        * never evidence of approval, and the decision is submitted below on
        * the strength of the signed response alone.
        */
+      // ── THE SAME CARD STAYS ON SCREEN, OUT OF THE TOP LAYER ─────────
+      //
+      // It cannot stay a MODAL dialog: `showModal()` puts it in the top
+      // layer, which paints above a password manager's injected overlay —
+      // that is the bug where 1Password's picker was visible and
+      // unclickable. But `show()` is the same element in ordinary flow, so
+      // the card the person was reading is still there, under the picker
+      // rather than over it.
+      //
+      // The earlier attempt closed it and drew a small "Confirm with your
+      // passkey" panel instead. The owner, correctly: "i don't want that i
+      // want the original modal to remain, for the buttons to become
+      // disabled or something while the passkey is being engaged except for
+      // an ability to close that modal and cancel the operation."
       dialog.current?.close();
-      if (decision === 'approve') setAwaitingPasskey(true);
+      if (decision === 'approve') {
+        setAwaitingPasskey(true);
+        dialog.current?.show();
+      }
       let response: Awaited<ReturnType<typeof passkeyCeremony>>;
       try {
-        response = await passkeyCeremony(ceremony, false, {
-          purpose: 'slack-decision',
-          requestID: request.id,
-          fingerprint: request.fingerprint,
-          action: request.action,
-          teamID: request.teamID,
-          payload: request.payload,
-          decision,
-          duration: chosen,
-          scope: chosen === 'once' ? null : (request.timedScope ?? 'slack-team-all-v2'),
-        });
+        ceremonyAbort.current = new AbortController();
+        response = await passkeyCeremony(
+          ceremony,
+          false,
+          {
+            purpose: 'slack-decision',
+            requestID: request.id,
+            fingerprint: request.fingerprint,
+            action: request.action,
+            teamID: request.teamID,
+            payload: request.payload,
+            decision,
+            duration: chosen,
+            scope: chosen === 'once' ? null : (request.timedScope ?? 'slack-team-all-v2'),
+          },
+          ceremonyAbort.current.signal,
+        );
       } catch (e) {
         setAwaitingPasskey(false);
+        ceremonyAbort.current = null;
         // Cancelled, or no passkey offered.
         //
         // APPROVE brings the card back, because before this change the dialog
@@ -444,6 +470,12 @@ export function SlackPasskeyApproval({
       // nothing stays pinned above the composer while THAT finishes — rightly,
       // because a strip that outlives its own sentence is just furniture.
       setAwaitingPasskey(false);
+      ceremonyAbort.current = null;
+      // …and the card goes with it. It was kept open (non-modally) only to
+      // hold the person's place DURING the ceremony; the signed submission
+      // that follows is muxpad's work, not theirs, and a card that outlives
+      // its own question is furniture.
+      dialog.current?.close();
       if (!intentLive()) return;
       // The native confirmation is finished. Return to chat while the single
       // signed submission completes; closing is never evidence of approval.
@@ -565,39 +597,6 @@ export function SlackPasskeyApproval({
   };
   return (
     <>
-      {/* ── THE DIALOG CLOSED, AND THAT USED TO LOOK LIKE "DONE" ────────
-          Clicking Approve closed the modal and left a 12px line in the page
-          flow, and then — a beat later — 1Password's picker appeared. The
-          owner: "i click approve i think i'm done and then the passkey thing
-          opens, it's a bit disorienting."
-
-          So the weight stays. This is the same centred panel over the same
-          dimmed page that the dialog was, and it holds until the ceremony
-          finishes. What it is NOT is a <dialog showModal()>, and that is the
-          entire point: the top layer paints above a password manager's
-          injected overlay, which is what made the picker visible and
-          unclickable before the dialog started closing here.
-
-          TWO RULES FOR WHOEVER TOUCHES THIS NEXT, both load-bearing:
-            · the z-index stays LOW (see the CSS). 1Password sits near the
-              top of the integer range; ours must lose to it on purpose.
-            · `pointer-events: none` throughout. This panel is a statement,
-              not a control, and nothing it draws may intercept a click meant
-              for the picker underneath the cursor. */}
-      {awaitingPasskey && !outcome && (
-        <output className="slack-passkey-waiting" aria-live="assertive">
-          <div className="slack-passkey-waiting__panel">
-            <span className="slack-passkey-waiting__key" aria-hidden="true">
-              🔑
-            </span>
-            <p className="slack-passkey-waiting__title">Confirm with your passkey</p>
-            <p className="slack-passkey-waiting__body">
-              Your password manager should be asking now. Nothing is approved until you confirm it
-              there.
-            </p>
-          </div>
-        </output>
-      )}
       {outcome && (
         <output className="slack-passkey-inline">
           {/* NO SLACK MARK ON A NON-SLACK RESULT. A Slack logo over "request
@@ -807,9 +806,28 @@ export function SlackPasskeyApproval({
                 {busy ? 'Confirming…' : expired ? 'Expired' : 'Approve with passkey'}
               </button>
             </div>
-            {error && (
-              <button type="button" className="slack-passkey-close" disabled={busy} onClick={close}>
-                Close
+            {/* ── THE WAY OUT, INCLUDING MID-CEREMONY ────────────────────
+                While the passkey is being engaged both decision buttons are
+                disabled (`busy`), which is what the owner asked for — "the
+                buttons become disabled or something" — but a disabled card
+                with no exit is a trap if the picker never appears or is
+                dismissed behind something. So Cancel stays live and ABORTS
+                the ceremony, which rejects `credentials.get` and dismisses
+                the platform UI with it. */}
+            {(error || awaitingPasskey) && (
+              <button
+                type="button"
+                className="slack-passkey-close"
+                onClick={() => {
+                  if (awaitingPasskey) {
+                    ceremonyAbort.current?.abort();
+                    ceremonyAbort.current = null;
+                    return;
+                  }
+                  close();
+                }}
+              >
+                {awaitingPasskey ? 'Cancel' : 'Close'}
               </button>
             )}
           </>

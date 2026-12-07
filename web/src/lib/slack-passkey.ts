@@ -119,6 +119,8 @@ export async function passkeyCeremony(
   raw: Record<string, any>,
   registration = false,
   expected?: Record<string, unknown>,
+  /** Aborts the platform ceremony — the dialog's Cancel while it is running. */
+  signal?: AbortSignal,
 ) {
   const rpID = registration ? raw.rp?.id : raw.options?.rpId;
   if (typeof rpID !== 'string' || !/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(rpID))
@@ -174,7 +176,7 @@ export async function passkeyCeremony(
         id: dec(c.id),
       })),
     };
-    credential = await navigator.credentials.create({ publicKey: options });
+    credential = await navigator.credentials.create({ publicKey: options, ...(signal ? { signal } : {}) });
   } else {
     if (spec.rpId !== expectedRP || !['discouraged', 'required'].includes(spec.userVerification))
       throw Error('Unexpected approval origin or policy');
@@ -188,7 +190,7 @@ export async function passkeyCeremony(
         id: dec(c.id),
       })),
     };
-    credential = await navigator.credentials.get({ publicKey: options });
+    credential = await navigator.credentials.get({ publicKey: options, ...(signal ? { signal } : {}) });
   }
   if (!credential || !('rawId' in credential)) throw Error('Passkey cancelled');
   const c = credential as PublicKeyCredential;

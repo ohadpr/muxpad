@@ -381,59 +381,27 @@ dialog.slack-passkey-dialog button:disabled {
   unicode-bidi: isolate;
 }
 
-/* ── WAITING FOR THE PASSKEY, AT THE WEIGHT THE DIALOG HAD ────────────────
-   Clicking Approve closed the modal and left a one-line notice in the page
-   flow; the picker then appeared a beat later and the whole thing read as
-   "it vanished, and now something else is happening". This keeps the screen
-   looking exactly as committed as it did a moment earlier.
+/* ── THE CARD WHILE THE PASSKEY IS BEING ENGAGED ─────────────────────────
+   Same element, demoted from modal to ordinary flow with `show()` so that a
+   password manager's overlay — which lives near the top of the z-index range
+   — paints ABOVE it. A `showModal()` dialog is in the top layer and would be
+   over the picker, which is the bug where 1Password was visible and
+   unclickable.
 
-   IT IS NOT A <dialog showModal()>, AND MUST NOT BECOME ONE. The top layer
-   paints above a password manager's injected overlay — that is what made
-   1Password's picker visible and unclickable, and why the dialog closes here
-   at all. */
-.slack-passkey-waiting {
+   It must therefore keep its own backdrop by hand (a modal dialog gets one
+   free) and sit LOW. Raising this z-index re-creates that bug. */
+.slack-passkey-dialog[open]:not(:modal) {
+  position: fixed;
+  z-index: 40;
+  margin: auto;
+  inset: 0;
+}
+.slack-passkey-dialog[open]:not(:modal)::before {
+  content: "";
   position: fixed;
   inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  z-index: -1;
   background: color-mix(in srgb, #000 46%, transparent);
-  /* LOW ON PURPOSE. 1Password and friends inject overlays near the top of
-     the z-index range; this has to lose to them. Raising it "to make sure
-     the panel is visible" re-creates the exact bug this file's dialog
-     already closes itself to avoid. */
-  z-index: 40;
-  /* A STATEMENT, NOT A CONTROL. Nothing drawn here may swallow a click aimed
-     at the picker — which, being above us, is where the cursor is going. */
+  /* Informational only: never swallow a click meant for the picker above. */
   pointer-events: none;
-}
-
-.slack-passkey-waiting__panel {
-  max-width: 320px;
-  padding: 20px 22px;
-  border-radius: 12px;
-  border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--fg);
-  text-align: center;
-  font: 0.8125rem / 1.5 system-ui;
-  box-shadow: 0 12px 40px rgb(0 0 0 / 35%);
-}
-
-.slack-passkey-waiting__key {
-  display: block;
-  font-size: 1.6rem;
-  line-height: 1;
-  margin-bottom: 10px;
-}
-
-.slack-passkey-waiting__title {
-  margin: 0 0 4px;
-  font-size: 0.9375rem;
-  font-weight: 600;
-}
-
-.slack-passkey-waiting__body {
-  margin: 0;
-  color: var(--fg-dim);
 }
