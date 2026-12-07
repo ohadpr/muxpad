@@ -8,7 +8,7 @@
  * those numbers is tested against a full layout model in
  * chat-scroll-controller.test.ts.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { domScrollSurface, firstVisibleRow } from './chat-scroll-dom';
 
 /** A scroll container whose geometry we state outright. */
@@ -262,6 +262,147 @@ describe('takeReaderIntent — which wheels are the reader', () => {
     wheel(el, { deltaX: 30, deltaY: -2 });
     wheel(el, { deltaY: -10, ctrlKey: true });
     expect(s.takeReaderIntent()).toBe(0);
+  });
+});
+
+describe('iOS rubber-band overscroll keeps rowBox & anchorHere aligned with clamped geometry', () => {
+  it('corrects row tops during top rubber-band (scrollTop < 0)', () => {
+    // User pulled past the top by 50px: el.scrollTop = -50, so m0 visually sits
+    // at top = +50 while geometry().scrollTop clamps to 0.
+    const rows = [
+      { id: 'm0', top: 50, height: 200 },
+      { id: 'm1', top: 250, height: 200 },
+    ];
+    const el = scroller({ scrollTop: -50, scrollHeight: 10_000, clientHeight: 800, rows });
+    const s = domScrollSurface(() => el);
+    expect(s.geometry().scrollTop).toBe(0);
+    expect(s.rowBox('m0')?.top).toBe(0);
+    expect(s.anchorHere()).toEqual({ id: 'm0', offset: 0 });
+  });
+
+  it('corrects row tops during bottom rubber-band (scrollTop > maxScrollTop)', () => {
+    // maxScrollTop = 9200, user pulled 50px past the bottom (scrollTop = 9250):
+    // m46 (docTop = 9200) visually sits at top = -50.
+    const rows = [
+      { id: 'm45', top: -250, height: 200 },
+      { id: 'm46', top: -50, height: 200 },
+    ];
+    const el = scroller({ scrollTop: 9250, scrollHeight: 10_000, clientHeight: 800, rows });
+    const s = domScrollSurface(() => el);
+    expect(s.geometry().scrollTop).toBe(9200);
+    expect(s.rowBox('m46')?.top).toBe(0);
+    expect(s.anchorHere()).toEqual({ id: 'm46', offset: 0 });
+  });
+});
+
+describe('touch lifecycle & iOS momentum tracking in domScrollSurface', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const touchEv = (type: string, touches: Array<{ clientX: number; clientY: number }>) => {
+    const ev = new Event(type, { bubbles: true });
+    Object.defineProperty(ev, 'touches', { value: touches });
+    return ev;
+  };
+
+  it('does not open a glide window on a stationary tap (no drag)', () => {
+    vi.useFakeTimers();
+    const el = scroller({ scrollTop: 500, scrollHeight: 10_000, clientHeight: 800 });
+    const s = domScrollSurface(() => el);
+    s.inMotion(); // wire
+    el.dispatchEvent(touchEv('touchstart', [{ clientX: 100, clientY: 300 }]));
+    expect(s.inMotion()).toBe(true);
+    el.dispatchEvent(touchEv('touchend', []));
+    expect(s.inMotion()).toBe(false);
+  });
+
+  it('stays in motion across a 2.5s iPhone momentum fling while scrollTop keeps moving', () => {
+    vi.useFakeTimers();
+    const el = scroller({ scrollTop: 5000, scrollHeight: 10_000, clientHeight: 800 });
+    const s = domScrollSurface(() => el);
+    s.inMotion(); // wire
+    el.dispatchEvent(touchEv('touchstart', [{ clientX: 100, clientY: 300 }]));
+    el.dispatchEvent(touchEv('touchmove', [{ clientX: 100, clientY: 360 }]));
+    el.dispatchEvent(touchEv('touchend', []));
+    // Simulate 2500ms of momentum scrolling (past the old 1600ms ceiling).
+    for (let t = 0; t < 25; t++) {
+      vi.advanceTimersByTime(100);
+      el.scrollTop -= 40;
+      el.dispatchEvent(new Event('scroll'));
+      expect(s.inMotion()).toBe(true);
+    }
+    // Once velocity reaches zero for >140ms, motion ends.
+    vi.advanceTimersByTime(200);
+    expect(s.inMotion()).toBe(false);
+  });
+
+  it('stays in motion while rubber-band overscrolled after finger lifts', () => {
+    vi.useFakeTimers();
+    const el = scroller({ scrollTop: -30, scrollHeight: 10_000, clientHeight: 800 });
+    const s = domScrollSurface(() => el);
+    s.inMotion();
+    el.dispatchEvent(touchEv('touchstart', [{ clientX: 100, clientY: 300 }]));
+    el.dispatchEvent(touchEv('touchmove', [{ clientX: 100, clientY: 340 }]));
+    el.dispatchEvent(touchEv('touchend', []));
+    vi.advanceTimersByTime(200);
+    // Still overscrolled (-30 < 0), so bounce has not settled yet.
+    expect(s.inMotion()).toBe(true);
+    el.scrollTop = 0;
+    el.dispatchEvent(new Event('scroll'));
+    vi.advanceTimersByTime(200);
+    expect(s.inMotion()).toBe(false);
+  });
+
+  it('keeps touching true on multi-touch touchend while another finger remains down', () => {
+    const el = scroller({ scrollTop: 500, scrollHeight: 10_000, clientHeight: 800 });
+    const s = domScrollSurface(() => el);
+    s.inMotion();
+    el.dispatchEvent(
+      touchEv('touchstart', [
+        { clientX: 100, clientY: 300 },
+        { clientX: 200, clientY: 300 },
+      ]),
+    );
+    // One finger lifts, one remains on screen.
+    el.dispatchEvent(touchEv('touchend', [{ clientX: 100, clientY: 300 }]));
+    expect(s.inMotion()).toBe(true);
+    // Final finger lifts.
+    el.dispatchEvent(touchEv('touchend', []));
+    expect(s.inMotion()).toBe(false);
+  });
+
+  it('ignores horizontal touch swipes and 2-finger pinch in takeReaderIntent', () => {
+    const el = scroller({ scrollTop: 500, scrollHeight: 10_000, clientHeight: 800 });
+    const s = domScrollSurface(() => el);
+    s.takeReaderIntent();
+    el.dispatchEvent(touchEv('touchstart', [{ clientX: 100, clientY: 300 }]));
+    // Mostly horizontal swipe across a code block.
+    el.dispatchEvent(touchEv('touchmove', [{ clientX: 180, clientY: 304 }]));
+    expect(s.takeReaderIntent()).toBe(0);
+    // 2-finger pinch.
+    el.dispatchEvent(
+      touchEv('touchmove', [
+        { clientX: 180, clientY: 260 },
+        { clientX: 220, clientY: 360 },
+      ]),
+    );
+    expect(s.takeReaderIntent()).toBe(0);
+  });
+
+  it('does not let our own setScrollTop extend a glide', () => {
+    vi.useFakeTimers();
+    const el = scroller({ scrollTop: 500, scrollHeight: 10_000, clientHeight: 800 });
+    const s = domScrollSurface(() => el);
+    s.inMotion();
+    el.dispatchEvent(touchEv('touchstart', [{ clientX: 100, clientY: 300 }]));
+    el.dispatchEvent(touchEv('touchmove', [{ clientX: 100, clientY: 330 }]));
+    el.dispatchEvent(touchEv('touchend', []));
+    // Programmatic writes during quiet window must not count as user glide.
+    vi.advanceTimersByTime(100);
+    s.setScrollTop(520);
+    vi.advanceTimersByTime(100);
+    expect(s.inMotion()).toBe(false);
   });
 });
 

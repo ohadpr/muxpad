@@ -71,6 +71,14 @@ export interface ScrollSurface {
   /** The row under the viewport top right now, or null if nothing is anchorable. */
   anchorHere(): Anchor | null;
   /**
+   * Up to two sibling rows immediately below `afterId`, viewport-relative.
+   *
+   * Used to hold a LIVE reader on the exact same pixel if row 0 vanishes during
+   * an older-history prepend (a leading ActionGroup merging with prepended
+   * actions, or an orphan `tool_result` consumed by its prepended `tool_use`).
+   */
+  backupAnchors?(afterId: string): Anchor[];
+  /**
    * The current search hit's MARK, or null if none is rendered.
    *
    * Found by the DOM's `[data-search-hit]` marker rather than by an id, because
@@ -198,6 +206,8 @@ export class ChatScrollController {
   private sawEnd: number | null = null;
   /** Previous anchor's document position, to distinguish motion from relayout. */
   private wasDocumentTop: number | null = null;
+  /** Sibling rows immediately below `was`, to survive leading-row merges/consumptions. */
+  private backups: Array<{ anchor: Anchor; docTop: number }> = [];
   /** A commit observed the gesture before its queued native scroll event. */
   private pendingReader = false;
   /** Hidden remains a gate even if the DOM is already measurable on resume. */
@@ -341,30 +351,32 @@ export class ChatScrollController {
     this.intentSinceSettle += this.surface.takeReaderIntent();
   }
 
-  place(reconcileReader = true): void {
+  /** How far content above the reader shifted since the last settle. */
+  private documentShift(scrollTop: number): number {
+    if (this.was && this.wasDocumentTop !== null) {
+      const oldBox = this.surface.rowBox(this.was.id);
+      if (oldBox) return oldBox.top + scrollTop - this.wasDocumentTop;
+    }
+    for (const b of this.backups) {
+      const box = this.surface.rowBox(b.anchor.id);
+      if (box) return box.top + scrollTop - b.docTop;
+    }
+    return 0;
+  }
+
+  place(reconcileReader = true): boolean {
     // Nothing to read — a hidden or mid-relayout pane. We have NOT looked, so
     // the gate stays shut.
-    if (this.hidden || !this.surface.measurable()) return;
+    if (this.hidden || !this.surface.measurable()) return false;
     // The reader is holding a selection. Moving the view now takes the words
     // out from under their finger and, on iOS, collapses the selection — see
     // `selecting()` for the report this comes from. Deliberately BEFORE
     // `observe()`: nothing about this frame should be recorded as the reader's
     // position either, or the next place() would re-seat to a spot chosen
     // while they were busy.
-    if (this.surface.selecting()) return;
+    if (this.surface.selecting()) return false;
     this.observe();
     const before = this.surface.geometry();
-    const oldBox = this.was ? this.surface.rowBox(this.was.id) : null;
-    /**
-     * A streaming commit may beat the native scroll event, so `place()` has to
-     * decide whether a `scrollTop` it did not write was the READER or the
-     * engine compensating for a prepend — and overwrite only the second.
-     *
-     * ── HOW MUCH THE DOCUMENT MOVED, WHICH IS KNOWABLE ────────────────────
-     * The anchor row's DOCUMENT coordinate shifts by exactly what was inserted
-     * above it. That is true on every engine, because it is a fact about the
-     * content rather than about scrolling.
-     */
     /**
      * How far the document moved UNDER the reader, which is knowable on every
      * engine because it is a fact about content rather than about scrolling:
@@ -374,10 +386,7 @@ export class ChatScrollController {
      * reader must be carried through, and an append, which must not move them
      * at all.
      */
-    const shift =
-      oldBox && this.wasDocumentTop !== null
-        ? oldBox.top + before.scrollTop - this.wasDocumentTop
-        : 0;
+    const shift = this.documentShift(before.scrollTop);
     const stillDocument = Math.abs(shift) <= 1;
     /** A shrink the engine clamped to the new maximum: layout, by itself. */
     const clampedShrink =
@@ -385,118 +394,118 @@ export class ChatScrollController {
       before.scrollTop < this.sawTop &&
       before.scrollTop >= before.scrollHeight - before.clientHeight;
     const fromGeometry = this.sawTop === null ? 0 : before.scrollTop - this.sawTop;
-    /**
-     * ── INPUT IS EVIDENCE OF WHO MOVED, NOT A DISTANCE ───────────────────
-     * The reader's half of this frame is OBSERVED rather than inferred — see
-     * `takeReaderIntent` for why the inference is impossible. But what the
-     * observation can honestly say is WHO and WHICH WAY, not how far:
-     *
-     *   · it is not a quantity that has to clear a noise floor. A macOS
-     *     trackpad opens a slow gesture at about 1px per event. This used to
-     *     require |input| > 1, the settle at the end of every place zeroed
-     *     what fell short, and a streaming chat places every 16–30ms — so a
-     *     slow gesture never accumulated past the floor and every place
-     *     re-wrote the end over the pixel the browser had just scrolled.
-     *     Measured in Chromium: 1px ×80 while streaming moved 0px, 79 writes.
-     *     Any nonzero input is a person.
-     *
-     *   · it is not a distance either: whether `scrollTop` already includes
-     *     it is up to the browser. See the write below.
-     *
-     * A shrink clamped to the new maximum is layout — when nobody touched
-     * anything. A wheel the clamp absorbed is still the reader's.
-     *
-     * ── AND THE INPUT IS NOT THE ONLY WAY TO SCROLL ──────────────────────
-     * Dragging the SCROLLBAR fires no wheel, no touch and no key — and nor
-     * does a middle-click autoscroll or a click in the scrollbar track. When
-     * nothing arrived above the reader there is nothing for the engine to
-     * compensate, so any movement must be theirs and plain arithmetic settles
-     * it. Its 1px floor stays: with no input behind it, a 1px move is as
-     * likely fractional geometry as a person.
-     */
     const fromInput = this.intentSinceSettle;
+    const moving = this.surface.inMotion();
     const readerTouched = fromInput !== 0;
-    const readerMoved =
-      reconcileReader &&
-      this.state.placed &&
-      (readerTouched || (stillDocument && Math.abs(fromGeometry) > 1 && !clampedShrink));
+    // During an active touch/momentum glide on a still document, even sub-1px
+    // steps (e.g. 120Hz ProMotion deceleration frames) are the reader moving.
+    const geometryMoved =
+      stillDocument && !clampedShrink && (moving ? fromGeometry !== 0 : Math.abs(fromGeometry) > 1);
+    const readerMoved = reconcileReader && this.state.placed && (readerTouched || geometryMoved);
 
     // We have looked. Everything below is about what we found; this is true
     // either way, including when the answer is "we do not know where the reader
     // belongs yet". See the `measured` input.
     this.state = next(this.state, { t: 'measured' });
+
+    // ── NEVER WRITE `scrollTop` WHILE THE READER IS IN MOTION ───────────────
+    // A passive commit or resize landing during a finger drag, iOS momentum
+    // fling, or rubber-band bounce must never fight the user or abort WebKit
+    // momentum. Older history is already deferred; anything else (streaming,
+    // image decodes, spawn cards) leaves scrollTop untouched and re-syncs
+    // tracking so the glide continues uninterrupted.
+    if (reconcileReader && moving) {
+      if (readerMoved) {
+        this.wrote = null;
+        const carried = this.sawTop === null ? null : this.sawTop + (stillDocument ? 0 : shift);
+        this.state = next(this.state, {
+          t: 'reader-moved',
+          here: this.surface.anchorHere(),
+          atEnd: this.followingAfter(before, carried, this.sawEnd, Math.sign(fromInput)),
+        });
+        this.pendingReader = true;
+        this.settled();
+        return true;
+      }
+      if (!stillDocument) {
+        // Content shifted above an active glide (e.g. lazy image decoded).
+        // Re-sync live intent and baseline so subsequent glide scroll events
+        // see a still document and motion ending never snaps them backwards.
+        if (this.state.intent.at === 'row' && this.state.intent.live) {
+          const here = this.surface.anchorHere();
+          if (here) {
+            this.state = {
+              ...this.state,
+              intent: { at: 'row', id: here.id, offset: here.offset, live: true },
+            };
+          }
+        }
+        this.settled();
+      }
+      return false;
+    }
+
     const geo = this.surface.geometry();
     const { intent } = this.state;
-    const target = targetFor(intent, geo, this.boxFor());
+    let target = targetFor(intent, geo, this.boxFor());
+    let recoveredLive = false;
+    if (target === null && intent.at === 'row' && intent.live) {
+      // Live anchor vanished (leading ActionGroup merged with prepended actions,
+      // or orphan tool_result consumed by its prepended tool_use). Hold the
+      // exact viewport position via the first surviving row immediately below.
+      for (const b of this.backups) {
+        const box = this.surface.rowBox(b.anchor.id);
+        if (!box) continue;
+        target = targetFor(
+          { at: 'row', id: b.anchor.id, offset: b.anchor.offset, live: true },
+          geo,
+          box,
+        );
+        recoveredLive = true;
+        break;
+      }
+      if (!recoveredLive) {
+        // Entire list replaced (e.g. /compact): re-anchor in place instead of
+        // remaining stuck on a dead row id.
+        const here = this.surface.anchorHere();
+        if (here) {
+          this.state = {
+            ...this.state,
+            intent: { at: 'row', id: here.id, offset: here.offset, live: true },
+          };
+        }
+      }
+    }
     if (target === null) {
       // We do not know where the reader belongs — the transcript has not
       // arrived, or the message is older than the loaded window. Leave the
       // scroll exactly where it is and let the seek page history in. This is
       // where a ratio fallback used to place a guess.
-      //
       this.settled();
-      return;
+      return false;
     }
-    /**
-     * ── PAY THE SHIFT FIRST, THEN THE GESTURE ────────────────────────────
-     * `target` is where the reader's row belongs with whatever the engine did
-     * not pay made up — an absolute position, which is why the same arithmetic
-     * serves an engine that pays nothing, one that pays in full, and one that
-     * pays a fraction. The gesture then applies ON TOP of that.
-     *
-     * The order is the point. Reconciling first — asking "where is the reader
-     * now?" before the prepend is compensated — reads an anchor that is still
-     * displaced by everything the engine has not paid, and files THAT as the
-     * reader's chosen position. On an engine that pays nothing, that is the
-     * entire prepend: a 2000px jump recorded as intent.
-     */
-    /**
-     * Where the reader belongs when they have just moved.
-     *
-     * NOT `target + intentPx`. `target` answers the OLD intent, and while the
-     * reader is following the tail that intent is "the end" — so an append of
-     * 200px landing in the same frame as an upward nudge would re-follow to
-     * the new end and then back off by the nudge, carrying the reader 200px
-     * down the document they were trying to leave. Their position is a fact;
-     * only what moved above them is a correction.
-     *
-     * ── AND NOT `sawTop + intentPx` EITHER, WHEN NOTHING MOVED ABOVE ─────
-     * That form assumed the gesture's input and its motion are both visible
-     * here, or both not yet. In Chromium they are independent: the wheel event
-     * often reaches the page BEFORE the compositor's scroll reaches
-     * `scrollTop`, and the engine then applies its delta on top of whatever
-     * `scrollTop` is — including a write we made in the gap. Measured:
-     *
-     *     wheel -30 at 6464 → place() writes 6433.5 → scroll event at 6404
-     *
-     * 300px of wheel moved 390–450px while a reply streamed, and exactly 300
-     * when it did not (no place() ran in the gap).
-     *
-     * When the document stood still there is nothing to correct at all: the
-     * reader's position is wherever the browser has them, and whatever part of
-     * the gesture it has not applied yet it will apply itself. So the answer is
-     * `scrollTop` as it stands — no write — and that is right in every order
-     * the input and the motion can arrive in.
-     *
-     * When something DID move above them, the shift has to be paid and the
-     * order is genuinely ambiguous: `scrollTop - sawTop` is the engine's
-     * payment plus whatever of the gesture the browser has applied, and two
-     * unknowns do not come out of one number. The arithmetic below assumes the
-     * gesture is already in `scrollTop`, which is what a prepend landing
-     * mid-gesture was measured doing (see `takeReaderIntent`); history is held
-     * back during touch motion precisely so this frame stays rare.
-     */
     const want = !readerMoved
       ? target
       : stillDocument || this.sawTop === null
         ? before.scrollTop
         : this.sawTop + shift + fromInput;
+    let didWrite = false;
     if (!alreadyThere(want, geo.scrollTop)) {
       // Not already true, so pay. Where scroll anchoring has already put the
       // row back, the target equals the current position and we stay out of
       // the way — the double-pay defence, with no feature test.
       this.wrote = want;
       this.surface.setScrollTop(want);
+      didWrite = true;
+    }
+    if (recoveredLive && !readerMoved) {
+      const here = this.surface.anchorHere();
+      if (here) {
+        this.state = {
+          ...this.state,
+          intent: { at: 'row', id: here.id, offset: here.offset, live: true },
+        };
+      }
     }
     if (readerMoved) {
       // The reader is the authority: whatever they are looking at NOW is the
@@ -522,10 +531,29 @@ export class ChatScrollController {
         if (end !== null && !alreadyThere(end, after.scrollTop)) {
           this.wrote = end;
           this.surface.setScrollTop(end);
+          didWrite = true;
         }
       }
     }
-    this.settled();
+    // When a passive place() saw no reader motion, wrote nothing, and the
+    // document was still, keep `sawTop` intact so slow continuous drags (<1px
+    // per commit) accumulate past the 1px floor instead of being swallowed and
+    // later reverted. Explicit dispatches (`reconcileReader === false`) always
+    // settle so `was` and `backups` track the new intent.
+    if (
+      reconcileReader &&
+      !didWrite &&
+      !readerMoved &&
+      stillDocument &&
+      this.sawTop !== null &&
+      this.was !== null
+    ) {
+      this.intentSinceSettle = 0;
+      this.sawEnd = geo.scrollHeight - geo.clientHeight;
+    } else {
+      this.settled();
+    }
+    return readerMoved;
   }
 
   /**
@@ -548,6 +576,12 @@ export class ChatScrollController {
     this.sawTop = geo.scrollTop;
     this.sawEnd = geo.scrollHeight - geo.clientHeight;
     this.wasDocumentTop = this.was ? this.was.offset + this.sawTop : null;
+    this.backups = this.was
+      ? (this.surface.backupAnchors?.(this.was.id) ?? []).map((anchor) => ({
+          anchor,
+          docTop: anchor.offset + geo.scrollTop,
+        }))
+      : [];
   }
 
   /**
@@ -562,38 +596,31 @@ export class ChatScrollController {
     if (this.hidden || !this.surface.measurable()) return false;
     this.observe();
     const geo = this.surface.geometry();
-    // Captured BEFORE anything can refresh it, and refreshed for every event —
-    // the reader's and the engine's alike. An engine adjustment that goes
-    // unrecorded here would leave a pre-adjustment number for the reader's next
-    // gesture to be compared against, and the direction below would be a
-    // statement about the engine's move rather than theirs.
     const prevTop = this.sawTop;
     const prevEnd = this.sawEnd;
-    this.sawTop = geo.scrollTop;
-    this.sawEnd = geo.scrollHeight - geo.clientHeight;
     const here = this.surface.anchorHere();
-    // The same two facts `place()` weighs, so neither entry point can reach a
-    // conclusion the other would not. See `intentSinceSettle`.
-    const oldBox = this.was ? this.surface.rowBox(this.was.id) : null;
-    const shift =
-      oldBox && this.wasDocumentTop !== null ? oldBox.top + geo.scrollTop - this.wasDocumentTop : 0;
+    const shift = this.documentShift(geo.scrollTop);
+    const documentShifted = Math.abs(shift) > 1;
+    const moving = this.surface.inMotion();
     const isReader = scrollEventIsTheReader({
       wrote: this.wrote,
       scrollTop: geo.scrollTop,
       here,
       was: this.was,
       placed: this.state.placed,
-      documentShifted: Math.abs(shift) > 1,
+      documentShifted,
       // Any nonzero input is a person — see `readerTouched` in `place()`.
       inputMoved: this.intentSinceSettle !== 0,
+      movedDuringMotion: moving && prevTop !== null && geo.scrollTop !== prevTop,
     });
-    // `was` is refreshed by `place()`, and only by `place()` — including on the
-    // reader path below, which goes through `dispatch`. An earlier draft
-    // refreshed it here as well; a mutation test showed the non-reader half was
-    // redundant, and deleting BOTH halves then broke two tests, because this
-    // method used to mutate the state inline and so never reached a `place()` at
-    // all. The fix is the rule, not a second assignment: one owner for the
-    // scroll position, and one owner for the bookkeeping the discriminator reads.
+    const isOwnWrite = this.wrote !== null && alreadyThere(this.wrote, geo.scrollTop);
+    // Refresh `sawTop` for reader moves, our own writes, and engine adjustments
+    // — but NOT when a sub-pixel move on a still document was ignored under the
+    // 1px floor, so slow continuous scrolls still accumulate past 1px.
+    if (isReader || isOwnWrite || documentShifted || prevTop === null) {
+      this.sawTop = geo.scrollTop;
+    }
+    this.sawEnd = geo.scrollHeight - geo.clientHeight;
     const pending = this.pendingReader;
     this.pendingReader = false;
     if (!isReader) return pending;
@@ -601,15 +628,19 @@ export class ChatScrollController {
     // be excused as "our own write arriving" on the strength of a number they
     // have since scrolled away from.
     this.wrote = null;
-    // The reader is the authority. Whatever they are looking at now IS the
-    // intent — including "the end", which is how following is regained. Their
-    // position is by definition already satisfied, so the `place()` this
-    // triggers computes a target equal to where they are and writes nothing.
-    this.dispatch({
-      t: 'reader-moved',
-      here,
-      atEnd: this.followingAfter(geo, prevTop, prevEnd, Math.sign(this.intentSinceSettle)),
-    });
+    const atEnd = this.followingAfter(geo, prevTop, prevEnd, Math.sign(this.intentSinceSettle));
+    if (moving) {
+      // Mid-touch / mid-fling: record the reader's intent (including regaining
+      // FOLLOWING near the bottom) WITHOUT calling `setScrollTop` — writing
+      // `maxScrollTop` 39px ahead of a downward thumb drag yanks the list out
+      // from under the finger or aborts a downward momentum fling.
+      this.state = next(this.state, { t: 'reader-moved', here, atEnd });
+      this.settled();
+    } else {
+      // The reader is the authority. Whatever they are looking at now IS the
+      // intent — including "the end", which is how following is regained.
+      this.dispatch({ t: 'reader-moved', here, atEnd });
+    }
     return true;
   }
 

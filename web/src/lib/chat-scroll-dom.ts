@@ -85,6 +85,26 @@ function anchorRows(el: HTMLElement): HTMLElement[] {
 export function domScrollSurface(getEl: () => HTMLElement | null): ScrollSurface {
   const viewportTop = (el: HTMLElement) => el.getBoundingClientRect().top;
   /**
+   * How far `el.scrollTop` is currently outside `[0, max]` — nonzero during an
+   * iOS rubber-band bounce at the top (< 0) or bottom (> max).
+   *
+   * `geometry()` clamps `scrollTop` into `[0, max]`, while
+   * `getBoundingClientRect()` reports the unclamped visual position shifted by
+   * `-overscroll`. Adding `overscroll` back puts row tops and offsets in the
+   * exact same clamped-viewport coordinate system as `geometry().scrollTop`, so
+   * `row.top + geo.scrollTop === rowDocTop` stays true even mid-bounce — and
+   * `place()` never computes a bogus `+50px` target or phantom document shift
+   * while the user is rubber-banding at the top of the chat.
+   */
+  const overscroll = (el: HTMLElement): number => {
+    const raw = el.scrollTop;
+    const max = Math.max(0, el.scrollHeight - el.clientHeight);
+    const clamped = Math.min(Math.max(0, raw), max);
+    return raw - clamped;
+  };
+  const isOverscrolled = (el: HTMLElement): boolean => overscroll(el) !== 0;
+
+  /**
    * The reader's own movement, accumulated from INPUT and read by `place()`.
    *
    * Listening for it is the only way to know it. A prepend and a gesture
@@ -101,6 +121,10 @@ export function domScrollSurface(getEl: () => HTMLElement | null): ScrollSurface
   let readerIntent = 0;
   let wired: HTMLElement | null = null;
   let lastTouchY: number | null = null;
+  let lastTouchX: number | null = null;
+  let touchStartY: number | null = null;
+  let touchStartTop = 0;
+  let touchDragged = false;
 
   /**
    * The reader's motion lifecycle — a finger on the glass, then the glide
@@ -118,20 +142,35 @@ export function domScrollSurface(getEl: () => HTMLElement | null): ScrollSurface
    *     one after EVERY discrete scroll including our own writes — 60 across
    *     one flick sequence — each ending the glide early.
    *
-   * `GLIDE_MAX_MS` is an absolute ceiling, so nothing can be held back for
-   * ever by a scroll position that will not settle.
+   * `GLIDE_MAX_MS` is an absolute ceiling sized for iOS's normal deceleration
+   * curve (a brisk iPhone flick glides for 2.5–4.5s — 1600ms cut off mid-fling
+   * and flushed deferred history right into the momentum scroll). `GLIDE_QUIET_MS`
+   * ends the window promptly once `scrollTop` stops changing.
    */
   let touching = false;
   let glideDeadline = 0;
   let lastSeenTop = -1;
   let lastMovedAt = 0;
   const GLIDE_QUIET_MS = 140;
-  const GLIDE_MAX_MS = 1600;
-  const endContact = () => {
+  const GLIDE_MAX_MS = 5000;
+  const endContact = (el: HTMLElement) => {
+    const moved = touchDragged || el.scrollTop !== touchStartTop || isOverscrolled(el);
     lastTouchY = null;
+    lastTouchX = null;
+    touchStartY = null;
+    touchDragged = false;
     touching = false;
-    glideDeadline = Date.now() + GLIDE_MAX_MS;
-    lastMovedAt = Date.now();
+    lastSeenTop = el.scrollTop;
+    if (moved) {
+      const now = Date.now();
+      glideDeadline = now + GLIDE_MAX_MS;
+      lastMovedAt = now;
+    } else {
+      // Plain stationary tap (e.g. tapping a fold header or "Load earlier", or
+      // tapping to halt a fling): no glide follows, so do not hold deferred
+      // history back for an artificial quiet window.
+      glideDeadline = 0;
+    }
   };
 
   const wire = (el: HTMLElement) => {
@@ -155,25 +194,87 @@ export function domScrollSurface(getEl: () => HTMLElement | null): ScrollSurface
     el.addEventListener(
       'touchstart',
       (e) => {
-        const t = (e as TouchEvent).touches[0];
-        lastTouchY = t ? t.clientY : null;
+        const touches = (e as TouchEvent).touches;
         touching = true;
+        glideDeadline = 0;
+        lastSeenTop = el.scrollTop;
+        touchStartTop = el.scrollTop;
+        if (touches.length === 1 && touches[0]) {
+          lastTouchY = touches[0].clientY;
+          lastTouchX = touches[0].clientX;
+          touchStartY = touches[0].clientY;
+          touchDragged = false;
+        } else {
+          lastTouchY = null;
+          lastTouchX = null;
+          touchStartY = null;
+        }
       },
       { passive: true },
     );
     el.addEventListener(
       'touchmove',
       (e) => {
-        const t = (e as TouchEvent).touches[0];
-        if (!t) return;
-        // A finger moving DOWN scrolls the content UP, hence the negation.
-        if (lastTouchY !== null) readerIntent -= t.clientY - lastTouchY;
+        const touches = (e as TouchEvent).touches;
+        // Ignore multi-touch pinch-zoom so it never registers as vertical scroll.
+        if (touches.length !== 1 || !touches[0]) {
+          lastTouchY = null;
+          lastTouchX = null;
+          return;
+        }
+        const t = touches[0];
+        if (lastTouchY !== null && lastTouchX !== null) {
+          const dy = t.clientY - lastTouchY;
+          const dx = t.clientX - lastTouchX;
+          // Ignore mostly-horizontal swipes (code blocks / tables).
+          if (Math.abs(dx) <= Math.abs(dy)) {
+            // A finger moving DOWN scrolls the content UP, hence the negation.
+            readerIntent -= dy;
+            if (touchStartY !== null && Math.abs(t.clientY - touchStartY) >= 4) {
+              touchDragged = true;
+            }
+          }
+        }
         lastTouchY = t.clientY;
+        lastTouchX = t.clientX;
       },
       { passive: true },
     );
-    el.addEventListener('touchend', endContact, { passive: true });
-    el.addEventListener('touchcancel', endContact, { passive: true });
+    el.addEventListener(
+      'touchend',
+      (e) => {
+        const touches = (e as TouchEvent).touches;
+        if (touches.length > 0) {
+          // Another finger is still on the glass.
+          if (touches.length === 1 && touches[0]) {
+            lastTouchY = touches[0].clientY;
+            lastTouchX = touches[0].clientX;
+          } else {
+            lastTouchY = null;
+            lastTouchX = null;
+          }
+          return;
+        }
+        endContact(el);
+      },
+      { passive: true },
+    );
+    el.addEventListener('touchcancel', () => endContact(el), { passive: true });
+    // Keep glide timestamps fresh on every native scroll frame, not only on the
+    // 60ms poll, while our own `setScrollTop` updates `lastSeenTop` so our
+    // writes never falsely extend a glide.
+    el.addEventListener(
+      'scroll',
+      () => {
+        if (glideDeadline === 0 || touching) return;
+        const top = el.scrollTop;
+        if (top !== lastSeenTop) {
+          lastSeenTop = top;
+          lastMovedAt = Date.now();
+        }
+      },
+      { passive: true },
+    );
     // The keys that scroll. The exact pixel amount is the engine's business;
     // what `place()` needs is the SIGN and that it was a person.
     el.addEventListener('keydown', (e) => {
@@ -219,6 +320,7 @@ export function domScrollSurface(getEl: () => HTMLElement | null): ScrollSurface
         lastMovedAt = now;
         return true;
       }
+      if (isOverscrolled(el)) return true;
       return now - lastMovedAt < GLIDE_QUIET_MS;
     },
 
@@ -257,6 +359,7 @@ export function domScrollSurface(getEl: () => HTMLElement | null): ScrollSurface
     rowBox(id: string): RowBox | null {
       const el = getEl();
       if (!el) return null;
+      const os = overscroll(el);
       // A linear scan of the already-collected top-level rows, NOT
       // `querySelector('[data-eid="…"]')`. The selector form walks the entire
       // subtree — and walks ALL of it on the miss, which is the case a seek hits
@@ -265,7 +368,7 @@ export function domScrollSurface(getEl: () => HTMLElement | null): ScrollSurface
       for (const row of anchorRows(el)) {
         if (row.getAttribute(ANCHOR_ATTR) !== id) continue;
         const r = row.getBoundingClientRect();
-        return { top: r.top - viewportTop(el), height: r.height };
+        return { top: r.top - viewportTop(el) + os, height: r.height };
       }
       return null;
     },
@@ -276,9 +379,10 @@ export function domScrollSurface(getEl: () => HTMLElement | null): ScrollSurface
       const rows = anchorRows(el);
       if (rows.length === 0) return null;
       const top = viewportTop(el);
+      const os = overscroll(el);
       const i = firstVisibleRow(
         rows.length,
-        (k) => (rows[k] as HTMLElement).getBoundingClientRect().bottom,
+        (k) => (rows[k] as HTMLElement).getBoundingClientRect().bottom + os,
         // +1 so a row whose bottom sits exactly on the line counts as past it,
         // which is what "still on screen" has to mean at the clip edge.
         top + 1,
@@ -293,7 +397,24 @@ export function domScrollSurface(getEl: () => HTMLElement | null): ScrollSurface
       const row = rows[Math.min(i, rows.length - 1)];
       const id = row?.getAttribute(ANCHOR_ATTR);
       if (!row || !id) return null;
-      return { id, offset: Math.round(row.getBoundingClientRect().top - top) };
+      return { id, offset: Math.round(row.getBoundingClientRect().top - top + os) };
+    },
+
+    backupAnchors(afterId: string): Anchor[] {
+      const el = getEl();
+      if (!el) return [];
+      const rows = anchorRows(el);
+      const idx = rows.findIndex((r) => r.getAttribute(ANCHOR_ATTR) === afterId);
+      if (idx < 0) return [];
+      const top = viewportTop(el);
+      const os = overscroll(el);
+      const out: Anchor[] = [];
+      for (let k = idx + 1; k < rows.length && out.length < 2; k++) {
+        const row = rows[k] as HTMLElement;
+        const id = row.getAttribute(ANCHOR_ATTR);
+        if (id) out.push({ id, offset: Math.round(row.getBoundingClientRect().top - top + os) });
+      }
+      return out;
     },
 
     hitBox(): RowBox | null {
@@ -314,12 +435,16 @@ export function domScrollSurface(getEl: () => HTMLElement | null): ScrollSurface
       if (!row) return null;
       const mark = row.querySelector('.chat-hit') ?? row;
       const r = mark.getBoundingClientRect();
-      return { top: r.top - viewportTop(el), height: r.height };
+      return { top: r.top - viewportTop(el) + overscroll(el), height: r.height };
     },
 
     setScrollTop(value: number): void {
       const el = getEl();
-      if (el) el.scrollTop = value;
+      if (!el) return;
+      el.scrollTop = value;
+      // Record our own write so `inMotion()` does not mistake a programmatic
+      // follow/compensation assignment for a user momentum glide.
+      lastSeenTop = el.scrollTop;
     },
   };
 }
