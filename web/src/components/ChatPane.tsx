@@ -14,11 +14,10 @@ import {
   type ToolResultEvent,
   type ToolUseEvent,
   attachmentExtForMime,
-  attachmentPathRe,
   imageExtForMime,
   isAgentLaunchTool,
+  isMachineMessage,
   parseCronMarker,
-  stripMentionContext,
   subagentLabel,
   summarizeToolInput,
   withMentionContext,
@@ -709,20 +708,73 @@ export function streamingPreview(
  * second opinion about what an attachment path looks like is how the two ends
  * come to disagree.
  */
-const sameAttachments = (text: string): string =>
-  text.replace(attachmentPathRe(), (_whole, name: string) => name);
-
-export function optimisticEchoLanded(events: readonly ChatEvent[], optimistic: string): boolean {
-  const normalize = (text: string) => sameAttachments(stripMentionContext(text)).trimEnd();
-  const want = normalize(optimistic);
-  if (!want) return false;
+/**
+ * The newest user event of the SAME KIND as the echo, or null.
+ *
+ * "Kind" is one bit: is this a message a person typed, or one muxpad delivered
+ * (a cron fire, a batch of sub-chat reports, a task marker — see
+ * `isMachineMessage`). Both are user-role events in the transcript, and the
+ * echo has to be retired by its own kind: a cron firing while you have a send
+ * in flight must not take your bubble off the screen, and a drained cron fire
+ * — which gets an echo of its own — must not wait for a line you never typed.
+ *
+ * Named `…EventId` because this component already has a `newestUserId` for an
+ * unrelated thing (the newest chat in the sidebar).
+ */
+export function newestUserEventId(events: readonly ChatEvent[], machine: boolean): string | null {
   for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i];
     if (e?.kind !== 'user') continue;
-    const have = normalize(e.text);
-    return have === want || have.endsWith(want);
+    if (isMachineMessage(e.text) === machine) return e.id;
   }
-  return false;
+  return null;
+}
+
+/**
+ * Has the echo's real transcript line landed — asked by IDENTITY, not by text.
+ *
+ * `anchor` is the newest user event of the echo's own kind at the moment the
+ * echo was set. The line has landed when a newer one of that kind exists.
+ * What it SAYS does not come into it.
+ *
+ * ── WHY THIS STOPPED BEING A TEXT COMPARISON ─────────────────────────────
+ *
+ * It was one, and the comparison lost five times. Each loss was a decoration
+ * on one side the other did not have, and each fix taught it to forgive one
+ * more: the `<muxpad-mode>` note on the first send after a mode switch; the
+ * `<muxpad-context>` block an @mention appends; the attachment path a remote
+ * runner rewrites to its own machine. The function's own comment argued for
+ * normalising "rather than growing a list of prefixes and suffixes to
+ * forgive", and then grew one.
+ *
+ * An audit found the two it could never have forgiven, which settled it:
+ *
+ *  · A FALSE POSITIVE that no normalising fixes. Send "continue" when the
+ *    previous turn's line was also "continue", and the newest user event —
+ *    still the OLD one, yours has not landed — matches exactly. The echo
+ *    retires early, leaving a gap, and `inFlightUser` flips false so the next
+ *    turn's live preview is compared against the previous turn's text and
+ *    wiped. ("Only the newest counts" fixed the case where the duplicate is
+ *    OLDER; it could not fix the case where the duplicate IS the newest.)
+ *  · A drained CRON FIRE or SPAWN DELIVERY, where the echo holds the raw
+ *    `<muxpad-cron …>` wrapper and the transcript renders it stripped, so it
+ *    never matched — and somebody else's scheduled fire was drawn as the
+ *    reader's own right-aligned message for the length of the turn.
+ *
+ * Identity has neither, and the kind bit is what keeps it honest in the one
+ * place pure identity would have been worse than the text: a cron firing
+ * mid-send is a newer user event, and without the bit it would retire a
+ * bubble whose line has not arrived.
+ */
+export function optimisticEchoLanded(
+  events: readonly ChatEvent[],
+  anchor: string | null,
+  machine: boolean,
+): boolean {
+  const newest = newestUserEventId(events, machine);
+  // No event of this kind at all cannot be "a newer one than the anchor".
+  if (newest === null) return false;
+  return newest !== anchor;
 }
 
 /**
@@ -2110,6 +2162,13 @@ export const ChatPane = memo(function ChatPane({
   // The message you just sent, shown immediately as a user bubble until the
   // real one lands from the transcript tail (then deduped away).
   const [optimisticUser, setOptimisticUser] = useState<string | null>(null);
+  /** The echo currently on screen, and the newest user event when it began.
+   *  Together they are "has a user line landed SINCE this echo appeared". */
+  const echoedText = useRef<string | null>(null);
+  const echoAnchor = useRef<string | null>(null);
+  /** Whether that echo is a machine message (a cron fire, a delivery) — it is
+   *  retired by its own kind, not by whatever user event happens to be next. */
+  const echoIsMachine = useRef(false);
   // Live mirror for the WS handler's closures, which capture state at
   // subscription time. Its one reader is `landedThisTurn`: an echo on screen
   // means the running turn's user line is NOT in `ordered` yet, so nothing has
@@ -4402,7 +4461,18 @@ export const ChatPane = memo(function ChatPane({
   // that a pinned reader gets re-pinned through in both directions, at the
   // exact moment they are looking at the bottom of the chat.
   useLayoutEffect(() => {
-    if (optimisticUser && optimisticEchoLanded(events, optimisticUser)) {
+    // THE ANCHOR IS TAKEN THE MOMENT THE ECHO APPEARS, in this same effect, so
+    // there is one place that knows when an echo begins — rather than every
+    // `setOptimisticUser` call site having to remember to stamp one.
+    if (optimisticUser !== echoedText.current) {
+      echoedText.current = optimisticUser;
+      echoIsMachine.current = optimisticUser ? isMachineMessage(optimisticUser) : false;
+      echoAnchor.current = optimisticUser ? newestUserEventId(events, echoIsMachine.current) : null;
+      // A fresh echo cannot already have landed: the line it is standing in
+      // for has not been written yet.
+      if (optimisticUser) return;
+    }
+    if (optimisticUser && optimisticEchoLanded(events, echoAnchor.current, echoIsMachine.current)) {
       setOptimisticUser(null);
     }
   }, [events, optimisticUser]);
