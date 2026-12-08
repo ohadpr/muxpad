@@ -762,6 +762,21 @@ export class Broker {
       // earlier one in this loop is still executing.
       if (!this.activeGrants().some((g) => g.id === grant.id)) return;
       if (r.state !== 'pending' || r.expires <= this.now()) continue;
+      // ── CONSUME FIRST. THE ORDER HERE IS THE WHOLE GUARANTEE ───────────
+      //
+      // `verifying` is set BEFORE any await, exactly as the mint path does,
+      // so a human decision arriving mid-flight cannot race this automatic
+      // dispatch. This was written the other way round — the peer check was
+      // awaited first, leaving the request `pending` for the duration — and
+      // an adversarial review reproduced the consequence: while the sweep was
+      // suspended on `ownerAuthorized`, a human REJECTED the request, the
+      // reject succeeded and set `rejected`, and then this line overwrote it
+      // and sent the thing anyway. A second, contradicting `approve` was
+      // written to the audit beside the reject.
+      //
+      // The comment claiming this was already true sat two lines BELOW the
+      // await that broke it.
+      r.state = 'verifying';
       // THE LIVE PEER CHECK, as every other dispatch path does it. A grant
       // surviving in memory is a local answer; `ownerAuthorized` asks
       // tailscaled whether the device is STILL authorized and invalidates the
@@ -770,11 +785,13 @@ export class Broker {
       // the rest dispatched on its behalf.
       if (this.config.authMode === 'tailnet-peer') {
         const owner = this.ownerSessions().find((s) => s.tokenHash === grant.owner);
-        if (!owner || !(await this.ownerAuthorized(owner))) return;
+        if (!owner || !(await this.ownerAuthorized(owner))) {
+          // Nothing was sent, so hand it back rather than swallowing it: it
+          // returns to the queue and the human can still decide it.
+          r.state = 'pending';
+          return;
+        }
       }
-      // Consume before the await, exactly as the mint path does, so a human
-      // decision arriving now cannot race this automatic dispatch.
-      r.state = 'verifying';
       try {
         this.recordAuthorization({
           id: r.id,
