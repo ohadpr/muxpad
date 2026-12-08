@@ -853,3 +853,155 @@ describe('a scoped host can actually read Slack, not just list it', () => {
     }
   });
 });
+
+/**
+ * ── CRON, FOR A CHAT THAT LIVES ON ANOTHER MACHINE ────────────────────────
+ *
+ * "Make sure that chats on the VM can use cron, because that is very limiting
+ * right now." They could not: `/api/crons` had no shape in the allowlist, so
+ * every `muxpad cron` from a VM chat died the way Slack did — a flat 404 from
+ * a route that exists and simply was not carried.
+ *
+ * A cron is a PROMPT THAT RUNS LATER, unattended. So what is checked here is
+ * ownership of the thing it fires into, and the two ways a host could reach
+ * past its own machine: a `new-tab` fire whose machine the workspace decides,
+ * and a list that would otherwise hand back every prompt the owner has
+ * scheduled on the Mac.
+ */
+describe('a host can schedule its own chats, and only its own', () => {
+  const cron = (id: string, targetPane: string | null) =>
+    db
+      .prepare(
+        `INSERT INTO crons (id, name, schedule, tz, prompt, target_kind, target_pane,
+                            enabled, created_at, next_due_at)
+         VALUES (?, ?, '0 7 * * *', 'UTC', 'p', ?, ?, 1, 0, 0)`,
+      )
+      .run(id, `c-${id}`, targetPane ? 'pane' : 'new-tab', targetPane);
+
+  const post = (body: object) => api.handle('trayo', 'POST', '/api/crons', JSON.stringify(body));
+
+  it('creates one that fires into a pane of its own', async () => {
+    fetched.length = 0;
+    const res = await post({
+      name: 'sweep',
+      schedule: 'every day at 7am',
+      prompt: 'check the queue',
+      target_kind: 'pane',
+      target_pane: remote.paneId,
+    });
+    expect(res.status).toBe(200);
+    const sent = JSON.parse(await (fetched[0] as Request).text()) as Record<string, unknown>;
+    expect(sent).toEqual({
+      target_kind: 'pane',
+      target_pane: remote.paneId,
+      name: 'sweep',
+      schedule: 'every day at 7am',
+      prompt: 'check the queue',
+    });
+  });
+
+  it('refuses a pane that is not its own', async () => {
+    fetched.length = 0;
+    const res = await post({
+      name: 'sweep',
+      schedule: '0 7 * * *',
+      prompt: 'p',
+      target_kind: 'pane',
+      target_pane: local.paneId,
+    });
+    expect(res.status).toBe(404);
+    expect(fetched).toHaveLength(0);
+  });
+
+  it('REFUSES a new-tab fire — the workspace decides that machine, not the asker', async () => {
+    // Otherwise a VM cron quietly spawns a pane on the Mac at 7am, running a
+    // prompt nobody re-read.
+    fetched.length = 0;
+    const res = await post({
+      name: 'sweep',
+      schedule: '0 7 * * *',
+      prompt: 'p',
+      target_kind: 'new-tab',
+    });
+    expect(res.status).toBe(404);
+    expect(fetched).toHaveLength(0);
+  });
+
+  it('drops result_tab rather than forwarding a chat it does not own', async () => {
+    fetched.length = 0;
+    await post({
+      name: 'sweep',
+      schedule: '0 7 * * *',
+      prompt: 'p',
+      target_kind: 'pane',
+      target_pane: remote.paneId,
+      result_tab: local.tab,
+      cwd: '/etc',
+      model: 'anything',
+    });
+    const sent = JSON.parse(await (fetched[0] as Request).text()) as Record<string, unknown>;
+    expect(sent.result_tab).toBeUndefined();
+    expect(sent.cwd).toBeUndefined();
+    expect(sent.model).toBeUndefined();
+  });
+
+  it('lists ONLY its own — the prompts are the content', async () => {
+    // A LIST IS A RESPONSE, so this one needs the far end to answer with two
+    // crons rather than the fixture's `{ok:true}`.
+    const listing = {
+      crons: [
+        { id: '01CRONMINE', target_pane: remote.paneId, prompt: 'mine' },
+        { id: '01CRONTHEIRS', target_pane: local.paneId, prompt: 'the owner’s secret' },
+      ],
+    };
+    api = new HostApi({
+      db,
+      selfUrl: 'http://127.0.0.1:7777',
+      apiKey: () => 'secret',
+      fetch: (req) => {
+        fetched.push(req);
+        return new Response(JSON.stringify(listing), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      },
+    });
+    const res = await api.handle('trayo', 'GET', '/api/crons');
+    const body = JSON.parse(res.body) as { crons: Array<{ id: string }> };
+    expect(body.crons.map((c) => c.id)).toEqual(['01CRONMINE']);
+    expect(res.body).not.toContain('secret');
+  });
+
+  it('reads, runs, pauses and deletes its own; refuses the others', async () => {
+    cron('01CRONMINE', remote.paneId);
+    cron('01CRONTHEIRS', local.paneId);
+    cron('01CRONNEWTAB', null);
+    for (const [method, path] of [
+      ['GET', '/api/crons/01CRONMINE'],
+      ['POST', '/api/crons/01CRONMINE/run'],
+      ['DELETE', '/api/crons/01CRONMINE'],
+    ] as const) {
+      fetched.length = 0;
+      expect((await api.handle('trayo', method, path)).status, path).toBe(200);
+    }
+    for (const id of ['01CRONTHEIRS', '01CRONNEWTAB', '01CRONGONE']) {
+      fetched.length = 0;
+      expect((await api.handle('trayo', 'GET', `/api/crons/${id}`)).status, id).toBe(404);
+      expect(fetched, id).toHaveLength(0);
+    }
+  });
+
+  it('may only pause and resume — a PATCH cannot rewrite the prompt', async () => {
+    cron('01CRONMINE', remote.paneId);
+    fetched.length = 0;
+    const res = await api.handle(
+      'trayo',
+      'PATCH',
+      '/api/crons/01CRONMINE',
+      JSON.stringify({ enabled: false, prompt: 'something else', target_pane: local.paneId }),
+    );
+    expect(res.status).toBe(200);
+    const sent = JSON.parse(await (fetched[0] as Request).text()) as Record<string, unknown>;
+    expect(sent).toEqual({ enabled: false });
+  });
+});

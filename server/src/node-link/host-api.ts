@@ -42,11 +42,14 @@ import { LOCAL_NODE_ID } from '../store/NodeStore.js';
 
 /** One allowed shape: a method, a path pattern, and what each capture is. */
 interface Allowed {
-  method: 'GET' | 'PUT' | 'POST' | 'DELETE';
+  // PATCH joined the set for `muxpad cron pause|resume`, which is the only
+  // PATCH a host may make and is narrowed to `{enabled}` by its own rebuild.
+  // `dispatch` passes the method through verbatim, so nothing else changed.
+  method: 'GET' | 'PUT' | 'POST' | 'PATCH' | 'DELETE';
   /** Captures are named by what they must be, which is what gets checked. */
   pattern: RegExp;
   /** `tab` / `pane` must be owned by the calling host; `name` is just a label. */
-  parts: Array<'tab' | 'pane' | 'name'>;
+  parts: Array<'tab' | 'pane' | 'name' | 'cron'>;
   /** Rebuild the path from validated captures. */
   rebuild: (c: string[]) => string;
   /**
@@ -514,6 +517,137 @@ const ALLOWED: Allowed[] = [
       return JSON.stringify(out);
     },
   },
+  // ── muxpad cron ─────────────────────────────────────────────────────────
+  //
+  // "Make sure that chats on the VM can use cron, because that is very
+  // limiting right now." They could not: `/api/crons` had no shape here, so
+  // every `muxpad cron` from a VM chat died the same way Slack did — a flat
+  // 404 from a route that exists and was simply not carried.
+  //
+  // ── WHAT A HOST MAY SCHEDULE, AND WHAT IT MAY NOT ───────────────────────
+  //
+  // A cron is a PROMPT THAT RUNS LATER, unattended, on a machine. So the gate
+  // is ownership of the thing it fires into:
+  //
+  //  · `target_kind: 'pane'` ONLY, with `target_pane` a pane of this host's.
+  //    A chat scheduling itself is the case asked for and the one that can be
+  //    checked exactly.
+  //  · `new-tab` is REFUSED. The fired tab's machine is decided by the
+  //    workspace, not by the asker, so a VM cron would quietly spawn a pane on
+  //    the Mac at 7am with a prompt nobody re-read. That is a different
+  //    decision with a different gate, and it is not this one.
+  //  · `result_tab` is dropped rather than forwarded: it names where the
+  //    ANSWER goes, and a host naming a chat it does not own would post into
+  //    it. A host's cron reports into the pane it ran in.
+  //
+  // The LIST is filtered to this host's own crons on the way back. Without
+  // that, `muxpad cron list` on the VM would read every prompt the owner has
+  // scheduled on the Mac — the prompts are the content, and that is a leak in
+  // the direction that matters.
+  {
+    method: 'POST',
+    pattern: /^\/api\/crons$/,
+    parts: [],
+    rebuild: () => '/api/crons',
+    rebuildBody: (raw, ctx) => {
+      let v: Record<string, unknown>;
+      try {
+        v = JSON.parse(raw ?? '{}') as Record<string, unknown>;
+      } catch {
+        return null;
+      }
+      const pane = v.target_pane;
+      if (v.target_kind !== 'pane') return null;
+      if (typeof pane !== 'string' || !ID.test(pane) || !ctx.paneIsOurs(pane)) return null;
+      const str = (x: unknown, re: RegExp): string | undefined =>
+        typeof x === 'string' && re.test(x) ? x : undefined;
+      const out: Record<string, unknown> = { target_kind: 'pane', target_pane: pane };
+      const name = str(v.name, /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/);
+      const schedule =
+        typeof v.schedule === 'string' && v.schedule.length <= 200 ? v.schedule : undefined;
+      const prompt =
+        typeof v.prompt === 'string' && v.prompt.length > 0 && v.prompt.length <= 8000
+          ? v.prompt
+          : undefined;
+      if (!name || !schedule || !prompt) return null;
+      out.name = name;
+      out.schedule = schedule;
+      out.prompt = prompt;
+      // IANA zone names only — it is handed to a date library, not a shell.
+      const tz = str(v.tz, /^[A-Za-z][A-Za-z0-9_+\-/]{0,63}$/);
+      if (tz) out.tz = tz;
+      for (const [key, allowed] of [
+        ['catchup', ['once', 'skip', 'all']],
+        ['overlap', ['skip', 'queue']],
+        ['on_context', ['fire', 'compact-first', 'rotate', 'skip']],
+      ] as const)
+        if (typeof v[key] === 'string' && (allowed as readonly string[]).includes(v[key] as string))
+          out[key] = v[key];
+      if (
+        typeof v.quiet_mins === 'number' &&
+        Number.isInteger(v.quiet_mins) &&
+        v.quiet_mins >= 0 &&
+        v.quiet_mins <= 1440
+      )
+        out.quiet_mins = v.quiet_mins;
+      if (typeof v.once === 'boolean') out.once = v.once;
+      return JSON.stringify(out);
+    },
+  },
+  {
+    method: 'GET',
+    pattern: /^\/api\/crons$/,
+    parts: [],
+    rebuild: () => '/api/crons',
+    filterResponse: (body, ctx) => {
+      try {
+        const v = JSON.parse(body) as { crons?: unknown };
+        if (!Array.isArray(v.crons)) return body;
+        const mine = (v.crons as Array<{ target_pane?: unknown }>).filter(
+          (c) => typeof c.target_pane === 'string' && ctx.paneIsOurs(c.target_pane),
+        );
+        return JSON.stringify({ ...v, crons: mine });
+      } catch {
+        return JSON.stringify({ crons: [] });
+      }
+    },
+  },
+  {
+    method: 'GET',
+    pattern: /^\/api\/crons\/([^/]+)$/,
+    parts: ['cron'],
+    rebuild: ([id]) => `/api/crons/${id}`,
+  },
+  {
+    method: 'POST',
+    pattern: /^\/api\/crons\/([^/]+)\/run$/,
+    parts: ['cron'],
+    rebuild: ([id]) => `/api/crons/${id}/run`,
+    rebuildBody: () => '{}',
+  },
+  {
+    method: 'DELETE',
+    pattern: /^\/api\/crons\/([^/]+)$/,
+    parts: ['cron'],
+    rebuild: ([id]) => `/api/crons/${id}`,
+  },
+  {
+    // Pause and resume, and nothing else: a PATCH that could rewrite the
+    // prompt or the target is a different decision from toggling a job you
+    // already own.
+    method: 'PATCH',
+    pattern: /^\/api\/crons\/([^/]+)$/,
+    parts: ['cron'],
+    rebuild: ([id]) => `/api/crons/${id}`,
+    rebuildBody: (raw) => {
+      try {
+        const v = JSON.parse(raw ?? '{}') as Record<string, unknown>;
+        return typeof v.enabled === 'boolean' ? JSON.stringify({ enabled: v.enabled }) : null;
+      } catch {
+        return null;
+      }
+    },
+  },
   // ── muxpad publish: the CLI's pre-flight ────────────────────────────────
   //
   // AND IT IS NOT OPTIONAL, which is why it is here. Asked before every
@@ -840,8 +974,33 @@ export class HostApi {
       if (!ID.test(value)) return false;
       if (part === 'pane' && !this.paneIsOn(nodeId, value)) return false;
       if (part === 'tab' && !this.tabIsOn(nodeId, value)) return false;
+      if (part === 'cron' && !this.cronIsOn(nodeId, value)) return false;
     }
     return true;
+  }
+
+  /**
+   * A cron belongs to a host when the pane it FIRES INTO does.
+   *
+   * Addressed by id only, never by name: `muxpad cron pause pr-sweep` takes a
+   * name, and a name is a handle the owner chose — two machines can hold the
+   * same one, and a host that could name its way to a cron could name its way
+   * to somebody else's. The CLI resolves a name against the list it is allowed
+   * to see, which is already filtered to this host.
+   */
+  private cronIsOn(nodeId: string, cronId: string): boolean {
+    try {
+      const row = this.deps.db
+        .prepare('SELECT target_pane AS p FROM crons WHERE id = ?')
+        .get(cronId) as { p: string | null } | undefined;
+      // No row, or a cron that fires into a NEW TAB rather than a pane: not
+      // this host's. A new-tab cron has no pane to be owned by, and deciding
+      // which machine such a fire lands on is a separate question from this
+      // one — see the note on the create route below.
+      return !!row?.p && this.paneIsOn(nodeId, row.p);
+    } catch {
+      return false;
+    }
   }
 
   private paneIsOn(nodeId: string, paneId: string): boolean {
