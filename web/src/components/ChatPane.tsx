@@ -1097,7 +1097,12 @@ export const ChatPane = memo(function ChatPane({
   const syncScrollDownArrow = useCallback(() => {
     const el = scrollRef.current;
     if (!el || el.clientHeight < 40) return;
-    setShowScrollDown(el.scrollHeight - el.scrollTop - el.clientHeight > 120);
+    const clampedTop = Math.min(
+      Math.max(0, el.scrollTop),
+      Math.max(0, el.scrollHeight - el.clientHeight),
+    );
+    const held = Math.min(0, scroll.current?.contentOffset() ?? 0);
+    setShowScrollDown(el.scrollHeight + held - clampedTop - el.clientHeight > 120);
   }, []);
 
   // ── HOLD A READER PARKED IN PAGED-IN HISTORY ─────────────────────────────
@@ -1130,9 +1135,9 @@ export const ChatPane = memo(function ChatPane({
     const rec = c.record(renderedSid.current);
     if (rec) rememberChatScroll(paneId, rec);
     setParkedInPaged(
-      c.phase(hasMoreOlderRef.current) === 'ANCHORED' &&
-        !!rec?.anchorId &&
-        pagedIds.current.has(rec.anchorId),
+      !!rec?.anchorId &&
+        pagedIds.current.has(rec.anchorId) &&
+        c.phase(hasMoreOlderRef.current) === 'ANCHORED',
     );
   }, [paneId]);
 
@@ -1339,7 +1344,7 @@ export const ChatPane = memo(function ChatPane({
   // Browsers muxpad owns. The machinery lives in the hook; the CARDS are placed
   // in the log below, at the moment each thing happened.
   const {
-    moments: browserMoments,
+    moments: liveBrowserMoments,
     open: openBrowser,
     answer: answerBrowser,
     modal: browserModal,
@@ -1367,7 +1372,7 @@ export const ChatPane = memo(function ChatPane({
   // whatever integrations come next. Same shape as the browsers above: the
   // machinery is a poll in the lib, the CARDS are placed in the log at the
   // moment each act happened.
-  const chatActions = useChatActions(paneId, ACTIONS_POLL_MS, active);
+  const liveChatActions = useChatActions(paneId, ACTIONS_POLL_MS, active);
   // ── THE WORK DRAWER ───────────────────────────────────────────────────
   // What this conversation set in motion, on its right-hand side. Closed by
   // default and remembered per pane for as long as the pane is mounted —
@@ -1396,7 +1401,41 @@ export const ChatPane = memo(function ChatPane({
     parent: '',
     rounds: NO_ROUNDS,
   });
-  const spawnRounds = roundsHeld.parent === spawnParent ? roundsHeld.rounds : NO_ROUNDS;
+  const liveSpawnRounds = roundsHeld.parent === spawnParent ? roundsHeld.rounds : NO_ROUNDS;
+  // Hold in-transcript async card/round updates (`spawnRounds`, `browserMoments`,
+  // `chatActions`) steady while a touch/momentum fling is in flight, just like
+  // `deferredOlder`, then flush once motion settles.
+  const [, flushDeferredCards] = useState(0);
+  const deferredCardsPending = useRef(false);
+  const renderedAsyncCards = useRef<{
+    paneId: string;
+    spawnRounds: SpawnRoundsByChild;
+    browserMoments: typeof liveBrowserMoments;
+    chatActions: typeof liveChatActions;
+  } | null>(null);
+  if (
+    !renderedAsyncCards.current ||
+    renderedAsyncCards.current.paneId !== paneId ||
+    events.length === 0 ||
+    !scroll.current?.readerIsMoving()
+  ) {
+    renderedAsyncCards.current = {
+      paneId,
+      spawnRounds: liveSpawnRounds,
+      browserMoments: liveBrowserMoments,
+      chatActions: liveChatActions,
+    };
+    deferredCardsPending.current = false;
+  } else if (
+    renderedAsyncCards.current.spawnRounds !== liveSpawnRounds ||
+    renderedAsyncCards.current.browserMoments !== liveBrowserMoments ||
+    renderedAsyncCards.current.chatActions !== liveChatActions
+  ) {
+    deferredCardsPending.current = true;
+  }
+  const spawnRounds = renderedAsyncCards.current.spawnRounds;
+  const browserMoments = renderedAsyncCards.current.browserMoments;
+  const chatActions = renderedAsyncCards.current.chatActions;
   // ONLY A CHANGE TO ONE OF THIS CHAT'S OWN CHILDREN TRIGGERS A READ. This
   // effect used to run on every corpus change, and the corpus changes whenever
   // ANY agent on the install changes state: measured on the live server, one
@@ -2087,6 +2126,11 @@ export const ChatPane = memo(function ChatPane({
   const hasMoreOlderRef = useRef(true);
   hasMoreOlderRef.current = hasMoreOlder;
   const [loadingOlder, setLoadingOlder] = useState(false);
+  /** Older history already received from the server but waiting for touch/glide
+   *  motion to settle before prepending into the DOM. Kept outside `body`'s
+   *  memo (just like `loadingOlder`) so toggling the out-of-flow spinner never
+   *  rebuilds the transcript. */
+  const [hasDeferredOlder, setHasDeferredOlder] = useState(false);
   // How many times the reader has asked to go back further than the automatic
   // budget — see lib/history-budget. Each ask grants another whole budget.
   const [olderGrants, setOlderGrants] = useState(0);
@@ -2355,6 +2399,7 @@ export const ChatPane = memo(function ChatPane({
     byId.current = new Set();
     ordered.current = [];
     deferredOlder.current = [];
+    setHasDeferredOlder(false);
     pagedIds.current.clear();
     setParkedInPaged(false);
     setEvents([]);
@@ -2412,6 +2457,7 @@ export const ChatPane = memo(function ChatPane({
           byId.current = new Set();
           ordered.current = [];
           deferredOlder.current = [];
+          setHasDeferredOlder(false);
           pagedIds.current.clear();
           setParkedInPaged(false);
           setEvents([]);
@@ -2537,6 +2583,7 @@ export const ChatPane = memo(function ChatPane({
             // page waiting on a touch glide) belongs to the pre-reset list, so
             // drop it and reset the paging cursor cleanly.
             deferredOlder.current = [];
+            setHasDeferredOlder(false);
             pagedIds.current.clear();
             setParkedInPaged(false);
             setHasMoreOlder(true);
@@ -2586,6 +2633,7 @@ export const ChatPane = memo(function ChatPane({
             // document as it is AFTER the prepend.
             if (scroll.current?.readerIsMoving()) {
               deferredOlder.current = [...fresh, ...deferredOlder.current];
+              setHasDeferredOlder(true);
               return;
             }
             ordered.current = [...fresh, ...ordered.current];
@@ -3540,7 +3588,10 @@ export const ChatPane = memo(function ChatPane({
     watchRows();
     const c = scroll.current;
     if (c?.strandedRestore(hasMoreOlderRef.current)) {
-      c.dispatch({ t: 'jump-to-latest' });
+      if (events.length > 0) {
+        c.dispatch({ t: 'jump-to-latest' });
+        saveScroll();
+      }
     } else if (c?.place()) {
       saveScroll();
     }
@@ -3821,7 +3872,10 @@ export const ChatPane = memo(function ChatPane({
       phase: c.phase(hasMoreOlder),
       placed: c.hasPlaced(),
       geo: {
-        scrollTop: el.scrollTop,
+        scrollTop: Math.min(
+          Math.max(0, el.scrollTop),
+          Math.max(0, el.scrollHeight - el.clientHeight),
+        ),
         scrollHeight: el.scrollHeight,
         clientHeight: el.clientHeight,
       },
@@ -3830,6 +3884,7 @@ export const ChatPane = memo(function ChatPane({
       loadingOlder,
       haveEvents: events.length > 0,
       sessionBound: !!session?.current_sid,
+      contentOffset: c.contentOffset(),
     });
     // THE SAME BUDGET AS `onScroll`, AND FOR THE SAME REASON. This effect pages
     // for two causes: content that does not overflow (so no scroll event will
@@ -4372,7 +4427,10 @@ export const ChatPane = memo(function ChatPane({
       phase: c.phase(hasMoreOlderRef.current),
       placed: c.hasPlaced(),
       geo: {
-        scrollTop: Math.max(0, el.scrollTop),
+        scrollTop: Math.min(
+          Math.max(0, el.scrollTop),
+          Math.max(0, el.scrollHeight - el.clientHeight),
+        ),
         scrollHeight: el.scrollHeight,
         clientHeight: el.clientHeight,
       },
@@ -4381,6 +4439,7 @@ export const ChatPane = memo(function ChatPane({
       loadingOlder: loadingOlderRef.current,
       haveEvents: events.length > 0,
       sessionBound: !!(renderedSid.current || session?.current_sid),
+      contentOffset: c.contentOffset(),
     });
     if (
       why === 'top-zone' &&
@@ -4402,24 +4461,42 @@ export const ChatPane = memo(function ChatPane({
   const deferredOlder = useRef<ChatEvent[]>([]);
 
   /**
-   * Land the buffered history once the gesture is over.
+   * Land the buffered history once the gesture is over — or immediately on a
+   * fresh touch at the top ceiling so repeated upward flicks against `scrollTop
+   * === 0` never starve the buffer forever.
    *
-   * Polled rather than driven by an event, because the thing being waited for
-   * is the ABSENCE of one: `scrollend` is not on every engine, so motion ends
-   * on a quiet timer, and nothing fires when a timer expires. A 60ms tick is
-   * two or three frames of latency on a buffer that is usually empty.
+   * Event-driven via `onMotionSettled` / `onTopWallTouch` on the controller's
+   * surface instead of a permanent 60ms `setInterval` poll.
    */
   useEffect(() => {
     if (!active) return;
-    const id = window.setInterval(() => {
-      if (deferredOlder.current.length === 0) return;
-      if (scroll.current?.readerIsMoving()) return;
-      const held = deferredOlder.current;
-      deferredOlder.current = [];
-      ordered.current = [...held, ...ordered.current];
-      setEvents(ordered.current);
-    }, 60);
-    return () => window.clearInterval(id);
+    const c = scroll.current;
+    if (!c) return;
+    const flush = (allowTopWallTouch = false) => {
+      if (!allowTopWallTouch) {
+        // Fold any mid-gesture layout-space hold back into `scrollTop` in one
+        // write before any deferred history page or async card lands on top.
+        c.releaseHeld();
+      }
+      if (deferredOlder.current.length > 0 && (allowTopWallTouch || !c.readerIsMoving())) {
+        const held = deferredOlder.current;
+        deferredOlder.current = [];
+        setHasDeferredOlder(false);
+        ordered.current = [...held, ...ordered.current];
+        setEvents(ordered.current);
+      }
+      if (deferredCardsPending.current && !c.readerIsMoving()) {
+        deferredCardsPending.current = false;
+        flushDeferredCards((n) => n + 1);
+      }
+    };
+    flush(false);
+    const unsubSettled = c.onMotionSettled(() => flush(false));
+    const unsubTopTouch = c.onTopWallTouch(() => flush(true));
+    return () => {
+      unsubSettled();
+      unsubTopTouch();
+    };
   }, [active]);
 
   const scrollToBottom = () => {
@@ -6117,7 +6194,7 @@ export const ChatPane = memo(function ChatPane({
               toggling `loadingOlder` mid-scroll never rebuilds the transcript
               tree on a phone. Still a direct child of `.chat-list` (position:
               relative) so it rides with the log at 0px flow height. */}
-            {showTranscript && loadingOlder ? (
+            {showTranscript && (loadingOlder || hasDeferredOlder) ? (
               <div className="chat-load-earlier-spinner" aria-hidden="true">
                 <div className="chat-empty-spinner" />
               </div>

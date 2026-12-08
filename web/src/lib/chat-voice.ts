@@ -192,6 +192,28 @@ export function lastTurnStartId(events: readonly ChatEvent[]): string | null {
   return null;
 }
 
+const PRIVATE_VOICE_CACHE = new WeakMap<ChatEvent, ChatEvent>();
+const FALLBACK_VOICE_CACHE = new WeakMap<ChatEvent, ChatEvent>();
+
+/**
+ * Return an assistant event tagged with `voice`, preserving referential
+ * identity across renders via WeakMap so `ChatRow` and `ActionGroup` React.memo
+ * hold across live appends and older-history prepends in Chat mode.
+ */
+function withAssistantVoice(
+  e: Extract<ChatEvent, { kind: 'assistant' }>,
+  voice: 'private' | 'fallback',
+): Extract<ChatEvent, { kind: 'assistant' }> {
+  if (e.voice === voice) return e;
+  const cache = voice === 'private' ? PRIVATE_VOICE_CACHE : FALLBACK_VOICE_CACHE;
+  let cached = cache.get(e);
+  if (!cached) {
+    cached = { ...e, voice };
+    cache.set(e, cached);
+  }
+  return cached as Extract<ChatEvent, { kind: 'assistant' }>;
+}
+
 /**
  * Apply Chat mode's voice to a transcript. Returns the input array unchanged
  * (same identity) when the voice is not in force, so Agent mode costs nothing
@@ -203,7 +225,7 @@ export function applyChatVoice(events: readonly ChatEvent[], opts: ChatVoiceOpts
   // Pass 1 — demote. A reply keeps its own voice; everything else the model
   // wrote as prose becomes private reasoning.
   const out: ChatEvent[] = events.map((e) =>
-    e.kind === 'assistant' && e.voice !== 'reply' ? { ...e, voice: 'private' as const } : e,
+    e.kind === 'assistant' && e.voice !== 'reply' ? withAssistantVoice(e, 'private') : e,
   );
 
   // Pass 2 — promote, per turn. Turns are segmented by user messages: a
@@ -285,8 +307,8 @@ export function applyChatVoice(events: readonly ChatEvent[], opts: ChatVoiceOpts
     const block = picked >= 0 ? prose[picked] : undefined;
     if (!block) continue;
     const chosen = block.i;
-    const e = out[chosen] as Extract<ChatEvent, { kind: 'assistant' }>;
-    out[chosen] = { ...e, voice: 'fallback' };
+    const orig = events[chosen] as Extract<ChatEvent, { kind: 'assistant' }>;
+    out[chosen] = withAssistantVoice(orig, 'fallback');
   }
 
   // Pass 3 — drop the sign-off. A model that has already replied very often
@@ -395,7 +417,7 @@ export function foldCronTurns(events: readonly ChatEvent[]): ChatEvent[] {
     // author meant you to read.
     if (e.voice === 'private') return e;
     changed = true;
-    return { ...e, voice: 'private' as const };
+    return withAssistantVoice(e, 'private');
   });
   return changed ? out : (events as ChatEvent[]);
 }
