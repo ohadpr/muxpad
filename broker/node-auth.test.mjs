@@ -692,7 +692,7 @@ test('policy and assertion schemas reject duplicate keys, case aliases, trailing
   );
 });
 
-test('explicit peer timed grant delegates across agents/actions AND clears what was already queued', async () => {
+test('explicit peer timed grant delegates across agents/actions, and a queued WRITE stays queued', async () => {
   // ── THE QUEUED REQUEST IS NOW DISPATCHED, NOT LEFT WAITING ────────────
   //
   // This asserted the opposite, and the behaviour it pinned was the bug:
@@ -711,16 +711,19 @@ test('explicit peer timed grant delegates across agents/actions AND clears what 
   const queued = await pending(f);
   const listing = await f.broker.create({ origin: 'local', action: 'slack.channels', payload: {} });
   assert.equal((await approve(f, listing, session)).state, 'complete');
-  assert.equal(f.broker.view(queued.id).state, 'complete');
-  // The listing itself, and the post that was waiting behind it.
-  assert.equal(f.calls.length, 2);
+  // `queued` is a slack.post. Delegation across ACTIONS is what this test is
+  // for, and it still holds below — but the sweep is reads-only, so a write
+  // sitting in the queue is not dispatched by a read's grant.
+  assert.equal(f.broker.view(queued.id).state, 'pending');
+  assert.equal(f.calls.length, 1);
   const delegated = await f.broker.create({
     origin: 'local',
     action: 'slack.unpost',
     payload: { ref: 'C999', ts: '2.3' },
   });
   assert.equal(delegated.state, 'complete');
-  assert.equal(f.calls.length, 3);
+  assert.equal(f.calls.length, 2);
+  assert.equal(f.broker.view(queued.id).state, 'pending');
 });
 test('peer session issuance is bounded and polling preserves independent browser bearers without writes', () => {
   const f = fixture();

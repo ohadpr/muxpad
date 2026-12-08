@@ -731,6 +731,30 @@ describe('a scoped host can actually read Slack, not just list it', () => {
     expect(sent.filename).toBe('shot.png');
   });
 
+  it('carries an upload with an EMPTY caption, which is the common case', async () => {
+    // The CLI sends `text: ""` whenever `--text` is omitted, and both the
+    // route and the broker accept it. The rebuild required a non-empty
+    // string, so every captionless upload from a host was answered 404 —
+    // `muxpad slack upload #room shot.png`, the ordinary way to use it.
+    fetched.length = 0;
+    const res = await api.handle(
+      'trayo',
+      'POST',
+      '/api/slack/upload',
+      JSON.stringify({
+        pane: remote.paneId,
+        key: 'abc123',
+        ref: 'C1',
+        filename: 'shot.png',
+        content: 'QUJD',
+        text: '',
+      }),
+    );
+    expect(res.status).toBe(200);
+    const sent = JSON.parse(await (fetched[0] as Request).text()) as Record<string, unknown>;
+    expect(sent.text).toBe('');
+  });
+
   it('refuses an upload that is not base64, or is past the route’s own cap', async () => {
     for (const bad of [
       { content: 'not base64!!' },

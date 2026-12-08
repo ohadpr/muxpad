@@ -384,7 +384,7 @@ test('one-day permission is clamped to human session expiry and never survives r
   f.sessions.logout(cookie, csrf);
   assert.deepEqual(f.broker.listGrants(), []);
 });
-test('revoke prevents new automatic dispatch — after the grant cleared the queue', async () => {
+test('revoke prevents new automatic dispatch, and a queued WRITE was never swept', async () => {
   const f = fixture();
   f.pair();
   const older = await request(f);
@@ -395,17 +395,17 @@ test('revoke prevents new automatic dispatch — after the grant cleared the que
     scope: 'slack-team-all-v2',
     session,
   });
-  // The one approved, and the one that was already waiting behind it: a
-  // grant now sweeps what it covers (Broker.sweepPending). This asserted
-  // `older` stayed pending, which was the bug — several Slack calls in one
-  // turn meant a dialog each, however broad the permission just granted.
-  assert.equal(f.broker.view(older.id).state, 'complete');
-  assert.equal(f.calls.length, 2);
-  // THE GUARANTEE THIS TEST IS ACTUALLY FOR, unchanged: once revoked, the
-  // next request is pending again and nothing is dispatched.
+  // `older` is a slack.post — a WRITE. The sweep is reads-only, because what
+  // you consent to for a write is the PAYLOAD and this grant was issued
+  // without anyone seeing it. (This briefly asserted `complete`; an
+  // adversarial review supplied the scenario that made the original right.)
+  assert.equal(f.broker.view(older.id).state, 'pending');
+  assert.equal(f.calls.length, 1);
+  // THE GUARANTEE THIS TEST IS ACTUALLY FOR: once revoked, the next request
+  // is pending again and nothing is dispatched.
   f.broker.revokeGrants(result.grantID);
   assert.equal((await request(f)).state, 'pending');
-  assert.equal(f.calls.length, 2);
+  assert.equal(f.calls.length, 1);
 });
 test('failed initial Slack execution and failed audit persistence do not grant future access', async () => {
   const f = fixture();
@@ -785,7 +785,7 @@ const supportedInputs = [
   ['slack.post', { ref: 'C456', text: 'Different message' }],
   ['slack.unpost', { ref: 'C456', ts: '2.3' }],
 ];
-test('explicit timed channel listing permits exactly all five actions for this team, and sweeps what was queued', async () => {
+test('explicit timed channel listing permits exactly all five actions for this team, and leaves a queued WRITE alone', async () => {
   const f = fixture();
   const { cookie } = f.pair();
   const queued = await request(f);
@@ -796,10 +796,10 @@ test('explicit timed channel listing permits exactly all five actions for this t
     session: f.sessions.authenticate(cookie),
   });
   assert.equal(approved.state, 'complete');
-  // Swept by the grant the listing minted, rather than left asking — see
-  // Broker.sweepPending.
-  assert.equal(f.broker.view(queued.id).state, 'complete');
-  assert.equal(f.calls.length, 2);
+  // The queued request is a slack.post, and the sweep is reads-only: a write
+  // whose payload nobody has seen is never dispatched by a later grant.
+  assert.equal(f.broker.view(queued.id).state, 'pending');
+  assert.equal(f.calls.length, 1);
   for (const [action, payload] of supportedInputs) {
     const result = await f.broker.create({ origin: 'local', action, payload });
     assert.equal(result.state, 'complete', action);

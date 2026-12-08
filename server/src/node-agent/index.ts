@@ -202,8 +202,31 @@ export function isApiFunnelPath(path: string): boolean {
   return path === '/api' || path.startsWith('/api/');
 }
 
-/** A card can be 64KB; nothing the CLI sends is bigger than this. */
+/** A card can be 64KB; nothing the CLI sends is bigger than this — EXCEPT a
+ *  file upload, which is the one shape that carries bytes. See UPLOAD_PATHS. */
 const MAX_API_BODY = 256 * 1024;
+
+/**
+ * THE ONE SHAPE THAT CARRIES BYTES, and its own ceiling.
+ *
+ * `muxpad slack upload` sends the file as base64 in the JSON body, so a
+ * 300 KB screenshot is ~400 KB on the wire — past MAX_API_BODY, which made
+ * this funnel `req.destroy()` the connection. From the VM that surfaced as
+ * `curl: (56) Recv failure: Connection reset by peer`, and it was read as the
+ * upload route being broken; the route was fine and never saw the request.
+ *
+ * The ceiling is the ROUTE'S own (`content: z.string().max(13981016)`) plus
+ * room for the rest of the envelope, so this funnel refuses what the far end
+ * would refuse and nothing more. Everything else keeps the small cap: a
+ * blanket raise would hand every other shape a megabyte of memory on a box
+ * that does not need it.
+ */
+const UPLOAD_PATHS = new Set(['/api/slack/upload']);
+const MAX_UPLOAD_BODY = 14 * 1024 * 1024;
+
+/** Slack's upload is two round trips to Slack; the server allows it 125s. A
+ *  15s link timeout cancelled it from this side first. */
+const UPLOAD_TIMEOUT_MS = 125_000;
 
 /**
  * Resolve the node agent's ptyd socket path, keeping isolated `dataDir` /
@@ -411,9 +434,12 @@ export async function startNodeAgent(opts: NodeAgentOptions): Promise<{ close: (
         body = await new Promise<string>((resolve, reject) => {
           const chunks: Buffer[] = [];
           let size = 0;
+          const cap = UPLOAD_PATHS.has((req.url ?? '').split('?')[0] ?? '')
+            ? MAX_UPLOAD_BODY
+            : MAX_API_BODY;
           req.on('data', (c: Buffer) => {
             size += c.length;
-            if (size > MAX_API_BODY) {
+            if (size > cap) {
               reject(new Error('too large'));
               req.destroy();
               return;
@@ -447,6 +473,7 @@ export async function startNodeAgent(opts: NodeAgentOptions): Promise<{ close: (
       req.url ?? '/',
       body,
       /^[a-z][a-z0-9]*\.[a-z][a-z0-9-]*$/.test(action) ? action : undefined,
+      UPLOAD_PATHS.has((req.url ?? '').split('?')[0] ?? '') ? UPLOAD_TIMEOUT_MS : undefined,
     );
     reply(out.status, out.body, out.contentType ?? 'application/json');
   }

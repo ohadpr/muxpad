@@ -734,6 +734,27 @@ export class Broker {
         r.expires > this.now() &&
         !(inlineMode(this.config) && r.elapsedExpires <= this.elapsed()) &&
         timedOriginTrusted(r.origin, r.originVerified) &&
+        // ── READS ONLY, AND THIS IS THE WHOLE RULE ────────────────────────
+        //
+        // The rule the rest of this file already states: what you consent to
+        // for a WRITE is the PAYLOAD, and a grant issued before the payload
+        // existed cannot have covered it. It is enforced for `timedGrants:
+        // 'read'` in #decideAuthorized; the sweep has to apply it at every
+        // setting, because the sweep reaches BACKWARDS.
+        //
+        // Without this, a read approved in one chat dispatched a write queued
+        // in another: a `slack.post` the owner had seen and deliberately left
+        // to expire, or an `msgvault.run`, sent the moment they approved
+        // `slack.channels` somewhere else. Four pre-existing tests asserted
+        // "never sweeps queued requests" and I read them as pinning the
+        // implementation. They were pinning this, and an adversarial review
+        // put the scenario in front of me.
+        //
+        // A queued READ is different in the way that matters: its payload is
+        // a question, the grant says questions of this kind may be asked
+        // until revoked, and asking it a second later would have needed no
+        // dialog at all.
+        (this.capabilityOfRequest(r).readActions ?? []).includes(r.action) &&
         this.grantCovers(grant, r),
     );
     for (const r of waiting) {
@@ -741,6 +762,16 @@ export class Broker {
       // earlier one in this loop is still executing.
       if (!this.activeGrants().some((g) => g.id === grant.id)) return;
       if (r.state !== 'pending' || r.expires <= this.now()) continue;
+      // THE LIVE PEER CHECK, as every other dispatch path does it. A grant
+      // surviving in memory is a local answer; `ownerAuthorized` asks
+      // tailscaled whether the device is STILL authorized and invalidates the
+      // session when it is not. The sweep runs a Slack call per request, so a
+      // peer revoked while the second one is in flight would otherwise have
+      // the rest dispatched on its behalf.
+      if (this.config.authMode === 'tailnet-peer') {
+        const owner = this.ownerSessions().find((s) => s.tokenHash === grant.owner);
+        if (!owner || !(await this.ownerAuthorized(owner))) return;
+      }
       // Consume before the await, exactly as the mint path does, so a human
       // decision arriving now cannot race this automatic dispatch.
       r.state = 'verifying';

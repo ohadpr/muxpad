@@ -35,19 +35,24 @@
  */
 
 /**
- * Slack: eleven verbs, SIX of which are reads.
+ * Slack: eleven verbs, FIVE of which are reads.
  *
- * `slack.dm` moved into the read set. It is `conversations.open` — it turns a
- * person into the `D…` conversation id a post must be addressed to, notifies
- * nobody and delivers nothing — but it sat outside `readActions`, and
- * `#timedAllowed` will not approve a verb outside that set for a duration.
- * With `timedGrants: 'read'` that made every DM prompt for the LOOKUP even
- * when a standing grant already covered the message, which is the "it keeps
- * asking me for permission even if I say forever" that would not go away.
+ * `slack.dm` is NOT one of them, and the reasoning that briefly put it there
+ * was wrong in a way worth recording. It is `conversations.open` — it notifies
+ * nobody and delivers nothing — so it was moved into `readActions` to stop
+ * every DM prompting for the ADDRESS as well as the message, with the
+ * justification "what it can leak is what `slack.users` can: that a person
+ * exists". That is false, and an adversarial review found it: a `D…` handle is
+ * not obtainable any other way under a read grant — `slack.channels` asks for
+ * public and private channels and omits `im`, `slack.search` returns names and
+ * never ids — so putting `dm` in the read set turns `U…` → `D…` → `slack.read`
+ * into an unattended path to the owner's private one-to-one history with any
+ * colleague.
  *
- * What it can leak is what `slack.users` can: that a person exists. The
- * channel-allowlist refusal above it is untouched — with an allowlist set,
- * opening a DM is still refused outright, allowlist or grant.
+ * It costs the install nothing here: when `timedGrants` is not 'read' the
+ * timed scope is the FULL scope, whose action list already contains `dm`, so
+ * a standing grant covers it either way. Only a read-scoped install is
+ * affected, and there it is exactly the permission that should be asked for.
  */
 export const SLACK = Object.freeze({
   id: 'slack',
@@ -60,7 +65,6 @@ export const SLACK = Object.freeze({
     'slack.channels',
     'slack.users',
     'slack.thread',
-    'slack.dm',
   ]),
   actions: Object.freeze([
     'slack.post',

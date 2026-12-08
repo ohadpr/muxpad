@@ -112,24 +112,24 @@ test('under timedGrants:read a WRITE cannot be approved for a duration at all', 
   assert.equal((await f.broker.decideSession(r.id, r.fingerprint, 'approve')).state, 'complete');
 });
 
-test('under timedGrants:read the grant covers the six read verbs and no others', async () => {
+test('under timedGrants:read the grant covers the five read verbs and no others', async () => {
   const f = fixture({ timedGrants: 'read' });
   const session = f.pair();
   const r = await ask(f, 'slack.read', 'local');
   await approveFor(f, r, '1h', session, 'slack-team-read-v1');
   const grant = f.broker.listGrants()[0];
-  // `slack.dm` is here because it is a LOOKUP — `conversations.open`, which
-  // notifies nobody — and keeping it out meant every DM prompted for the
-  // address even when a standing grant already covered the message.
+  // `slack.dm` is NOT here. It notifies nobody, which is why it was briefly
+  // added — but a `D…` handle is unreachable any other way under a read
+  // grant, so including it made `users` → `dm` → `read` an unattended path to
+  // the owner's private one-to-one history. See capabilities.mjs.
   assert.deepEqual([...grant.actions].sort(), [
     'slack.channels',
-    'slack.dm',
     'slack.read',
     'slack.search',
     'slack.thread',
     'slack.users',
   ]);
-  for (const write of ['slack.post', 'slack.react', 'slack.edit', 'slack.upload'])
+  for (const write of ['slack.post', 'slack.dm', 'slack.react', 'slack.edit', 'slack.upload'])
     assert.ok(!grant.actions.includes(write), `${write} must not be in a timed grant`);
 });
 
@@ -308,6 +308,38 @@ test('the sweep hands timedOriginTrusted the PROOF, not just the label', async (
   const body = sweep.slice(0, sweep.indexOf('\n  }'));
   const calls = [...body.matchAll(/timedOriginTrusted\(([^)]*)\)/g)].map((m) => m[1].trim());
   assert.deepEqual(calls, ['r.origin, r.originVerified']);
+});
+
+test('a queued WRITE is NEVER swept, at any setting — the payload was never seen', async () => {
+  // THE FINDING THAT NARROWED THIS. The default install does not set
+  // `timedGrants: 'read'`, so the timed scope is the FULL scope and the sweep
+  // covered writes: a `slack.post` the owner had seen and deliberately left to
+  // expire was dispatched the moment they approved `slack.channels` in another
+  // chat. What you consent to for a write is the PAYLOAD, and a grant issued
+  // before the payload existed cannot have covered it.
+  const f = fixture();
+  const session = f.pair();
+  const queuedWrite = await ask(f, 'slack.post', 'local');
+  const read = await ask(f, 'slack.channels', 'local');
+  assert.equal((await approveFor(f, read, '1h', session, 'slack-team-all-v2')).state, 'complete');
+  assert.equal(f.broker.get(queuedWrite.id).state, 'pending');
+});
+
+test('…and opening a DM is not a read either, so it cannot be swept', async () => {
+  // `slack.dm` was briefly in `readActions`, on the grounds that it notifies
+  // nobody. A `D…` handle is not reachable any other way under a read grant,
+  // so that turned `slack.users` → `slack.dm` → `slack.read` into an
+  // unattended path to the owner's private one-to-one history.
+  const f = fixture();
+  const session = f.pair();
+  const dm = await f.broker.create({
+    origin: 'local',
+    action: 'slack.dm',
+    payload: { user: 'U01ABCDEF' },
+  });
+  const read = await ask(f, 'slack.read', 'local');
+  assert.equal((await approveFor(f, read, '1h', session, 'slack-team-all-v2')).state, 'complete');
+  assert.equal(f.broker.get(dm.id).state, 'pending');
 });
 
 test('under timedGrants:read a queued WRITE is not swept in by a read grant', async () => {

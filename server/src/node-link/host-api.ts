@@ -232,11 +232,15 @@ const slackUploadBody = (raw: string | undefined, ctx: BodyContext): string | nu
       : null;
   if (!ref || !filename || !content) return null;
   const out: Record<string, unknown> = { pane, key, ref, filename, content };
-  if (v.text !== undefined) {
-    const text = str(v.text, 35_000);
-    if (!text) return null;
-    out.text = text;
-  }
+  // AN EMPTY CAPTION IS A CAPTION. The CLI sends `text: ""` whenever `--text`
+  // is omitted, and both the route and the broker accept it — but `str()`
+  // requires a non-empty string, so every captionless upload from a host was
+  // refused here and answered 404. That is the common case: `muxpad slack
+  // upload #room shot.png`.
+  if (typeof v.text === 'string') {
+    if (v.text.length > 35_000) return null;
+    out.text = v.text;
+  } else if (v.text !== undefined) return null;
   if (v.thread_ts !== undefined) {
     const ts = str(v.thread_ts, 300);
     if (!ts) return null;
