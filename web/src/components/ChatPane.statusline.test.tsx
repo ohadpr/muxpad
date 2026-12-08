@@ -284,7 +284,7 @@ describe('the session line spends its width on what changes', () => {
           folder={{ cwd: '/Users/me/muxpad', hasProject: true }}
           status={null}
           send={() => {}}
-          liveLabel={liveStatusLabel({ chats: 2 })}
+          liveLabel={liveStatusLabel({ subagents: 2 })}
           agents={[
             { id: 'a', label: 'one', steps: 1, busy: true },
             { id: 'b', label: 'two', steps: 1, busy: true },
@@ -306,7 +306,10 @@ describe('the session line spends its width on what changes', () => {
     const box = mount({ mode: 'chat', status: STATUS });
     expect(cells(box)).toHaveLength(2);
     expect(box.textContent).toContain('Chat');
-    expect(box.textContent).toContain('2 agents');
+    // The second cell is the live one. It used to read `2 agents`; child chats
+    // moved to the work drawer's badge, so what it carries now is the
+    // population with no row anywhere — see lib/live-status.ts.
+    expect(box.textContent).toContain('2 subagents');
   });
 
   /**
@@ -461,7 +464,7 @@ describe('only one surface says the word', () => {
   it('…and the BAR says it in exactly that case, so the fact is never lost', () => {
     // The division of labour, asserted as a pair rather than as two beliefs.
     expect(workingRowLabel(null)).toBeNull();
-    expect(liveStatusLabel({ chats: 0, turnActive: true })).toBe('Working…');
+    expect(liveStatusLabel({ turnActive: true })).toBe('Working…');
   });
 
   it('the row names the tool — the one thing the bar cannot fit', () => {
@@ -472,12 +475,20 @@ describe('only one surface says the word', () => {
     // With a tool running the row is specific and the bar is generic; with no
     // tool the row is silent. Neither case repeats a string.
     const row = workingRowLabel('Bash');
-    const bar = liveStatusLabel({ chats: 0, turnActive: true });
+    const bar = liveStatusLabel({ turnActive: true });
     expect(row).not.toBe(bar);
   });
 
-  it('the bar still prefers counts, which beat the word outright', () => {
-    expect(liveStatusLabel({ chats: 2, turnActive: true })).toBe('2 agents');
+  it('the bar prefers a count that nothing else shows, and drops the one that is', () => {
+    // A SUBAGENT HAS NO ROW ANYWHERE — not in the drawer, not in the sidebar —
+    // so the bar is its only surface and the count beats the word.
+    expect(liveStatusLabel({ subagents: 2, turnActive: true })).toBe('2 subagents');
+    // A CHILD CHAT does have a row, and the work-drawer button already spins
+    // for it: "I already have the top right sub-chat indicator." The bar does
+    // not repeat it, so with only child chats running it falls back to the
+    // word — or to silence when no turn of its own is running.
+    expect(liveStatusLabel({ turnActive: true })).toBe('Working…');
+    expect(liveStatusLabel({})).toBeNull();
   });
 });
 

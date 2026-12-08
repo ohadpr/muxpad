@@ -5592,7 +5592,9 @@ export const ChatPane = memo(function ChatPane({
   // See live-status.ts for why the number must equal the rows.
   const rosterChats = rosterAgents.filter((a) => a.chat).length;
   const liveLabel = liveStatusLabel({
-    chats: rosterChats,
+    // Child chats are NOT passed: the work-drawer button already spins for
+    // them. See live-status.ts — this cell now carries only the population
+    // that has no row anywhere else.
     subagents: rosterAgents.length - rosterChats,
     turnActive: sending,
   });
