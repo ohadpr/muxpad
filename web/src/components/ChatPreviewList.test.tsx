@@ -465,10 +465,10 @@ describe('tapping the third row twice, 80ms apart', () => {
   let host: HTMLDivElement;
   let root: Root;
   /** What Activity shows on arrival, and what it would re-sort to. */
-  const arrival = [row('kalshi', 5), row('main', 4), row('investing', 3), row('backups', 2)];
+  const arrival = [row('watchlist', 5), row('main', 4), row('investing', 3), row('backups', 2)];
   const resorted = [
     row('erdos', 9),
-    row('kalshi', 5),
+    row('watchlist', 5),
     row('main', 4),
     row('investing', 3),
     row('backups', 2),

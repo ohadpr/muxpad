@@ -65,7 +65,7 @@ describe('tabs routes', () => {
     };
 
     it('adopts, silences and pins in one request', async () => {
-      const parent = await newTab('Kalshi');
+      const parent = await newTab('Watchlist');
       const child = await newTab('alert triage');
       const res = await patch(child, {
         spawned_by: parent,
@@ -99,7 +99,7 @@ describe('tabs routes', () => {
     });
 
     it('promotes a sub-chat back to the rail with null', async () => {
-      const parent = await newTab('Kalshi');
+      const parent = await newTab('Watchlist');
       const child = await newTab('triage');
       await patch(child, { spawned_by: parent });
       expect((await patch(child, { spawned_by: null })).status).toBe(200);

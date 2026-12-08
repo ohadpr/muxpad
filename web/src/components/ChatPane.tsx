@@ -695,8 +695,8 @@ export function streamingPreview(
  * A message names its attachments by the SERVER's path. On a REMOTE host that
  * path does not exist, so the runner fetches the bytes and rewrites the text
  * to its own copy before the backend sees it (`localizeAttachments`) — so
- * `/Users/ohadpr/.muxpad/attachments/0c0c056a.png` is stored in the transcript
- * as `/home/ohad/.muxpad/attachments/0c0c056a.png`. The echo holds what was
+ * `/Users/you/.muxpad/attachments/0c0c056a.png` is stored in the transcript
+ * as `/home/you/.muxpad/attachments/0c0c056a.png`. The echo holds what was
  * SENT and the transcript holds what was RUN, and neither `===` nor `endsWith`
  * can bridge a difference in the MIDDLE of the string. The bubble therefore
  * stayed for the length of the turn, on remote chats only, and a reload cleared

@@ -613,7 +613,7 @@ describe('slack reaches the host it is scoped to', () => {
  * the machine Slack is scoped to could enumerate rooms, post into them, and
  * do nothing else. Reported from that chat, to its owner: "muxpad's Slack
  * connection can only list channels and post. It can't look up people or
- * read messages, so I have no way to find Andrey's ID myself" — and it asked
+ * read messages, so I have no way to find Dana's ID myself" — and it asked
  * him to paste a member ID by hand.
  *
  * `channels` takes no parameters, which is why the caller rebuild that drops
@@ -624,7 +624,7 @@ describe('a scoped host can actually read Slack, not just list it', () => {
   it('passes read, users, search and thread WITH the parameters they need', async () => {
     const cases: Array<[string, string]> = [
       [`/api/slack/read?pane=${remote.paneId}&key=abc123&ref=C123&limit=50`, '/api/slack/read'],
-      [`/api/slack/users?pane=${remote.paneId}&key=abc123&name=andrey`, '/api/slack/users'],
+      [`/api/slack/users?pane=${remote.paneId}&key=abc123&name=dana`, '/api/slack/users'],
       [`/api/slack/search?pane=${remote.paneId}&key=abc123&q=deploy&limit=20`, '/api/slack/search'],
       [
         `/api/slack/thread?pane=${remote.paneId}&key=abc123&ref=C123&ts=1.2&limit=50`,
@@ -683,7 +683,7 @@ describe('a scoped host can actually read Slack, not just list it', () => {
   it('POST and DM are carried, with the body rebuilt a field at a time', async () => {
     // The relay used to carry reads only, which made the one machine Slack is
     // scoped to able to read every channel and send nothing: `muxpad slack
-    // post @andrey` resolved the user and then died on `/api/slack/dm (404)`.
+    // post @dana` resolved the user and then died on `/api/slack/dm (404)`.
     fetched.length = 0;
     const res = await api.handle(
       'trayo',

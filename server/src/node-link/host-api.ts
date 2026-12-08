@@ -269,7 +269,7 @@ const ALLOWED: Allowed[] = [
   // one go. It is the wrong rule as a permanent state: the policy puts Slack
   // ON the VM, so a machine that can read every channel and send nothing is
   // a machine that cannot use Slack. Reported from exactly there, after
-  // `muxpad slack post @andrey` resolved the user and then died:
+  // `muxpad slack post @dana` resolved the user and then died:
   // `/api/slack/dm (HTTP 404)`.
   //
   // Only `post` and `dm` — the two the owner actually hit. `unpost`, `edit`,

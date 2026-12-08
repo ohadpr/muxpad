@@ -2069,7 +2069,7 @@ const MIGRATIONS: Migration[] = [
      * autopilot task is an INFERENCE about what the owner wanted, written by
      * the gate when a chat tried to yield.
      *
-     * Observed in the Kalshi chat: the gate opened a reconciliation task, the
+     * Observed in the Watchlist chat: the gate opened a reconciliation task, the
      * agent did it, then the owner said something else entirely — a standing
      * rule about liquidating positions — and the chat answered that. The old
      * reconciliation task was handed back on the very next turn, dragging the

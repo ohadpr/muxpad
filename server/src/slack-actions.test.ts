@@ -83,11 +83,11 @@ describe('recording a post', () => {
   });
 
   it('says DM, not "a channel (D0…)", when the post went to a person', () => {
-    // `slack post @andrey` resolves the person to a conversation id first, so
+    // `slack post @dana` resolves the person to a conversation id first, so
     // what the post carries is a `D…` — which is a DM and not a channel.
     recordSlackAction(db, {
       action: 'slack.post',
-      payload: { ref: 'D0AFB3DGGF5', text: 'x' },
+      payload: { ref: 'D0ABCDEF123', text: 'x' },
       pane,
       result: { id: REQ, state: 'pending' },
     });

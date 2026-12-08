@@ -41,7 +41,7 @@ import { ChatActionStore } from './store/ChatActionStore.js';
  * qualifies, but what it delivers is one character on somebody else's message:
  * a card for it is noise sitting in the log at the same weight as a message.
  *
- * `slack.dm` is out because it delivers nothing at all: `slack post @andrey`
+ * `slack.dm` is out because it delivers nothing at all: `slack post @dana`
  * is two broker calls, and that one is `conversations.open` turning a person
  * into a `D…` conversation id so the post can be addressed. It produced a
  * second card for every DM — "Sent a DM to Slack", with no message in it,
@@ -51,7 +51,7 @@ import { ChatActionStore } from './store/ChatActionStore.js';
  */
 const TITLES: Record<string, (p: Payload) => string> = {
   // A DM IS NOT A CHANNEL. The post into a DM carries the `D…` id the lookup
-  // returned, and naming it "a channel (D0AFB3DGGF5)" was both wrong and
+  // returned, and naming it "a channel (D0ABCDEF123)" was both wrong and
   // unreadable; Slack prefixes a direct message `D` and a channel `C`/`G`.
   'slack.post': (p) => (isDM(p) ? 'Sent a DM' : `Posted to ${channel(p)}`),
   // An edit can turn an approved sentence into any other sentence, and an
@@ -85,7 +85,7 @@ interface Payload {
  * A channel as a person says it.
  *
  * The broker takes a `ref` that may be a channel name, a channel id or a user
- * — `#general`, `C01234`, `@ohad`. A raw id is unreadable in a card, so an id
+ * — `#general`, `C01234`, `@someone`. A raw id is unreadable in a card, so an id
  * is named as a channel and anything else is shown as given; this is a LABEL,
  * and resolving ids would mean a Slack call per card.
  */

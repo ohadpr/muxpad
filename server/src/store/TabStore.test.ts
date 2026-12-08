@@ -287,7 +287,7 @@ describe('TabStore', () => {
     const tab = (name: string) => store.create({ name, layout: 'p', workspace_id: workspaceId }).id;
 
     it('moves it under a new parent without touching anything else', () => {
-      const parent = tab('Kalshi');
+      const parent = tab('Watchlist');
       const child = tab('alert triage');
       const before = store.getById(child);
       store.setSpawnedBy(child, parent);
@@ -301,7 +301,7 @@ describe('TabStore', () => {
     });
 
     it('promotes it back to a top-level chat with null', () => {
-      const parent = tab('Kalshi');
+      const parent = tab('Watchlist');
       const child = tab('alert triage');
       store.setSpawnedBy(child, parent);
       store.setSpawnedBy(child, null);

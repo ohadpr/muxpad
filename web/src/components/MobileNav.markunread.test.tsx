@@ -40,7 +40,7 @@ vi.mock('../lib/tab-row-actions', () => ({
 }));
 vi.mock('../tabs', () => ({
   useTabs: () => ({
-    tabs: [{ id: 't1', slug: 'b', name: 'Kalshi', panes: [], status: 'idle' }],
+    tabs: [{ id: 't1', slug: 'b', name: 'Watchlist', panes: [], status: 'idle' }],
   }),
 }));
 vi.mock('../lib/use-unread', () => ({ useUnreadCorpus: () => [] }));
@@ -79,7 +79,7 @@ describe('the chat header’s Unread button', () => {
   it('is there, and names the chat and the outcome', () => {
     const b = button();
     expect(b).toBeTruthy();
-    expect(b?.getAttribute('aria-label')).toBe('Mark Kalshi unread and go back');
+    expect(b?.getAttribute('aria-label')).toBe('Mark Watchlist unread and go back');
     // Words, not a glyph — and ONE word: it shares the title's row, so it
     // must not out-measure the chat's own name. The aria-label carries the
     // verb ("Mark … unread and go back"); the face does not have room for it.

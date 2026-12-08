@@ -245,7 +245,7 @@ cmd_slack_post "$1" 'literal message $() <script>'
     ],
     ['invalid canonical ID', '#test-ohad', '{"channels":[{"id":"#other","name":"test-ohad"}]}'],
     ['malformed listing', '#test-ohad', '{"channels":null}'],
-    ['unsupported user', '@ohad', '{"channels":[]}'],
+    ['unsupported user', '@someone', '{"channels":[]}'],
   ])('submits no post for %s', (_label, ref, listing) => {
     const r = invokeName(ref, listing);
     expect(r.status).not.toBe(0);

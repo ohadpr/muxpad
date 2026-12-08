@@ -254,22 +254,22 @@ describe('the optimistic user echo', () => {
    */
   it('is retired when a remote runner rewrote the attachment path', () => {
     const sent =
-      'but these numbers differ from the funnel viz we make /Users/ohadpr/.muxpad/attachments/0c0c056a.png';
+      'but these numbers differ from the funnel viz we make /Users/you/.muxpad/attachments/0c0c056a.png';
     const line =
-      'but these numbers differ from the funnel viz we make /home/ohad/.muxpad/attachments/0c0c056a.png';
+      'but these numbers differ from the funnel viz we make /home/you/.muxpad/attachments/0c0c056a.png';
     expect(optimisticEchoLanded([ev('u1', 'user', line)], sent)).toBe(true);
   });
 
   it('is retired for a LOCAL attachment too — the path is simply unchanged', () => {
-    const same = 'look at this /Users/ohadpr/.muxpad/attachments/62b45fbb.png';
+    const same = 'look at this /Users/you/.muxpad/attachments/62b45fbb.png';
     expect(optimisticEchoLanded([ev('u1', 'user', same)], same)).toBe(true);
   });
 
   it('does NOT confuse two different attachments', () => {
     // The bare name is the content hash, so a different file is a different
     // message — normalising the DIRECTORY away must not normalise that away.
-    const sent = 'see /Users/ohadpr/.muxpad/attachments/aaaaaaaa.png';
-    const line = 'see /home/ohad/.muxpad/attachments/bbbbbbbb.png';
+    const sent = 'see /Users/you/.muxpad/attachments/aaaaaaaa.png';
+    const line = 'see /home/you/.muxpad/attachments/bbbbbbbb.png';
     expect(optimisticEchoLanded([ev('u1', 'user', line)], sent)).toBe(false);
   });
 

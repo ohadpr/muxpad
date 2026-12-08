@@ -1036,7 +1036,7 @@ export class TabStore {
    * ── WHY `none` EXISTS ────────────────────────────────────────────────────
    * A sub-chat reports its result to its parent at the end of EVERY turn,
    * which is right for a worker sent out to do one job and wrong for a
-   * standing one. The case that asked for it: a Kalshi alert-triage agent
+   * standing one. The case that asked for it: a Watchlist alert-triage agent
    * taking ~100 watcher alerts a day and forwarding the few that matter. As a
    * sub-chat it delivered "ignored X" into the parent a hundred times a day,
    * which both flooded the parent's context and defeated the triage — so it
