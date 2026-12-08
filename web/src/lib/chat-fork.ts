@@ -6,9 +6,8 @@
  * Unlike the old `btw…` prefill, nothing opens an empty chat pretending to
  * carry context:
  *
- *   · Claude: whole chat AND per-message ("Fork from here"), cutting cleanly at
- *     the end of the turn holding that message.
- *   · Codex: whole chat only (best-effort rollout copy + muxpad log copy).
+ *   · Claude: the whole chat.
+ *   · Codex: the whole chat (best-effort rollout copy + muxpad log copy).
  *   · Cursor, Antigravity (and any other backend without a copyable on-disk
  *     session): refused honestly with the reason, never an empty chat.
  *   · Empty chats / remote-host chats: refused honestly with the reason.
@@ -18,8 +17,6 @@ import { type AgentBackendId, backendLabel } from './agent-backend';
 export interface ForkCapability {
   /** Can fork the whole chat from the composer bar. */
   canFork: boolean;
-  /** Can fork from a specific assistant message ("Fork from here"). */
-  canForkMessage: boolean;
   /** True when the backend itself cannot be forked (Cursor, Antigravity, …). */
   unsupported: boolean;
   /** Honest one-line explanation when `canFork` is false; null when ready. */
@@ -41,7 +38,6 @@ export function forkCapability(opts: {
   if (opts.remoteHost) {
     return {
       canFork: false,
-      canForkMessage: false,
       unsupported: false,
       reason: `This chat runs on ${opts.remoteHost} — fork it on that machine.`,
     };
@@ -50,7 +46,6 @@ export function forkCapability(opts: {
   if (!assistant) {
     return {
       canFork: false,
-      canForkMessage: false,
       unsupported: false,
       reason: 'Waiting for the chat session to connect.',
     };
@@ -58,7 +53,6 @@ export function forkCapability(opts: {
   if (assistant !== 'claude' && assistant !== 'codex') {
     return {
       canFork: false,
-      canForkMessage: false,
       unsupported: true,
       reason: `${displayBackend(assistant)} chats cannot be forked — only Claude and Codex history can be copied.`,
     };
@@ -66,14 +60,12 @@ export function forkCapability(opts: {
   if (!opts.currentSid || !opts.hasMessages) {
     return {
       canFork: false,
-      canForkMessage: false,
       unsupported: false,
       reason: 'Nothing to fork yet — send a message first.',
     };
   }
   return {
     canFork: true,
-    canForkMessage: assistant === 'claude',
     unsupported: false,
     reason: null,
   };
