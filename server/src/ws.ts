@@ -70,6 +70,7 @@ import {
   RESPAWN_PROBATION_MS,
   RESPAWN_STARTUP_GRACE_MS,
   RESPAWN_SWEEP_MS,
+  STUCK_TURN_PROBE_MS,
 } from './respawn-policy.js';
 import { runnerIsStale } from './runner-build.js';
 import { safeCwd } from './safe-cwd.js';
@@ -1462,12 +1463,64 @@ export function attachWsServer(deps: {
             } catch {
               // already gone
             }
-          } else {
-            if (waiting > 0 && registered.turnActive) {
+          } else if (waiting > 0 && registered.turnActive) {
+            // ── A REGISTRATION IS NOT A HEARTBEAT ──────────────────────────
+            //
+            // This warned and continued, which for a LOCAL runner is right:
+            // the socket closing is what tells us it died, and until then a
+            // long turn is just a long turn.
+            //
+            // A REMOTE pane has no such guarantee. Its runner's websocket is
+            // proxied through the host link, so when the process on the other
+            // machine dies no FIN reaches this side — the registration
+            // survives with `readyState === OPEN` and `turnActive` stuck true.
+            // The branch above only catches a socket that is NOT open, so the
+            // zombie fell through here and was skipped every twenty seconds,
+            // for ever. Measured: 146 identical warnings for one chat, each
+            // reading `a turn that has been active since
+            // 1970-01-01T00:00:00.000Z` — the epoch being the second tell,
+            // since `lastSendAt` is 0 when no send of ours started that turn.
+            // The reader's message sat queued the whole time and the chat
+            // looked idle. "What's with Funnel analysis, it's stuck."
+            //
+            // So past a threshold we stop believing the registration and go
+            // and LOOK. It is not a turn timeout — turns here legitimately run
+            // for an hour — it is the point at which a pty probe is cheaper
+            // than being wrong, and the probe is what decides, never the clock.
+            const since = registered.lastSendAt || 0;
+            if (Date.now() - since < STUCK_TURN_PROBE_MS) {
               console.warn(
-                `[agent] pane ${pane.id}: ${waiting} message(s) queued behind a turn that has been active since ${new Date(registered.lastSendAt || 0).toISOString()}`,
+                `[agent] pane ${pane.id}: ${waiting} message(s) queued behind a turn that has been active since ${new Date(since).toISOString()}`,
               );
+              continue;
             }
+            let runnerGone: boolean;
+            try {
+              const livePty = await lifecycle().hasPane(pane.id);
+              const fg = livePty ? await lifecycle().getForegroundCommand(pane.id) : null;
+              // No pty, or a pty whose foreground is no longer the runner.
+              runnerGone = !livePty || !fg?.includes('agent-runner');
+            } catch {
+              // Liveness UNKNOWN (ptyd unreachable) is not death — the same
+              // distinction the dead-runner path below is careful about.
+              continue;
+            }
+            if (!runnerGone) {
+              console.warn(
+                `[agent] pane ${pane.id}: ${waiting} message(s) queued behind a turn that has been active since ${new Date(since).toISOString()}`,
+              );
+              continue;
+            }
+            console.warn(
+              `[agent] pane ${pane.id}: runner is gone but its registration is still OPEN (${waiting} message(s) queued) — dropping it and respawning`,
+            );
+            registered.teardown();
+            try {
+              registered.ws.terminate();
+            } catch {
+              // already gone
+            }
+          } else {
             continue;
           }
         }
