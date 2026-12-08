@@ -76,6 +76,7 @@ export interface SimOptions {
  * reports 0, and anything computed from it is a lie.
  */
 const MIN_MEASURABLE = 40;
+const MAX_BACKUP_ANCHORS = 16;
 
 export class SimScroller implements ScrollSurface {
   rows: SimRow[] = [];
@@ -125,7 +126,7 @@ export class SimScroller implements ScrollSurface {
     if (this.hidden) return null;
     let top = 0;
     for (const r of this.rows) {
-      if (r.id === id) return { top: top - this.scrollTop, height: r.height };
+      if (r.id === id) return { top: top + this.heldOffset - this.scrollTop, height: r.height };
       top += r.height;
     }
     return null;
@@ -133,7 +134,7 @@ export class SimScroller implements ScrollSurface {
 
   anchorHere(): Anchor | null {
     if (this.hidden || this.rows.length === 0) return null;
-    const viewportTop = this.scrollTop;
+    const viewportTop = this.scrollTop - this.heldOffset;
     let top = 0;
     for (const r of this.rows) {
       // The first row whose BOTTOM is below the viewport top — the one the
@@ -145,7 +146,7 @@ export class SimScroller implements ScrollSurface {
     // whenever the unanchored furniture below the last row — a long reply still
     // streaming, a stack of queued messages — is taller than the viewport and
     // the reader is inside it. The last row, at its honest (large, negative)
-    // offset, is the best available description of where the reader is.
+    // offset, is still the best available description of where the reader is.
     const last = this.rows[this.rows.length - 1] as SimRow;
     return { id: last.id, offset: this.contentHeight - last.height - viewportTop };
   }
@@ -155,10 +156,12 @@ export class SimScroller implements ScrollSurface {
     let top = 0;
     const out: Anchor[] = [];
     let found = false;
+    const horizon = this.effectiveClientHeight * 2;
     for (const r of this.rows) {
       if (found) {
-        out.push({ id: r.id, offset: top - this.scrollTop });
-        if (out.length >= 2) break;
+        const offset = top + this.heldOffset - this.scrollTop;
+        out.push({ id: r.id, offset });
+        if (out.length >= MAX_BACKUP_ANCHORS || (out.length >= 4 && offset > horizon)) break;
       } else if (r.id === afterId) {
         found = true;
       }
@@ -174,6 +177,26 @@ export class SimScroller implements ScrollSurface {
   setScrollTop(value: number): void {
     this.writes.push(value);
     this.assign(value);
+  }
+
+  /**
+   * A visual-only offset of the whole list — `position: relative; top` on
+   * `.chat-list` in the DOM. It moves every row's box without touching
+   * `scrollTop`. Every measurement above includes it, as `getBoundingClientRect`
+   * does.
+   */
+  heldOffset = 0;
+  /** Every offset assigned, in order — the hold's equivalent of `writes`. */
+  heldWrites: number[] = [];
+
+  contentOffset(): number {
+    return this.heldOffset;
+  }
+
+  setContentOffset(px: number): void {
+    this.heldWrites.push(px);
+    this.heldOffset = px;
+    this.clampToEnd();
   }
 
   /**
@@ -274,6 +297,25 @@ export class SimScroller implements ScrollSurface {
     return this.grewAbove(grew);
   }
 
+  /**
+   * Older history arriving at the top AND folding or dropping the first
+   * `replaceCount` existing rows into `replacement` — models multi-row boundary
+   * rewrites (`foldCronTurns`, `dropSilentCardFires`, `coalesceCronFires`,
+   * `dropCardedDeliveries`) when an older page supplies the leading marker.
+   */
+  prependReplacingLeading(
+    olderRows: SimRow[],
+    replaceCount: number,
+    replacement: SimRow[] = [],
+  ): this {
+    const count = Math.max(0, Math.min(replaceCount, this.rows.length));
+    const removed = this.rows.slice(0, count).reduce((n, r) => n + r.height, 0);
+    const added =
+      olderRows.reduce((n, r) => n + r.height, 0) + replacement.reduce((n, r) => n + r.height, 0);
+    this.rows = [...olderRows, ...replacement, ...this.rows.slice(count)];
+    return this.grewAbove(added - removed);
+  }
+
   /** New output arriving at the end. Growth BELOW a parked reader. */
   append(rows: SimRow[]): this {
     this.rows = [...this.rows, ...rows];
@@ -300,7 +342,7 @@ export class SimScroller implements ScrollSurface {
       // a real engine anchors to a node deeper than the row and can do better.
       // It is stated here so a test that depends on it is depending on something
       // written down. (See the row-granularity limit in the spec.)
-      const room = Math.max(0, this.scrollTop - above);
+      const room = Math.max(0, this.scrollTop - this.heldOffset - above);
       const before = Math.min(r.height, room);
       r.height = height;
       const after = Math.min(height, room);
@@ -461,7 +503,9 @@ export class SimScroller implements ScrollSurface {
   }
 
   get scrollHeight(): number {
-    return this.hidden ? 0 : this.contentHeight + this.furnitureBelow;
+    return this.hidden
+      ? 0
+      : Math.max(0, this.contentHeight + this.furnitureBelow + this.heldOffset);
   }
 
   get effectiveClientHeight(): number {

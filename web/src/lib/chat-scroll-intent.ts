@@ -737,6 +737,8 @@ export function shouldPageOlder(opts: {
   haveEvents: boolean;
   /** The server's history baseline is bound (we know which transcript). */
   sessionBound: boolean;
+  /** Active layout-space hold (`contentOffset`, <= 0 when growth above is held). */
+  contentOffset?: number;
 }): PageOlderReason {
   if (!opts.hasMoreOlder || opts.loadingOlder || !opts.sessionBound) return 'no';
   // A box we cannot measure tells us nothing about where the reader is, and
@@ -753,11 +755,15 @@ export function shouldPageOlder(opts: {
   // than a screenful. With no overflow there are no scroll events, so the
   // scroll-up pager could never fire and the rest of the conversation would be
   // unreachable. This is the one case that pages without a reader asking.
-  if (opts.geo.scrollHeight <= opts.geo.clientHeight + 1) return 'fill-viewport';
+  const held = opts.contentOffset ?? 0;
+  if (opts.geo.scrollHeight - Math.min(0, held) <= opts.geo.clientHeight + 1) {
+    return 'fill-viewport';
+  }
   // Nobody has read the layout yet, so `scrollTop` 0 is not evidence the reader
   // is at the top — it is evidence that nothing has happened.
   if (!opts.placed) return 'no';
   // A reader at the end is not paging history.
   if (opts.phase === 'FOLLOWING') return 'no';
-  return opts.geo.scrollTop < topPageZone(opts.geo.clientHeight) ? 'top-zone' : 'no';
+  const visualScrollTop = opts.geo.scrollTop - held;
+  return visualScrollTop < topPageZone(opts.geo.clientHeight) ? 'top-zone' : 'no';
 }

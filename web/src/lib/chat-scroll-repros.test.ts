@@ -81,15 +81,18 @@ describe('REPRO 1: prepend-vs-touchstart race teleports reader 12,000px to old0 
     expect(c.intent()).toMatchObject({ at: 'row', id: 'm0', offset: -40, live: true });
 
     // deferredOlder flushes -> setEvents([...60 older rows, ...ordered]).
-    // During React's render (BEFORE useLayoutEffect calls c.place({ prepend: true })),
+    // During React's render (BEFORE useLayoutEffect calls c.place()),
     // the impatient user puts their finger on the screen to keep scrolling up.
+    sim.writes.length = 0;
     sim.prepend(simRows(60, 200, 'old')); // +12,000px above m0; paysAnchoring=false so scrollTop stays 40
     sim.touchDown(); // touchstart landed before useLayoutEffect!
-    c.place({ prepend: true });
+    c.place();
     drainScroll(sim, c);
 
-    // m0 stays at -40 (scrollTop compensated to 12,040), NOT teleported 12,000px to old0,
-    // and shouldPageOlder does NOT fire a cascading load-older!
+    // Zero scrollTop writes mid-touch, zero 12,000px teleport (layout-space hold
+    // keeps m0 at -40), and shouldPageOlder accounts for contentOffset so no
+    // cascading load-older fires!
+    expect(sim.writes).toEqual([]);
     expect(sim.rowOffset('m0')).toBe(m0Before);
     expect(c.intent()).toMatchObject({ at: 'row', id: 'm0' });
     expect(
@@ -102,8 +105,17 @@ describe('REPRO 1: prepend-vs-touchstart race teleports reader 12,000px to old0 
         loadingOlder: false,
         haveEvents: true,
         sessionBound: true,
+        contentOffset: c.contentOffset(),
       }),
     ).toBe('no');
+
+    // When the touch settles, releaseHeld() folds the -12,000px hold into ONE
+    // scrollTop write (12,040) with zero visual jolt.
+    sim.motionEnds();
+    expect(c.releaseHeld()).toBe(true);
+    expect(sim.heldOffset).toBe(0);
+    expect(sim.writes).toEqual([12040]);
+    expect(sim.rowOffset('m0')).toBe(m0Before);
   });
 
   it('also keeps user drag delta when user touched AND dragged during a raced prepend commit', () => {
@@ -120,16 +132,25 @@ describe('REPRO 1: prepend-vs-touchstart race teleports reader 12,000px to old0 
     sim.readerScrollsTo(40);
     drainScroll(sim, c);
     const m0Before = sim.rowOffset('m0'); // -40
+    sim.writes.length = 0;
 
     sim.prepend(simRows(60, 200, 'old')); // +12,000px above m0
     sim.touchDown();
     sim.readerScrollsBy(-25); // dragged 25px up before useLayoutEffect ran
-    c.place({ prepend: true });
+    c.place();
     drainScroll(sim, c);
 
-    // m0 moves +25px down the viewport (honoring the drag) while compensating the +12,000px prepend.
+    // m0 moves +25px down the viewport (honoring the drag) while layout-space
+    // hold compensates the +12,000px prepend with zero scrollTop writes mid-touch.
+    expect(sim.writes).toEqual([]);
     expect(sim.rowOffset('m0')).toBe(m0Before + 25);
+
+    // Once motion ends, releaseHeld() folds the hold into scrollTop = 12,015 in one write.
+    sim.motionEnds();
+    expect(c.releaseHeld()).toBe(true);
+    expect(sim.heldOffset).toBe(0);
     expect(sim.scrollTop).toBe(12015);
+    expect(sim.rowOffset('m0')).toBe(m0Before + 25);
   });
 
   it('recovers via backupAnchors even when a raced prepend merges row 0 into an earlier ActionGroup', () => {
@@ -146,14 +167,22 @@ describe('REPRO 1: prepend-vs-touchstart race teleports reader 12,000px to old0 
     sim.readerScrollsTo(30);
     drainScroll(sim, c);
     const m1Before = sim.rowOffset('m1'); // 170
+    sim.writes.length = 0;
 
     // Prepend merges m0 into a wider ActionGroup while touchDown races before useLayoutEffect.
     sim.prependMergingFirst(simRows(10, 200, 'old'), { id: 'merged-head', height: 260 });
     sim.touchDown();
-    c.place({ prepend: true });
+    c.place();
     drainScroll(sim, c);
 
-    // m1 stays at 170 via backupAnchors recovery — zero teleport!
+    // m1 stays at 170 via backupAnchors + layout-space hold — zero writes, zero teleport!
+    expect(sim.writes).toEqual([]);
+    expect(sim.rowOffset('m1')).toBe(m1Before);
+    expect(c.phase(true)).toBe('ANCHORED');
+
+    sim.motionEnds();
+    expect(c.releaseHeld()).toBe(true);
+    expect(sim.heldOffset).toBe(0);
     expect(sim.rowOffset('m1')).toBe(m1Before);
   });
 });
@@ -222,8 +251,8 @@ describe('REPRO 2: scroll event firing BEFORE ResizeObserver/place on an image d
   });
 });
 
-describe('REPRO 3 (structural proof): mid-glide image resize under overflow-anchor:none vs overflow-anchor:auto', () => {
-  it('achieves BOTH zero JS writes AND zero visual jump ONLY when the engine pays anchoring (overflow-anchor:auto)', () => {
+describe('REPRO 3: mid-glide image resize achieves zero JS writes AND zero visual jump under BOTH overflow-anchor:auto and overflow-anchor:none', () => {
+  it('pays zero double-compensation when engine pays anchoring AND holds visually with zero scrollTop writes when overflow-anchor:none', () => {
     const withAnchoring = new SimScroller(simRows(60, 200), {
       clientHeight: 800,
       paysAnchoring: true,
@@ -251,13 +280,13 @@ describe('REPRO 3 (structural proof): mid-glide image resize under overflow-anch
     drainScroll(withAnchoring, cAuto);
 
     expect(withAnchoring.writes).toEqual([]);
+    expect(withAnchoring.heldOffset).toBe(0);
     expect(withAnchoring.rowOffset('m20')).toBe(200);
 
-    // Contrast with paysAnchoring=false (ChatPane.css:128 `overflow-anchor: none`, and iOS <= 26):
-    // Because JS refuses to write during momentum (to avoid killing iOS momentum) AND browser
-    // anchoring is off/absent, the +300px resize shifts m20 to +500 instead of +200 — proving
-    // that fixing mid-glide image jumps requires EITHER stable media dimensions/deferred cards
-    // OR re-enabling compositor anchoring when ANCHORED.
+    // Under paysAnchoring=false (ChatPane.css `overflow-anchor: none`, and iOS <= 26),
+    // layout-space hold (`contentOffset`) compensates the +300px decode mid-glide
+    // with ZERO `scrollTop` writes and ZERO visual jump, then folds it back into
+    // `scrollTop` in one write once motion settles.
     const withoutAnchoring = new SimScroller(simRows(60, 200), {
       clientHeight: 800,
       paysAnchoring: false,
@@ -278,14 +307,19 @@ describe('REPRO 3 (structural proof): mid-glide image resize under overflow-anch
     withoutAnchoring.append(simRows(1, 200, 'live'));
     cNone.place();
     drainScroll(withoutAnchoring, cNone);
+    expect(withoutAnchoring.rowOffset('m20')).toBe(100);
     withoutAnchoring.glideBy(-100);
     drainScroll(withoutAnchoring, cNone);
+    expect(withoutAnchoring.writes).toEqual([]);
+    expect(withoutAnchoring.rowOffset('m20')).toBe(200);
+
     withoutAnchoring.motionEnds();
     cNone.place();
     drainScroll(withoutAnchoring, cNone);
 
-    expect(withoutAnchoring.writes).toEqual([]);
-    expect(withoutAnchoring.rowOffset('m20')).toBe(500); // exact +300px unanchored shift documented
+    expect(withoutAnchoring.heldOffset).toBe(0);
+    expect(withoutAnchoring.writes).toEqual([4100]);
+    expect(withoutAnchoring.rowOffset('m20')).toBe(200);
   });
 });
 
@@ -313,7 +347,7 @@ describe('REPRO 4: wheel before compositorApplies + prepend/resize double-counts
       // Wheel event reaches JS BEFORE compositor scrolls; prepend lands in between!
       sim.wheel(-120);
       sim.prepend(simRows(5, 200, 'old')); // +1000px above
-      c.place({ prepend: true });
+      c.place();
       sim.compositorApplies();
       drainScroll(sim, c);
 
@@ -570,13 +604,23 @@ describe.each([
       sim.prependMergingFirst(simRows(60, 200, 'old1-'), { id: 'merged-group-1', height: 260 });
       sim.append(simRows(2, 180, 'live-b-'));
       sim.touchDown(); // touchstart raced before useLayoutEffect!
-      c.place({ prepend: true });
+      sim.writes.length = 0;
+      c.place();
       drainScroll(sim, c);
 
-      // Zero teleport: m1 sits on the EXACT pixel it occupied before the 12,060px prepend!
+      // Zero writes mid-touch, zero teleport: m1 sits on the EXACT pixel it occupied
+      // before the 12,060px prepend!
+      expect(sim.writes).toEqual([]);
       expect(sim.rowOffset('m1')).toBe(m1Before);
       expect(c.phase(true)).toBe('ANCHORED');
-      // And scrollTop is now > 12,000 (not stuck at 30 triggering another immediate load-older!).
+
+      // When motion settles, releaseHeld() folds the hold into scrollTop (> 10,000)
+      // with zero visual jolt!
+      sim.motionEnds();
+      c.releaseHeld();
+      drainScroll(sim, c);
+      expect(sim.heldOffset).toBe(0);
+      expect(sim.rowOffset('m1')).toBe(m1Before);
       expect(sim.scrollTop).toBeGreaterThan(10_000);
     });
   },

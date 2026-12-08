@@ -1097,7 +1097,12 @@ export const ChatPane = memo(function ChatPane({
   const syncScrollDownArrow = useCallback(() => {
     const el = scrollRef.current;
     if (!el || el.clientHeight < 40) return;
-    setShowScrollDown(el.scrollHeight - el.scrollTop - el.clientHeight > 120);
+    const clampedTop = Math.min(
+      Math.max(0, el.scrollTop),
+      Math.max(0, el.scrollHeight - el.clientHeight),
+    );
+    const held = Math.min(0, scroll.current?.contentOffset() ?? 0);
+    setShowScrollDown(el.scrollHeight + held - clampedTop - el.clientHeight > 120);
   }, []);
 
   // ── HOLD A READER PARKED IN PAGED-IN HISTORY ─────────────────────────────
@@ -1339,7 +1344,7 @@ export const ChatPane = memo(function ChatPane({
   // Browsers muxpad owns. The machinery lives in the hook; the CARDS are placed
   // in the log below, at the moment each thing happened.
   const {
-    moments: browserMoments,
+    moments: liveBrowserMoments,
     open: openBrowser,
     answer: answerBrowser,
     modal: browserModal,
@@ -1367,7 +1372,7 @@ export const ChatPane = memo(function ChatPane({
   // whatever integrations come next. Same shape as the browsers above: the
   // machinery is a poll in the lib, the CARDS are placed in the log at the
   // moment each act happened.
-  const chatActions = useChatActions(paneId, ACTIONS_POLL_MS, active);
+  const liveChatActions = useChatActions(paneId, ACTIONS_POLL_MS, active);
   // ── THE WORK DRAWER ───────────────────────────────────────────────────
   // What this conversation set in motion, on its right-hand side. Closed by
   // default and remembered per pane for as long as the pane is mounted —
@@ -1396,7 +1401,41 @@ export const ChatPane = memo(function ChatPane({
     parent: '',
     rounds: NO_ROUNDS,
   });
-  const spawnRounds = roundsHeld.parent === spawnParent ? roundsHeld.rounds : NO_ROUNDS;
+  const liveSpawnRounds = roundsHeld.parent === spawnParent ? roundsHeld.rounds : NO_ROUNDS;
+  // Hold in-transcript async card/round updates (`spawnRounds`, `browserMoments`,
+  // `chatActions`) steady while a touch/momentum fling is in flight, just like
+  // `deferredOlder`, then flush once motion settles.
+  const [, flushDeferredCards] = useState(0);
+  const deferredCardsPending = useRef(false);
+  const renderedAsyncCards = useRef<{
+    paneId: string;
+    spawnRounds: SpawnRoundsByChild;
+    browserMoments: typeof liveBrowserMoments;
+    chatActions: typeof liveChatActions;
+  } | null>(null);
+  if (
+    !renderedAsyncCards.current ||
+    renderedAsyncCards.current.paneId !== paneId ||
+    events.length === 0 ||
+    !scroll.current?.readerIsMoving()
+  ) {
+    renderedAsyncCards.current = {
+      paneId,
+      spawnRounds: liveSpawnRounds,
+      browserMoments: liveBrowserMoments,
+      chatActions: liveChatActions,
+    };
+    deferredCardsPending.current = false;
+  } else if (
+    renderedAsyncCards.current.spawnRounds !== liveSpawnRounds ||
+    renderedAsyncCards.current.browserMoments !== liveBrowserMoments ||
+    renderedAsyncCards.current.chatActions !== liveChatActions
+  ) {
+    deferredCardsPending.current = true;
+  }
+  const spawnRounds = renderedAsyncCards.current.spawnRounds;
+  const browserMoments = renderedAsyncCards.current.browserMoments;
+  const chatActions = renderedAsyncCards.current.chatActions;
   // ONLY A CHANGE TO ONE OF THIS CHAT'S OWN CHILDREN TRIGGERS A READ. This
   // effect used to run on every corpus change, and the corpus changes whenever
   // ANY agent on the install changes state: measured on the live server, one
@@ -2092,10 +2131,6 @@ export const ChatPane = memo(function ChatPane({
    *  memo (just like `loadingOlder`) so toggling the out-of-flow spinner never
    *  rebuilds the transcript. */
   const [hasDeferredOlder, setHasDeferredOlder] = useState(false);
-  /** Exact `ordered.current` reference of an in-flight prepend commit, read by
-   *  the commit `useLayoutEffect` so `place({ prepend: true })` compensates the
-   *  prepend before paint even if `touchstart` raced React's render. */
-  const pendingPrependEvents = useRef<ChatEvent[] | null>(null);
   // How many times the reader has asked to go back further than the automatic
   // budget — see lib/history-budget. Each ask grants another whole budget.
   const [olderGrants, setOlderGrants] = useState(0);
@@ -2364,7 +2399,6 @@ export const ChatPane = memo(function ChatPane({
     byId.current = new Set();
     ordered.current = [];
     deferredOlder.current = [];
-    pendingPrependEvents.current = null;
     setHasDeferredOlder(false);
     pagedIds.current.clear();
     setParkedInPaged(false);
@@ -2423,7 +2457,6 @@ export const ChatPane = memo(function ChatPane({
           byId.current = new Set();
           ordered.current = [];
           deferredOlder.current = [];
-          pendingPrependEvents.current = null;
           setHasDeferredOlder(false);
           pagedIds.current.clear();
           setParkedInPaged(false);
@@ -2550,7 +2583,6 @@ export const ChatPane = memo(function ChatPane({
             // page waiting on a touch glide) belongs to the pre-reset list, so
             // drop it and reset the paging cursor cleanly.
             deferredOlder.current = [];
-            pendingPrependEvents.current = null;
             setHasDeferredOlder(false);
             pagedIds.current.clear();
             setParkedInPaged(false);
@@ -2605,14 +2637,8 @@ export const ChatPane = memo(function ChatPane({
               return;
             }
             ordered.current = [...fresh, ...ordered.current];
-            pendingPrependEvents.current = ordered.current;
           } else {
             ordered.current = [...ordered.current, ...fresh];
-            // Preserve the prepend flag if a live event merges into the same
-            // React batch before the prepend commit runs its useLayoutEffect.
-            if (pendingPrependEvents.current !== null) {
-              pendingPrependEvents.current = ordered.current;
-            }
           }
           // Assistant text that just landed in the transcript leaves the
           // streaming preview, or it would render twice until turn end — so
@@ -3560,13 +3586,13 @@ export const ChatPane = memo(function ChatPane({
     if (!active) return;
     // New rows are new things that can change height under the reader.
     watchRows();
-    const isPrependCommit =
-      pendingPrependEvents.current !== null && events === pendingPrependEvents.current;
-    if (isPrependCommit) pendingPrependEvents.current = null;
     const c = scroll.current;
     if (c?.strandedRestore(hasMoreOlderRef.current)) {
-      c.dispatch({ t: 'jump-to-latest' });
-    } else if (c?.place({ prepend: isPrependCommit })) {
+      if (events.length > 0) {
+        c.dispatch({ t: 'jump-to-latest' });
+        saveScroll();
+      }
+    } else if (c?.place()) {
       saveScroll();
     }
     // …and the arrow follows the placement. It used to be derived ONLY inside
@@ -3846,7 +3872,10 @@ export const ChatPane = memo(function ChatPane({
       phase: c.phase(hasMoreOlder),
       placed: c.hasPlaced(),
       geo: {
-        scrollTop: Math.max(0, el.scrollTop),
+        scrollTop: Math.min(
+          Math.max(0, el.scrollTop),
+          Math.max(0, el.scrollHeight - el.clientHeight),
+        ),
         scrollHeight: el.scrollHeight,
         clientHeight: el.clientHeight,
       },
@@ -3855,6 +3884,7 @@ export const ChatPane = memo(function ChatPane({
       loadingOlder,
       haveEvents: events.length > 0,
       sessionBound: !!session?.current_sid,
+      contentOffset: c.contentOffset(),
     });
     // THE SAME BUDGET AS `onScroll`, AND FOR THE SAME REASON. This effect pages
     // for two causes: content that does not overflow (so no scroll event will
@@ -4397,7 +4427,10 @@ export const ChatPane = memo(function ChatPane({
       phase: c.phase(hasMoreOlderRef.current),
       placed: c.hasPlaced(),
       geo: {
-        scrollTop: Math.max(0, el.scrollTop),
+        scrollTop: Math.min(
+          Math.max(0, el.scrollTop),
+          Math.max(0, el.scrollHeight - el.clientHeight),
+        ),
         scrollHeight: el.scrollHeight,
         clientHeight: el.clientHeight,
       },
@@ -4406,6 +4439,7 @@ export const ChatPane = memo(function ChatPane({
       loadingOlder: loadingOlderRef.current,
       haveEvents: events.length > 0,
       sessionBound: !!(renderedSid.current || session?.current_sid),
+      contentOffset: c.contentOffset(),
     });
     if (
       why === 'top-zone' &&
@@ -4439,14 +4473,22 @@ export const ChatPane = memo(function ChatPane({
     const c = scroll.current;
     if (!c) return;
     const flush = (allowTopWallTouch = false) => {
-      if (deferredOlder.current.length === 0) return;
-      if (!allowTopWallTouch && c.readerIsMoving()) return;
-      const held = deferredOlder.current;
-      deferredOlder.current = [];
-      setHasDeferredOlder(false);
-      ordered.current = [...held, ...ordered.current];
-      pendingPrependEvents.current = ordered.current;
-      setEvents(ordered.current);
+      if (!allowTopWallTouch) {
+        // Fold any mid-gesture layout-space hold back into `scrollTop` in one
+        // write before any deferred history page or async card lands on top.
+        c.releaseHeld();
+      }
+      if (deferredOlder.current.length > 0 && (allowTopWallTouch || !c.readerIsMoving())) {
+        const held = deferredOlder.current;
+        deferredOlder.current = [];
+        setHasDeferredOlder(false);
+        ordered.current = [...held, ...ordered.current];
+        setEvents(ordered.current);
+      }
+      if (deferredCardsPending.current && !c.readerIsMoving()) {
+        deferredCardsPending.current = false;
+        flushDeferredCards((n) => n + 1);
+      }
     };
     flush(false);
     const unsubSettled = c.onMotionSettled(() => flush(false));
