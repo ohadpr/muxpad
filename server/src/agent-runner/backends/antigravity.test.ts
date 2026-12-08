@@ -963,6 +963,32 @@ describe('the stall watchdog and a tool that takes its time', () => {
     }
   });
 
+  it('survives agy running its OWN sub-agents, which emit no tool event', async () => {
+    // The case the tool budget did not cover. `agy` dispatches sub-agents of
+    // its own and goes silent while they work — no `tool-start`, so nothing is
+    // "in flight" — and a worker was killed at exactly 180s mid-sentence,
+    // right after saying it had dispatched four of them and was waiting.
+    vi.useFakeTimers();
+    try {
+      const { b, frames, logs, calls } = await bootForStall();
+      b.send('audit four areas');
+      await vi.advanceTimersByTimeAsync(0);
+      const child = calls[calls.length - 1]?.child;
+      if (!child) throw new Error('no spawn');
+      line(child, {
+        event: 'step_update',
+        step_update: { step_type: 'agent_response', state: 'ACTIVE', text_delta: 'dispatched…' },
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      // Four minutes of silence with NOTHING in flight: once fatal, now fine.
+      await vi.advanceTimersByTimeAsync(4 * 60_000);
+      expect(logs.join('\n')).not.toContain('silent for');
+      expect(frames.some((f) => f.t === 'turn-done')).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('still catches a CLI that goes quiet BETWEEN tools, on the short budget', async () => {
     vi.useFakeTimers();
     try {
@@ -978,7 +1004,7 @@ describe('the stall watchdog and a tool that takes its time', () => {
         });
       await vi.advanceTimersByTimeAsync(0);
       // The tool ended, so silence is judged on the idle budget again.
-      await vi.advanceTimersByTimeAsync(3 * 60_000 + 1_000);
+      await vi.advanceTimersByTimeAsync(10 * 60_000 + 1_000);
       expect(logs.join('\n')).toContain('silent for');
       expect(frames.some((f) => f.t === 'turn-done')).toBe(true);
     } finally {

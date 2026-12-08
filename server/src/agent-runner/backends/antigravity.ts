@@ -321,7 +321,22 @@ export function createAntigravityBackend(
   // It is not simply a bigger number: a CLI that dies while a tool is in
   // flight is still caught, just later, and one that dies between tools is
   // still caught in three minutes.
-  const STALL_MS = 3 * 60_000;
+  // ── AND THREE MINUTES WAS STILL WRONG WHEN NOTHING IS "IN FLIGHT" ──────
+  //
+  // The tool-call budget below fixed the case we had seen. It did not fix the
+  // case we had not: `agy` dispatches its OWN sub-agents, and while they run
+  // it emits nothing and there is no `tool-start` to key on. Measured, again,
+  // on a worker that had just said "dispatched four sub-agents — waiting for
+  // them to return": killed at exactly 180s, mid-sentence.
+  //
+  // There is no event to wait for, so the number has to carry it. What the
+  // watchdog is actually FOR is a HUNG process: a CLI that dies closes its
+  // stdout and the `close` handler ends the turn in milliseconds, which is
+  // the common case and is not this. A hang noticed after ten minutes instead
+  // of three costs a chat that looks busy for a while longer — and Stop is
+  // right there. Killing a working agent costs the whole turn, and the user
+  // is told it "never ran".
+  const STALL_MS = 10 * 60_000;
   /** A single tool call may be quiet this long before we call it dead. Longer
    *  than the server serial suite (measured 360–560s), with room to spare. */
   const TOOL_STALL_MS = 20 * 60_000;
