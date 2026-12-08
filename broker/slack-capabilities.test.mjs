@@ -302,3 +302,77 @@ test('maximum-size 10 MiB upload validates without regex stack growth and exact 
     }),
   );
 });
+
+/**
+ * ── `missing_scope` ALONE IS NOT ACTIONABLE ──────────────────────────────
+ *
+ * Reported from a chat that could not attach an image: "slack upload fails
+ * with missing_scope, so images can only be linked". True — and with no way
+ * to learn WHICH scope to add, short of reading Slack's API docs for whichever
+ * method the broker happens to call.
+ *
+ * Slack says exactly which one it wanted, in `needed`. We were dropping it.
+ */
+test('a missing scope says WHICH scope', async () => {
+  const client = slackClient('xoxp-test', 'T1');
+  const prev = globalThis.fetch;
+  globalThis.fetch = async () =>
+    new Response(JSON.stringify({ ok: false, error: 'missing_scope', needed: 'files:write' }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  try {
+    await client.run('slack.channels', {});
+    assert.fail('expected the call to throw');
+  } catch (error) {
+    assert.equal(safeSlackErrorCode(error), 'missing_scope (needs files:write)');
+  } finally {
+    globalThis.fetch = prev;
+  }
+});
+
+test('…but never which scopes the token already HAS', async () => {
+  // `needed` is a fact about the METHOD and tells an agent nothing it could
+  // not read in the docs. `provided` describes what this credential can do,
+  // which is the owner's business.
+  const client = slackClient('xoxp-test', 'T1');
+  const prev = globalThis.fetch;
+  globalThis.fetch = async () =>
+    new Response(
+      JSON.stringify({
+        ok: false,
+        error: 'missing_scope',
+        needed: 'files:write',
+        provided: 'chat:write,channels:read,groups:read,im:read,search:read',
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    );
+  try {
+    await client.run('slack.channels', {});
+    assert.fail('expected the call to throw');
+  } catch (error) {
+    const said = safeSlackErrorCode(error);
+    assert.ok(!said.includes('chat:write'), said);
+    assert.ok(!said.includes('search:read'), said);
+  } finally {
+    globalThis.fetch = prev;
+  }
+});
+
+test('a junk `needed` is dropped rather than echoed', async () => {
+  const client = slackClient('xoxp-test', 'T1');
+  const prev = globalThis.fetch;
+  globalThis.fetch = async () =>
+    new Response(
+      JSON.stringify({ ok: false, error: 'missing_scope', needed: 'look at https://evil/\n\n' }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    );
+  try {
+    await client.run('slack.channels', {});
+    assert.fail('expected the call to throw');
+  } catch (error) {
+    assert.equal(safeSlackErrorCode(error), 'missing_scope');
+  } finally {
+    globalThis.fetch = prev;
+  }
+});

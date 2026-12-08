@@ -18,9 +18,26 @@ const SAFE_ERRORS = new Set([
 // Only errors created here can carry an allowlisted diagnostic into the broker.
 // Never retain Slack body/message/scopes/headers or a fetch/JSON exception.
 const safeFailures = new WeakMap();
-function slackFailure(code) {
+function slackFailure(code, needed) {
   const error = new Error('Slack request failed');
-  if (typeof code === 'string' && SAFE_ERRORS.has(code)) safeFailures.set(error, code);
+  if (typeof code === 'string' && SAFE_ERRORS.has(code)) {
+    // ── `missing_scope` ALONE IS NOT ACTIONABLE ──────────────────────────
+    //
+    // Slack says exactly which scope it wanted, in `needed`, and we were
+    // dropping it. Reported from a chat that could not attach an image:
+    // "slack upload fails with missing_scope, so images can only be linked"
+    // — true, and with no way to learn WHICH scope to add short of reading
+    // Slack's API docs for the method the broker happens to call.
+    //
+    // `needed` is carried; `provided` is NOT. The scope being ASKED FOR is a
+    // fact about the method and tells an agent nothing it could not read in
+    // the docs. The list of scopes the token already HAS is a description of
+    // what this credential can do, which is the owner's business and not an
+    // agent's.
+    const scope =
+      typeof needed === 'string' && /^[a-z][a-z0-9:._-]{0,80}$/.test(needed) ? needed : null;
+    safeFailures.set(error, scope ? `${code} (needs ${scope})` : code);
+  }
   return error;
 }
 export function safeSlackErrorCode(error) {
@@ -64,7 +81,7 @@ export function slackClient(token, team, channels = []) {
     } catch {
       throw slackFailure();
     }
-    if (!response.ok || result?.ok !== true) throw slackFailure(result?.error);
+    if (!response.ok || result?.ok !== true) throw slackFailure(result?.error, result?.needed);
     return result;
   }
   return {
