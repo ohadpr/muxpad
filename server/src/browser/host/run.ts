@@ -111,6 +111,8 @@ export interface BrowserHostOptions {
    * fails falls back to it.
    */
   remote?: RemoteBrowserConfig | null;
+  /** Overrides CDP readiness timeout. Tests only; production uses 20_000ms. */
+  cdpReadyTimeoutMs?: number;
   log?: (line: string) => void;
 }
 
@@ -263,7 +265,7 @@ export async function startBrowserHost(opts: BrowserHostOptions): Promise<Browse
      * guarantee the restart fails too.
      */
     try {
-      await waitForCdp(spec.url, chrome, () => spawnFailure);
+      await waitForCdp(spec.url, chrome, () => spawnFailure, opts.cdpReadyTimeoutMs);
     } catch (err) {
       closing = true; // the exit handler above must not call onChromeExit now
       chrome.kill('SIGKILL');
@@ -1340,8 +1342,9 @@ async function waitForCdp(
   endpoint: string,
   chrome: ChildProcess,
   spawnFailure: () => Error | null,
+  timeoutMs: number = CDP_READY_TIMEOUT_MS,
 ) {
-  const deadline = Date.now() + CDP_READY_TIMEOUT_MS;
+  const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const failed = spawnFailure();
     if (failed) throw failed;
@@ -1353,9 +1356,9 @@ async function waitForCdp(
     } catch {
       // not up yet
     }
-    await new Promise((r) => setTimeout(r, 150));
+    await new Promise((r) => setTimeout(r, Math.min(150, Math.max(20, Math.floor(timeoutMs / 4)))));
   }
-  throw new Error(`CDP did not come up at ${endpoint} within ${CDP_READY_TIMEOUT_MS}ms`);
+  throw new Error(`CDP did not come up at ${endpoint} within ${timeoutMs}ms`);
 }
 
 /**
