@@ -96,11 +96,17 @@ export function domScrollSurface(getEl: () => HTMLElement | null): ScrollSurface
    * `place()` never computes a bogus `+50px` target or phantom document shift
    * while the user is rubber-banding at the top of the chat.
    */
+  const OVERSCROLL_EPSILON = 1;
   const overscroll = (el: HTMLElement): number => {
     const raw = el.scrollTop;
     const max = Math.max(0, el.scrollHeight - el.clientHeight);
     const clamped = Math.min(Math.max(0, raw), max);
-    return raw - clamped;
+    const diff = raw - clamped;
+    // Ignore sub-pixel Retina rounding remainders (e.g. scrollTop=5000.333 vs
+    // integer scrollHeight-clientHeight=5000 on 3x iPhones): treating 0.333px
+    // as rubber-band overscroll latches `inMotion()` true for 5 full seconds
+    // after any stationary tap at the bottom.
+    return Math.abs(diff) > OVERSCROLL_EPSILON ? diff : 0;
   };
   const isOverscrolled = (el: HTMLElement): boolean => overscroll(el) !== 0;
 
@@ -151,9 +157,94 @@ export function domScrollSurface(getEl: () => HTMLElement | null): ScrollSurface
   let glideDeadline = 0;
   let lastSeenTop = -1;
   let lastMovedAt = 0;
+  let lastTouchEndAt = 0;
+  let quietTimer: ReturnType<typeof setTimeout> | undefined;
+  const motionSettledListeners = new Set<() => void>();
+  const topWallTouchListeners = new Set<() => void>();
   const GLIDE_QUIET_MS = 140;
+  /** Shorter settle at the top wall (`scrollTop <= 1`, not overscrolled), where
+   *  upward momentum has already hit the ceiling and bounced back. */
+  const TOP_WALL_SETTLE_MS = 48;
   const GLIDE_MAX_MS = 5000;
+  /** Grace window after touchend/touchcancel for fast or slightly diagonal
+   *  thumb flicks whose first momentum `scroll` arrives after contact ends. */
+  const POST_TOUCH_GRACE_MS = 180;
+
+  let cachedRowId: string | null = null;
+  let cachedRowEl: HTMLElement | null = null;
+
+  const findRowEl = (el: HTMLElement, id: string): HTMLElement | null => {
+    const list = el.querySelector('.chat-list');
+    if (!list) return null;
+    if (
+      cachedRowId === id &&
+      cachedRowEl &&
+      cachedRowEl.parentElement === list &&
+      cachedRowEl.getAttribute(ANCHOR_ATTR) === id
+    ) {
+      return cachedRowEl;
+    }
+    for (const child of list.children) {
+      if (child instanceof HTMLElement && child.getAttribute(ANCHOR_ATTR) === id) {
+        cachedRowId = id;
+        cachedRowEl = child;
+        return child;
+      }
+    }
+    return null;
+  };
+
+  const clearQuietTimer = () => {
+    if (quietTimer !== undefined) {
+      clearTimeout(quietTimer);
+      quietTimer = undefined;
+    }
+  };
+
+  const notifyMotionSettled = () => {
+    for (const cb of motionSettledListeners) cb();
+  };
+
+  const isStillMoving = (el: HTMLElement): boolean => {
+    if (touching) return true;
+    const now = Date.now();
+    if (glideDeadline === 0 || now > glideDeadline) return false;
+    const top = el.scrollTop;
+    if (top !== lastSeenTop) {
+      lastSeenTop = top;
+      lastMovedAt = now;
+      return true;
+    }
+    if (isOverscrolled(el)) return true;
+    const quietMs = top <= 1 ? TOP_WALL_SETTLE_MS : GLIDE_QUIET_MS;
+    return now - lastMovedAt < quietMs;
+  };
+
+  const scheduleQuietCheck = (el: HTMLElement) => {
+    clearQuietTimer();
+    if (motionSettledListeners.size === 0 || touching || glideDeadline === 0) return;
+    const now = Date.now();
+    const quietMs = el.scrollTop <= 1 && !isOverscrolled(el) ? TOP_WALL_SETTLE_MS : GLIDE_QUIET_MS;
+    const untilQuiet = Math.max(0, lastMovedAt + quietMs - now);
+    const untilMax = Math.max(0, glideDeadline - now);
+    const wait = Math.min(isOverscrolled(el) ? GLIDE_QUIET_MS : untilQuiet, untilMax);
+    quietTimer = setTimeout(
+      () => {
+        quietTimer = undefined;
+        const cur = getEl();
+        if (!cur || !isStillMoving(cur)) {
+          glideDeadline = 0;
+          notifyMotionSettled();
+        } else {
+          scheduleQuietCheck(cur);
+        }
+      },
+      Math.max(1, wait),
+    );
+  };
+
   const endContact = (el: HTMLElement) => {
+    const now = Date.now();
     const moved = touchDragged || el.scrollTop !== touchStartTop || isOverscrolled(el);
     lastTouchY = null;
     lastTouchX = null;
@@ -161,15 +252,18 @@ export function domScrollSurface(getEl: () => HTMLElement | null): ScrollSurface
     touchDragged = false;
     touching = false;
     lastSeenTop = el.scrollTop;
+    lastTouchEndAt = now;
     if (moved) {
-      const now = Date.now();
       glideDeadline = now + GLIDE_MAX_MS;
       lastMovedAt = now;
+      scheduleQuietCheck(el);
     } else {
       // Plain stationary tap (e.g. tapping a fold header or "Load earlier", or
-      // tapping to halt a fling): no glide follows, so do not hold deferred
-      // history back for an artificial quiet window.
+      // tapping to halt a fling): no glide follows unless a fast-flick momentum
+      // scroll arrives within POST_TOUCH_GRACE_MS.
       glideDeadline = 0;
+      clearQuietTimer();
+      notifyMotionSettled();
     }
   };
 
@@ -195,8 +289,10 @@ export function domScrollSurface(getEl: () => HTMLElement | null): ScrollSurface
       'touchstart',
       (e) => {
         const touches = (e as TouchEvent).touches;
+        const wasAtTopWall = !touching && el.scrollTop <= 1 && !isOverscrolled(el);
         touching = true;
         glideDeadline = 0;
+        clearQuietTimer();
         lastSeenTop = el.scrollTop;
         touchStartTop = el.scrollTop;
         if (touches.length === 1 && touches[0]) {
@@ -208,6 +304,9 @@ export function domScrollSurface(getEl: () => HTMLElement | null): ScrollSurface
           lastTouchY = null;
           lastTouchX = null;
           touchStartY = null;
+        }
+        if (wasAtTopWall && topWallTouchListeners.size > 0) {
+          for (const cb of topWallTouchListeners) cb();
         }
       },
       { passive: true },
@@ -261,17 +360,23 @@ export function domScrollSurface(getEl: () => HTMLElement | null): ScrollSurface
     );
     el.addEventListener('touchcancel', () => endContact(el), { passive: true });
     // Keep glide timestamps fresh on every native scroll frame, not only on the
-    // 60ms poll, while our own `setScrollTop` updates `lastSeenTop` so our
-    // writes never falsely extend a glide.
+    // quiet timer, while our own `setScrollTop` updates `lastSeenTop` so our
+    // writes never falsely open or extend a glide. Also catches brisk/diagonal
+    // flicks whose first momentum scroll arrives right after `touchend`.
     el.addEventListener(
       'scroll',
       () => {
-        if (glideDeadline === 0 || touching) return;
+        if (touching) return;
         const top = el.scrollTop;
-        if (top !== lastSeenTop) {
-          lastSeenTop = top;
-          lastMovedAt = Date.now();
+        if (top === lastSeenTop) return;
+        const now = Date.now();
+        if (glideDeadline === 0) {
+          if (lastTouchEndAt === 0 || now - lastTouchEndAt > POST_TOUCH_GRACE_MS) return;
+          glideDeadline = now + GLIDE_MAX_MS;
         }
+        lastSeenTop = top;
+        lastMovedAt = now;
+        scheduleQuietCheck(el);
       },
       { passive: true },
     );
@@ -311,17 +416,27 @@ export function domScrollSurface(getEl: () => HTMLElement | null): ScrollSurface
       const el = getEl();
       if (!el) return false;
       wire(el);
-      if (touching) return true;
-      const now = Date.now();
-      if (glideDeadline === 0 || now > glideDeadline) return false;
-      const top = el.scrollTop;
-      if (top !== lastSeenTop) {
-        lastSeenTop = top;
-        lastMovedAt = now;
-        return true;
-      }
-      if (isOverscrolled(el)) return true;
-      return now - lastMovedAt < GLIDE_QUIET_MS;
+      return isStillMoving(el);
+    },
+
+    onMotionSettled(cb: () => void): () => void {
+      const el = getEl();
+      if (el) wire(el);
+      motionSettledListeners.add(cb);
+      if (el && glideDeadline > 0 && !touching) scheduleQuietCheck(el);
+      return () => {
+        motionSettledListeners.delete(cb);
+        if (motionSettledListeners.size === 0) clearQuietTimer();
+      };
+    },
+
+    onTopWallTouch(cb: () => void): () => void {
+      const el = getEl();
+      if (el) wire(el);
+      topWallTouchListeners.add(cb);
+      return () => {
+        topWallTouchListeners.delete(cb);
+      };
     },
 
     takeReaderIntent(): number {
@@ -359,18 +474,10 @@ export function domScrollSurface(getEl: () => HTMLElement | null): ScrollSurface
     rowBox(id: string): RowBox | null {
       const el = getEl();
       if (!el) return null;
-      const os = overscroll(el);
-      // A linear scan of the already-collected top-level rows, NOT
-      // `querySelector('[data-eid="…"]')`. The selector form walks the entire
-      // subtree — and walks ALL of it on the miss, which is the case a seek hits
-      // on every frame while it pages the anchor back in. It also needed the id
-      // escaped as a CSS string, which this does not.
-      for (const row of anchorRows(el)) {
-        if (row.getAttribute(ANCHOR_ATTR) !== id) continue;
-        const r = row.getBoundingClientRect();
-        return { top: r.top - viewportTop(el) + os, height: r.height };
-      }
-      return null;
+      const row = findRowEl(el, id);
+      if (!row) return null;
+      const r = row.getBoundingClientRect();
+      return { top: r.top - viewportTop(el) + overscroll(el), height: r.height };
     },
 
     anchorHere(): Anchor | null {
@@ -403,16 +510,18 @@ export function domScrollSurface(getEl: () => HTMLElement | null): ScrollSurface
     backupAnchors(afterId: string): Anchor[] {
       const el = getEl();
       if (!el) return [];
-      const rows = anchorRows(el);
-      const idx = rows.findIndex((r) => r.getAttribute(ANCHOR_ATTR) === afterId);
-      if (idx < 0) return [];
+      const start = findRowEl(el, afterId);
+      if (!start) return [];
       const top = viewportTop(el);
       const os = overscroll(el);
       const out: Anchor[] = [];
-      for (let k = idx + 1; k < rows.length && out.length < 2; k++) {
-        const row = rows[k] as HTMLElement;
-        const id = row.getAttribute(ANCHOR_ATTR);
-        if (id) out.push({ id, offset: Math.round(row.getBoundingClientRect().top - top + os) });
+      let cur = start.nextElementSibling;
+      while (cur && out.length < 2) {
+        if (cur instanceof HTMLElement) {
+          const id = cur.getAttribute(ANCHOR_ATTR);
+          if (id) out.push({ id, offset: Math.round(cur.getBoundingClientRect().top - top + os) });
+        }
+        cur = cur.nextElementSibling;
       }
       return out;
     },

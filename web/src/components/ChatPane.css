@@ -2345,13 +2345,16 @@
 .chat-img-thumb:hover {
   border-color: var(--chat-accent);
 }
-/* A single video shares the image-thumb frame; cap it the same way. */
+/* A single video shares the image-thumb frame; cap it the same way, and hold a
+   16:9 placeholder box before metadata loads so scrolling past videos does not
+   jump 240px on decode (`auto` lets the video's true ratio win once known). */
 .chat-img-thumb video {
   display: block;
   width: auto;
   height: auto;
   max-width: 240px;
   max-height: 240px;
+  aspect-ratio: auto 16 / 9;
 }
 /* Play glyph overlaid on video thumbnails (single or gallery tile). */
 .chat-img-thumb.-video,

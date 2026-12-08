@@ -1130,9 +1130,9 @@ export const ChatPane = memo(function ChatPane({
     const rec = c.record(renderedSid.current);
     if (rec) rememberChatScroll(paneId, rec);
     setParkedInPaged(
-      c.phase(hasMoreOlderRef.current) === 'ANCHORED' &&
-        !!rec?.anchorId &&
-        pagedIds.current.has(rec.anchorId),
+      !!rec?.anchorId &&
+        pagedIds.current.has(rec.anchorId) &&
+        c.phase(hasMoreOlderRef.current) === 'ANCHORED',
     );
   }, [paneId]);
 
@@ -2087,6 +2087,15 @@ export const ChatPane = memo(function ChatPane({
   const hasMoreOlderRef = useRef(true);
   hasMoreOlderRef.current = hasMoreOlder;
   const [loadingOlder, setLoadingOlder] = useState(false);
+  /** Older history already received from the server but waiting for touch/glide
+   *  motion to settle before prepending into the DOM. Kept outside `body`'s
+   *  memo (just like `loadingOlder`) so toggling the out-of-flow spinner never
+   *  rebuilds the transcript. */
+  const [hasDeferredOlder, setHasDeferredOlder] = useState(false);
+  /** Exact `ordered.current` reference of an in-flight prepend commit, read by
+   *  the commit `useLayoutEffect` so `place({ prepend: true })` compensates the
+   *  prepend before paint even if `touchstart` raced React's render. */
+  const pendingPrependEvents = useRef<ChatEvent[] | null>(null);
   // How many times the reader has asked to go back further than the automatic
   // budget — see lib/history-budget. Each ask grants another whole budget.
   const [olderGrants, setOlderGrants] = useState(0);
@@ -2355,6 +2364,8 @@ export const ChatPane = memo(function ChatPane({
     byId.current = new Set();
     ordered.current = [];
     deferredOlder.current = [];
+    pendingPrependEvents.current = null;
+    setHasDeferredOlder(false);
     pagedIds.current.clear();
     setParkedInPaged(false);
     setEvents([]);
@@ -2412,6 +2423,8 @@ export const ChatPane = memo(function ChatPane({
           byId.current = new Set();
           ordered.current = [];
           deferredOlder.current = [];
+          pendingPrependEvents.current = null;
+          setHasDeferredOlder(false);
           pagedIds.current.clear();
           setParkedInPaged(false);
           setEvents([]);
@@ -2537,6 +2550,8 @@ export const ChatPane = memo(function ChatPane({
             // page waiting on a touch glide) belongs to the pre-reset list, so
             // drop it and reset the paging cursor cleanly.
             deferredOlder.current = [];
+            pendingPrependEvents.current = null;
+            setHasDeferredOlder(false);
             pagedIds.current.clear();
             setParkedInPaged(false);
             setHasMoreOlder(true);
@@ -2586,11 +2601,18 @@ export const ChatPane = memo(function ChatPane({
             // document as it is AFTER the prepend.
             if (scroll.current?.readerIsMoving()) {
               deferredOlder.current = [...fresh, ...deferredOlder.current];
+              setHasDeferredOlder(true);
               return;
             }
             ordered.current = [...fresh, ...ordered.current];
+            pendingPrependEvents.current = ordered.current;
           } else {
             ordered.current = [...ordered.current, ...fresh];
+            // Preserve the prepend flag if a live event merges into the same
+            // React batch before the prepend commit runs its useLayoutEffect.
+            if (pendingPrependEvents.current !== null) {
+              pendingPrependEvents.current = ordered.current;
+            }
           }
           // Assistant text that just landed in the transcript leaves the
           // streaming preview, or it would render twice until turn end — so
@@ -3538,10 +3560,13 @@ export const ChatPane = memo(function ChatPane({
     if (!active) return;
     // New rows are new things that can change height under the reader.
     watchRows();
+    const isPrependCommit =
+      pendingPrependEvents.current !== null && events === pendingPrependEvents.current;
+    if (isPrependCommit) pendingPrependEvents.current = null;
     const c = scroll.current;
     if (c?.strandedRestore(hasMoreOlderRef.current)) {
       c.dispatch({ t: 'jump-to-latest' });
-    } else if (c?.place()) {
+    } else if (c?.place({ prepend: isPrependCommit })) {
       saveScroll();
     }
     // …and the arrow follows the placement. It used to be derived ONLY inside
@@ -3821,7 +3846,7 @@ export const ChatPane = memo(function ChatPane({
       phase: c.phase(hasMoreOlder),
       placed: c.hasPlaced(),
       geo: {
-        scrollTop: el.scrollTop,
+        scrollTop: Math.max(0, el.scrollTop),
         scrollHeight: el.scrollHeight,
         clientHeight: el.clientHeight,
       },
@@ -4402,24 +4427,34 @@ export const ChatPane = memo(function ChatPane({
   const deferredOlder = useRef<ChatEvent[]>([]);
 
   /**
-   * Land the buffered history once the gesture is over.
+   * Land the buffered history once the gesture is over — or immediately on a
+   * fresh touch at the top ceiling so repeated upward flicks against `scrollTop
+   * === 0` never starve the buffer forever.
    *
-   * Polled rather than driven by an event, because the thing being waited for
-   * is the ABSENCE of one: `scrollend` is not on every engine, so motion ends
-   * on a quiet timer, and nothing fires when a timer expires. A 60ms tick is
-   * two or three frames of latency on a buffer that is usually empty.
+   * Event-driven via `onMotionSettled` / `onTopWallTouch` on the controller's
+   * surface instead of a permanent 60ms `setInterval` poll.
    */
   useEffect(() => {
     if (!active) return;
-    const id = window.setInterval(() => {
+    const c = scroll.current;
+    if (!c) return;
+    const flush = (allowTopWallTouch = false) => {
       if (deferredOlder.current.length === 0) return;
-      if (scroll.current?.readerIsMoving()) return;
+      if (!allowTopWallTouch && c.readerIsMoving()) return;
       const held = deferredOlder.current;
       deferredOlder.current = [];
+      setHasDeferredOlder(false);
       ordered.current = [...held, ...ordered.current];
+      pendingPrependEvents.current = ordered.current;
       setEvents(ordered.current);
-    }, 60);
-    return () => window.clearInterval(id);
+    };
+    flush(false);
+    const unsubSettled = c.onMotionSettled(() => flush(false));
+    const unsubTopTouch = c.onTopWallTouch(() => flush(true));
+    return () => {
+      unsubSettled();
+      unsubTopTouch();
+    };
   }, [active]);
 
   const scrollToBottom = () => {
@@ -6117,7 +6152,7 @@ export const ChatPane = memo(function ChatPane({
               toggling `loadingOlder` mid-scroll never rebuilds the transcript
               tree on a phone. Still a direct child of `.chat-list` (position:
               relative) so it rides with the log at 0px flow height. */}
-            {showTranscript && loadingOlder ? (
+            {showTranscript && (loadingOlder || hasDeferredOlder) ? (
               <div className="chat-load-earlier-spinner" aria-hidden="true">
                 <div className="chat-empty-spinner" />
               </div>

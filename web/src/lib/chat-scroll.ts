@@ -406,10 +406,14 @@ export function rememberChatScroll(paneId: string, m: ChatScrollMem): void {
   mem.set(paneId, row);
   // By WRITE TIME, not insertion order: `adoptFromStorage` can put another
   // window's row in at any point, and an adopted row's age is its `at`.
-  const kept = capped([...mem]);
-  if (kept.length !== mem.size) {
-    mem.clear();
-    for (const [id, v] of kept) mem.set(id, v);
+  // Skip the array copy + sort on every 120Hz scroll frame whenever the total
+  // map cannot exceed either cap (`MAX_RETIRED` <= `MAX_ENTRIES`).
+  if (mem.size > MAX_RETIRED) {
+    const kept = capped([...mem]);
+    if (kept.length !== mem.size) {
+      mem.clear();
+      for (const [id, v] of kept) mem.set(id, v);
+    }
   }
   // Debounced write-through: scroll events fire per frame. See
   // flushChatScrollNow for the half this cannot cover.
