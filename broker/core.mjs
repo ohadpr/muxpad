@@ -656,6 +656,9 @@ export class Broker {
   #timedAllowed(r) {
     const cap = this.capabilityOfRequest(r);
     if (!timedOriginTrusted(r.origin, r.originVerified)) return false;
+    // Never OFFER a duration for an act whose effect is not known until the
+    // payload exists; the dialog and the gate have to agree.
+    if ((cap.neverTimed ?? []).includes(r.action)) return false;
     return this.timedScope(cap) !== cap.readScope || cap.readActions.includes(r.action);
   }
   /** The capability a pending request belongs to. */
@@ -695,6 +698,10 @@ export class Broker {
       agreed = null;
     }
     if (agreed === cap.readScope && !cap.readActions.includes(request.action)) return false;
+    // APPROVED ONCE, whatever this grant says — see `neverTimed` in
+    // capabilities.mjs. This is the SPEND; the offer and the decision refuse
+    // it too, because one of the three being edited away must not re-open it.
+    if ((cap.neverTimed ?? []).includes(request.action)) return false;
     return (
       g.teamID === request.teamID &&
       g.actions.includes(request.action) &&
@@ -904,6 +911,10 @@ export class Broker {
       fail(
         `${r.action} can only be approved once from "${r.origin ?? 'unknown'}" — that machine did not prove it asked, so a timed permission would be spendable by anything on this one`,
       );
+    if (duration !== 'once' && (rCap.neverTimed ?? []).includes(r.action))
+      fail(
+        `${r.action} is approved once, with its exact command in front of you — it cannot ride a duration`,
+      );
     if (
       duration !== 'once' &&
       this.timedScope(rCap) === rCap.readScope &&
@@ -1008,7 +1019,12 @@ export class Broker {
               scope: this.grantScope(r),
               action:
                 this.timedScope(rCap) === rCap.readScope ? `${rCap.id}.read-all` : `${rCap.id}.all`,
-              actions: this.timedScope(rCap) === rCap.readScope ? rCap.readActions : rCap.actions,
+              // The never-timed verbs are stripped from the list a grant
+              // advertises, so the dialog cannot promise what the gate refuses.
+              actions: (this.timedScope(rCap) === rCap.readScope
+                ? rCap.readActions
+                : rCap.actions
+              ).filter((a) => !(rCap.neverTimed ?? []).includes(a)),
               permissionScope: this.timedScope(rCap),
               origin: r.origin ?? 'unknown',
               teamID: r.teamID,

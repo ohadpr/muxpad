@@ -133,7 +133,10 @@ test('…and a reject that lands BEFORE the sweep reaches it is honoured', async
     origin: 'local',
     payload: { ref: 'C12345' },
   });
-  assert.equal((await broker.decideSession(r2.id, r2.fingerprint, 'reject', { session })).state, 'rejected');
+  assert.equal(
+    (await broker.decideSession(r2.id, r2.fingerprint, 'reject', { session })).state,
+    'rejected',
+  );
   await broker.decideSession(r1.id, r1.fingerprint, 'approve', {
     duration: '1h',
     scope: r1.timedScope,
