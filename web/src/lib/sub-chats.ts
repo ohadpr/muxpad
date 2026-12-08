@@ -181,7 +181,7 @@ export function artifactsOf(actions: readonly ChatAction[]): ChatArtifact[] {
  * the next one would have a heading.
  */
 export interface SubChatGroup {
-  key: 'running' | 'today' | 'yesterday' | 'earlier';
+  key: 'running' | 'standing' | 'today' | 'yesterday' | 'earlier';
   label: string;
   /**
    * How strongly this block is tinted — 3 is now, 0 is old.
@@ -209,12 +209,22 @@ function startOfDay(now: number): number {
 export function subChatGroups(subs: readonly SubChat[], now: number = Date.now()): SubChatGroup[] {
   const midnight = startOfDay(now);
   const running: SubChat[] = [];
+  const standing: SubChat[] = [];
   const today: SubChat[] = [];
   const yesterday: SubChat[] = [];
   const earlier: SubChat[] = [];
   for (const s of subs) {
     if (subChatIsOpen(s)) {
-      running.push(s);
+      // ── A STANDING WORKER IS NOT "RUNNING" IN THE SENSE THIS BLOCK MEANS ──
+      //
+      // `Running` is accented because it is the one thing on screen that is
+      // still happening — a claim that stops being worth anything when one of
+      // its rows has been there since Tuesday and always will be. A worker
+      // launched with `--deliver=none` reports to nobody, which is the
+      // statement that nobody is waiting for it, so it gets a block of its
+      // own: present, live, openable, and not competing with the work you
+      // actually dispatched.
+      (s.chat.standing ? standing : running).push(s);
       continue;
     }
     const at = s.chat.createdAt ?? 0;
@@ -229,6 +239,8 @@ export function subChatGroups(subs: readonly SubChat[], now: number = Date.now()
   return (
     [
       { key: 'running', label: 'Running', heat: 3, subs: running },
+      // Heat 2 with Today, not 3: it IS happening, and it is not news.
+      { key: 'standing', label: 'Standing', heat: 2, subs: standing },
       { key: 'today', label: 'Today', heat: 2, subs: [...today].sort(newest) },
       { key: 'yesterday', label: 'Yesterday', heat: 1, subs: [...yesterday].sort(newest) },
       { key: 'earlier', label: 'Earlier', heat: 0, subs: [...earlier].sort(newest) },
@@ -283,13 +295,19 @@ export function workGroups(
   const midnight = startOfDay(now);
   const buckets: Record<SubChatGroup['key'], WorkItem[]> = {
     running: [],
+    standing: [],
     today: [],
     yesterday: [],
     earlier: [],
   };
   for (const i of items) {
     const live = i.kind === 'chat' ? subChatIsOpen(i.sub) : i.cmd.state === 'running';
-    if (live) buckets.running.push(i);
+    // A standing worker is live and is not news — see subChatGroups. A
+    // background COMMAND is never standing: it is always something somebody
+    // just started.
+    const standing = i.kind === 'chat' && i.sub.chat.standing === true;
+    if (live && standing) buckets.standing.push(i);
+    else if (live) buckets.running.push(i);
     else if (at(i) >= midnight) buckets.today.push(i);
     else if (at(i) >= midnight - DAY) buckets.yesterday.push(i);
     else buckets.earlier.push(i);
@@ -301,6 +319,7 @@ export function workGroups(
   return (
     [
       { key: 'running', label: 'Running', heat: 3, items: buckets.running },
+      { key: 'standing', label: 'Standing', heat: 2, items: buckets.standing },
       { key: 'today', label: 'Today', heat: 2, items: buckets.today.sort(newest) },
       { key: 'yesterday', label: 'Yesterday', heat: 1, items: buckets.yesterday.sort(newest) },
       { key: 'earlier', label: 'Earlier', heat: 0, items: buckets.earlier.sort(newest) },

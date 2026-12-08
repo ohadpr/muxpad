@@ -6,6 +6,7 @@ import type { SubChat } from './sub-chats';
 import {
   FINISHED_COMMANDS_SHOWN,
   artifactsOf,
+  subChatGroups,
   subChatIsOpen,
   subChatLiveWord,
   subChatsOf,
@@ -280,5 +281,55 @@ describe('workGroups — one list, two models', () => {
     const count = (k: string) => g.find((x) => x.key === k)?.items.length ?? 0;
     expect(count('running')).toBe(15);
     expect(count('today')).toBe(FINISHED_COMMANDS_SHOWN);
+  });
+});
+
+/**
+ * ── A STANDING WORKER IS LIVE, AND IS NOT NEWS ────────────────────────────
+ *
+ * The Trading chat runs a triage agent that has been going since Tuesday and
+ * always will be. It is a child chat, it is working, and under the old rule
+ * that made the parent's badge spin around the clock — so the one signal that
+ * says "something is happening" said it permanently, about something nobody
+ * was waiting for. "I don't want it to cause the main trading chat to seem
+ * busy and spinning; that's more for actions that I sent it off to do."
+ *
+ * The discriminator already existed: `--deliver=none` reports to nobody,
+ * which IS the statement that no one is waiting for it.
+ */
+describe('standing workers', () => {
+  const sub = (name: string, extra: Record<string, unknown> = {}) =>
+    ({
+      chat: {
+        tabId: `t-${name}`,
+        tabSlug: name,
+        tabName: name,
+        workspaceId: 'w',
+        workspaceSlug: 'w',
+        workspaceName: 'W',
+        status: 'working',
+        createdAt: 1,
+        ...extra,
+      },
+      paneId: `p-${name}`,
+    }) as unknown as SubChat;
+
+  it('are kept out of Running, which is for work you are waiting on', () => {
+    const groups = subChatGroups([sub('dispatched'), sub('triage', { standing: true })]);
+    const byKey = Object.fromEntries(groups.map((g) => [g.key, g.subs.map((s) => s.chat.tabName)]));
+    expect(byKey.running).toEqual(['dispatched']);
+    expect(byKey.standing).toEqual(['triage']);
+  });
+
+  it('still COUNT as open — they are live, just not news', () => {
+    // The distinction is about attention, not about truth: the row still says
+    // working, still opens, still spins its own mark.
+    expect(subChatIsOpen(sub('triage', { standing: true }))).toBe(true);
+  });
+
+  it('produce no Running block at all when they are the only live worker', () => {
+    const groups = subChatGroups([sub('triage', { standing: true })]);
+    expect(groups.map((g) => g.key)).not.toContain('running');
+    expect(groups.find((g) => g.key === 'standing')?.subs).toHaveLength(1);
   });
 });

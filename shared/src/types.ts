@@ -654,6 +654,18 @@ export const TabSchema = z.object({
   //
   // Absent, not null, when there is none — which is every chat nobody spawned.
   spawn_task: z.string().nullable().optional(),
+  /**
+   * A STANDING worker: one that reports to nobody and runs indefinitely
+   * (`--deliver=none`). Absent for every ordinary chat.
+   *
+   * It exists on the row because the client cannot otherwise tell the two
+   * kinds of busy apart. A sub-chat you dispatched and are waiting on, and a
+   * triage agent that has been running since Tuesday, both read as "a child
+   * is working" — so the parent's badge spun around the clock for work nobody
+   * was waiting for. In the owner's words: the spinner is "for actions that I
+   * sent it off to do", not for the thing that just lives there.
+   */
+  standing: z.boolean().optional(),
   spawn_report: z.string().nullable().optional(),
   // Epoch ms the report was written. Its place in the parent's log — the moment
   // the result LANDED, not the spawn that may be hours further up.

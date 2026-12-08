@@ -1416,7 +1416,23 @@ export const ChatPane = memo(function ChatPane({
     () => subChatsOf(spawnCorpus, spawnParent ?? ''),
     [spawnCorpus, spawnParent],
   );
-  const runningSubs = subChats.filter(subChatIsOpen).length;
+  // ── "RUNNING" MEANS WORK YOU ARE WAITING ON ─────────────────────────────
+  //
+  // A STANDING worker is excluded. The badge in the corner spins while a child
+  // chat runs, and a triage agent that has been going since Tuesday kept it
+  // spinning around the clock — so the one signal that says "something is
+  // happening" said it permanently, about something nobody was waiting for.
+  // In the owner's words, the spinner is "for actions that I sent it off to
+  // do", not for the thing that just lives there.
+  //
+  // The discriminator is the one that already exists: a worker launched with
+  // `--deliver=none` reports to nobody, which IS the statement that no one is
+  // waiting for it. Nothing new to configure, and the chat that spawns a
+  // worker is the one that decides — which is where the decision belongs.
+  //
+  // They are still in the drawer, still live, still openable. What they no
+  // longer do is claim the parent's attention.
+  const runningSubs = subChats.filter((s) => subChatIsOpen(s) && !s.chat.standing).length;
   /**
    * A CHILD CHAT IS ON SCREEN, IN THE DRAWER.
    *
