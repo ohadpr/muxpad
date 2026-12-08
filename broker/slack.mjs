@@ -44,6 +44,9 @@ export function safeSlackErrorCode(error) {
   return safeFailures.get(error);
 }
 
+/** Methods Slack will only accept form-encoded — see the branch below. */
+const FORM_POST = ['files.getUploadURLExternal'];
+
 export function slackClient(token, team, channels = []) {
   async function call(method, payload = {}) {
     let response;
@@ -58,6 +61,34 @@ export function slackClient(token, team, channels = []) {
         response = await fetch(`https://slack.com/api/${method}?${params}`, {
           method: 'GET',
           headers: { authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(30_000),
+          redirect: 'error',
+        });
+      } else if (FORM_POST.includes(method)) {
+        // ── SOME SLACK METHODS DO NOT TAKE JSON ────────────────────────────
+        //
+        // `files.getUploadURLExternal` is form-encoded only. Sent as JSON it
+        // answers `invalid_arguments` — which reads like a bad payload and is
+        // really a bad CONTENT-TYPE, so every upload failed with an error
+        // that pointed at the wrong thing. Found the moment the missing scope
+        // was granted and a real attempt got far enough to be refused for the
+        // next reason.
+        //
+        // It is a POST with a form body rather than a GET with a query, which
+        // is the shape Slack documents, and it keeps the filename out of a
+        // URL that ends up in logs.
+        //
+        // `files.completeUploadExternal` is NOT here: it takes a `files`
+        // ARRAY, which form encoding cannot express, and it accepts JSON.
+        response = await fetch(`https://slack.com/api/${method}`, {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${token}`,
+            'content-type': 'application/x-www-form-urlencoded',
+          },
+          body: new URLSearchParams(
+            Object.entries(payload).map(([key, value]) => [key, String(value)]),
+          ).toString(),
           signal: AbortSignal.timeout(30_000),
           redirect: 'error',
         });

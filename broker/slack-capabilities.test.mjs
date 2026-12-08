@@ -376,3 +376,60 @@ test('a junk `needed` is dropped rather than echoed', async () => {
     globalThis.fetch = prev;
   }
 });
+
+/**
+ * ── THE UPLOAD URL REQUEST IS FORM-ENCODED, NOT JSON ──────────────────────
+ *
+ * `files.getUploadURLExternal` does not accept a JSON body. Sent one it
+ * answers `invalid_arguments`, which reads like a bad payload and is really a
+ * bad content-type — so every upload failed pointing at the wrong thing. It
+ * surfaced only once the missing scope was granted and a real attempt got far
+ * enough to be refused for the next reason.
+ */
+test('files.getUploadURLExternal is sent form-encoded', async () => {
+  const seen = [];
+  const prev = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    seen.push({ url: String(url), type: init?.headers?.['content-type'], body: init?.body });
+    if (String(url).includes('getUploadURLExternal'))
+      return new Response(
+        JSON.stringify({ ok: true, upload_url: 'https://files.slack.com/upload/x', file_id: 'F1' }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    if (String(url).startsWith('https://files.slack.com/'))
+      return new Response('', { status: 200 });
+    return new Response(JSON.stringify({ ok: true }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  };
+  try {
+    const client = slackClient('xoxp-test', 'T1');
+    const bytes = Buffer.from('PNGBYTES');
+    await client.run(
+      'slack.upload',
+      {
+        channel: 'C1',
+        filename: 'shot.png',
+        bytes: bytes.length,
+        sha256: createHash('sha256').update(bytes).digest('hex'),
+      },
+      bytes,
+    );
+  } finally {
+    globalThis.fetch = prev;
+  }
+  const urlReq = seen.find((r) => r.url.includes('getUploadURLExternal'));
+  assert.ok(urlReq, 'never asked for an upload url');
+  assert.equal(urlReq.type, 'application/x-www-form-urlencoded');
+  assert.ok(!urlReq.url.includes('?'), 'the filename must not ride in the URL');
+  assert.match(String(urlReq.body), /filename=shot\.png/);
+  assert.match(String(urlReq.body), /length=8/);
+
+  // …and the COMPLETE call still goes as JSON: it carries a `files` array,
+  // which form encoding cannot express.
+  const done = seen.find((r) => r.url.includes('completeUploadExternal'));
+  assert.ok(done, 'never completed the upload');
+  assert.equal(done.type, 'application/json');
+  assert.match(String(done.body), /"files":\[/);
+});
