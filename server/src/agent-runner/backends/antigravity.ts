@@ -302,7 +302,31 @@ export function createAntigravityBackend(
   // Same quiet-period watchdog as Cursor's, for the same reason: a
   // spawn-per-turn CLI that stops emitting leaves the chat looking stuck with
   // Stop still armed, and there is no other signal that the turn is over.
+  //
+  // ── A RUNNING TOOL IS NOT A STALLED CLI ──────────────────────────────────
+  //
+  // `agy` emits nothing at all for the whole duration of a tool call, so this
+  // watchdog counted a working agent as a dead one. Measured: a worker asked
+  // to measure build and suite timings ran `run_command`, went quiet while it
+  // worked, and was killed at exactly 180s with `agy silent for 180s — ending
+  // turn`. muxpad then had no assistant message to summarise, so the chat that
+  // dispatched it was told the worker "never ran". It ran; we shot it.
+  //
+  // Any task that shells out to an install, a build or this repo's own test
+  // suites — 6+ minutes for the server serial project — is unreachable under a
+  // 3-minute silence rule. So silence is measured from the last thing we HEARD
+  // when idle, and from the start of the tool when one is in flight, with a
+  // ceiling that is about the tool rather than about the CLI.
+  //
+  // It is not simply a bigger number: a CLI that dies while a tool is in
+  // flight is still caught, just later, and one that dies between tools is
+  // still caught in three minutes.
   const STALL_MS = 3 * 60_000;
+  /** A single tool call may be quiet this long before we call it dead. Longer
+   *  than the server serial suite (measured 360–560s), with room to spare. */
+  const TOOL_STALL_MS = 20 * 60_000;
+  /** Tool calls started and not yet ended, by id. Non-empty = work in flight. */
+  const toolsInFlight = new Set<string>();
   let stallTimer: ReturnType<typeof setTimeout> | null = null;
   /** What this turn has already streamed, so a final DONE that repeats the
    *  whole reply does not say it twice. */
@@ -340,9 +364,10 @@ export function createAntigravityBackend(
   function armStallWatch(): void {
     clearStallWatch();
     if (!turnActive || closed) return;
+    const budget = toolsInFlight.size > 0 ? TOOL_STALL_MS : STALL_MS;
     stallTimer = setTimeout(() => {
       if (!turnActive || closed || interrupted) return;
-      log(dim(`agy silent for ${STALL_MS / 1000}s — ending turn`));
+      log(dim(`agy silent for ${budget / 1000}s — ending turn`));
       const proc = child;
       interrupted = true;
       try {
@@ -352,7 +377,7 @@ export function createAntigravityBackend(
         // already gone
       }
       finishTurn(false, 'agy stopped responding — send again to continue');
-    }, STALL_MS);
+    }, budget);
   }
 
   function emitStatus(): void {
@@ -417,6 +442,9 @@ export function createAntigravityBackend(
     turnActive = false;
     clearStallWatch();
     startedToolIds.clear();
+    // A turn that ended with tools still open must not carry them into the
+    // next one, or the first silence there would be judged on the tool budget.
+    toolsInFlight.clear();
     streamed = '';
     const proc = child;
     child = null;
@@ -474,9 +502,14 @@ export function createAntigravityBackend(
       }
       case 'tool-start':
         recordToolUse(action.id, action.name, action.input);
+        // The CLI goes silent for the whole call; re-arm on the longer budget.
+        toolsInFlight.add(action.id);
+        armStallWatch();
         return;
       case 'tool-end': {
         recordToolUse(action.id, action.name, action.input);
+        toolsInFlight.delete(action.id);
+        armStallWatch();
         log(`${dim('⚙')} ${dim(action.name)}`);
         logEvent({
           kind: 'tool_result',
