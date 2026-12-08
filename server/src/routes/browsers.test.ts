@@ -6,6 +6,7 @@ import type Database from 'better-sqlite3';
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { browserTestDb } from '../test-helpers/browserTestDb.js';
+import { insertChatPane } from '../test-helpers/chatPane.js';
 import { OPENED_QUIET_MS, browsersRoutes } from './browsers.js';
 
 /**
@@ -137,12 +138,9 @@ function seedAgentPane(d: Database.Database): void {
     `INSERT OR IGNORE INTO tabs (id, slug, name, layout, workspace_id, created_at, updated_at)
      VALUES (?,?,?,?,?,0,0)`,
   ).run('TAB1', 'tab1', 'TAB1', JSON.stringify('pane-9'), 'ws-TAB1');
-  d.prepare('INSERT OR IGNORE INTO panes (id, tab_id, kind, created_at) VALUES (?,?,?,?)').run(
-    'pane-9',
-    'TAB1',
-    'agent',
-    1,
-  );
+  if (!d.prepare('SELECT 1 FROM panes WHERE id = ?').get('pane-9')) {
+    insertChatPane(d, { id: 'pane-9', tabId: 'TAB1', createdAt: 1 });
+  }
 }
 
 describe('creating', () => {

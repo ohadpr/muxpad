@@ -15,7 +15,6 @@ import {
   type ToolUseEvent,
   attachmentExtForMime,
   attachmentPathRe,
-  composeReviewMessage,
   imageExtForMime,
   isAgentLaunchTool,
   parseCronMarker,
@@ -129,7 +128,6 @@ import { checkFrame, linkRoute, sheetLinkFor } from '../lib/link-sheet';
 import { showFolderChip } from '../lib/nav-row-affordances';
 import { type WorkspaceTabs, paneIndex } from '../lib/nav-search';
 import { type SendGuard, freshGuard, isDoubleFire } from '../lib/one-send';
-import { useReview } from '../lib/review/use-review';
 import {
   type HighlightRun,
   highlightRuns,
@@ -209,7 +207,6 @@ import { CopyablePre } from './CopyablePre';
 import { FromAgentMessage } from './FromAgentMessage';
 import { LinkSheet } from './LinkSheet';
 import { SvgAgentGlyph, SvgGlobe, SvgTerminalGlyph } from './PaneWebSwitch';
-import { ReviewButton, ReviewPanel, sendableNotes } from './ReviewControl';
 import { VoiceBar, VoiceControl, isLive as voiceIsLive } from './VoiceControl';
 
 /** Open a media item in the lightbox (image or video). */
@@ -328,18 +325,8 @@ function SvgPlus() {
   );
 }
 
-/** Screen glyph — the sheet's "Review a screen" row. Smaller than the button
- *  glyphs above: in a menu it sits beside 14px text, not alone in a circle. */
-function SvgScreen() {
-  return (
-    <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true" fill="none">
-      <rect x="2.5" y="4" width="19" height="13" rx="2" stroke="currentColor" strokeWidth="1.7" />
-      <path d="M8.5 20.5h7" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
-    </svg>
-  );
-}
-
-/** Mic glyph — the sheet's "Dictate" row. Same size argument as SvgScreen. */
+/** Mic glyph — the sheet's "Dictate" row. Smaller than the button glyphs
+ *  above: in a menu it sits beside 14px text, not alone in a circle. */
 function SvgMic() {
   return (
     <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true" fill="none">
@@ -3062,10 +3049,8 @@ export const ChatPane = memo(function ChatPane({
   /**
    * Put a composed message on the wire — the socket rules, in ONE place.
    *
-   * Two callers: the composer, and a finished screen review (which composes a
-   * numbered list of instructions with their frames and hands it over the same
-   * way a typed message goes). Returns false when nothing was sent, so the
-   * caller can keep whatever it was holding.
+   * Returns false when nothing was sent, so the caller can keep whatever it
+   * was holding.
    */
   const deliver = (outgoing: string): boolean => {
     const ws = wsRef.current;
@@ -4455,21 +4440,8 @@ export const ChatPane = memo(function ChatPane({
   // connection; evicting the chat while talking would hang up the call.
   useKeepAliveHold('voice', voiceIsLive(voice.state));
 
-  // ── SCREEN REVIEW ──────────────────────────────────────────────────────────
-  //
-  // Both modes, unlike voice: the thing you most often want to review is a web
-  // app being built by the agent in THIS pane, and Agent mode is where that
-  // agent usually lives. Nothing is sent without the press below — the note
-  // list is the review-before-send affordance, and it is the only defence
-  // against a mishearing or a bad split, both of which read plausibly.
-  const review = useReview(paneId);
-  // Screen review holds a display+mic capture while recording and unsent
-  // transcribed notes in memory only — evicting would kill capture and drop
-  // every recorded note.
-  useKeepAliveHold('review', review.state.phase !== 'idle' || review.state.items.length > 0);
-
   // ── THE LEFT CLUSTER IS ONE BUTTON, ON EVERY LAYOUT ───────────────────────
-  // It was three permanent targets (attach, review a screen, dictate) and then,
+  // It was several permanent targets (attach, dictate, …) and then,
   // for one revision, three on desktop and one on touch — on the argument that
   // a mouse has room and hover where a thumb has neither.
   //
@@ -4483,7 +4455,7 @@ export const ChatPane = memo(function ChatPane({
   // progress is not an action waiting to be taken, it is the thing you are
   // doing. Its elapsed time and its stop cannot live behind a `+`, so a live
   // control leaves the sheet and sits back in the row until it is finished.
-  const toolsIdle = review.state.phase === 'idle' && !voiceIsLive(voice.state);
+  const toolsIdle = !voiceIsLive(voice.state);
   // …and WHERE the idle controls go is a layout question, because the two
   // layouts have different amounts of room and different pointers:
   //   · a phone gets one `+` and a sheet, the shape every composer on that
@@ -4507,15 +4479,6 @@ export const ChatPane = memo(function ChatPane({
   useEffect(() => {
     if (!collapsedTools) setToolsOpen(false);
   }, [collapsedTools]);
-  const sendReview = () => {
-    const outgoing = composeReviewMessage(sendableNotes(review.state.items));
-    if (!outgoing) return;
-    // The SAME path a typed message takes, queueing behind a busy agent like
-    // any other. The frames are already uploaded attachments, so what goes out
-    // is text with their paths in it — see shared/src/review.ts.
-    if (!deliver(outgoing)) return;
-    review.reset();
-  };
 
   // ONE tool-resolution index for everything below (and one place for the
   // "a tool_use is resolved when a tool_result shares its toolUseId" rule).
@@ -5772,7 +5735,7 @@ export const ChatPane = memo(function ChatPane({
    *
    * Three states, and only the first two are about layout:
    *  · collapsed  — one `+` and a sheet (touch, everything idle)
-   *  · labelled   — Attach / Review a screen, named (desktop, everything idle)
+   *  · labelled   — Attach / Fork, named (desktop, everything idle)
    *  · expanded   — the real controls, whenever one of them is LIVE. A
    *    recording is not an action waiting to be taken, it is the thing you are
    *    doing, and its elapsed time and its stop cannot sit behind a `+`.
@@ -5804,20 +5767,6 @@ export const ChatPane = memo(function ChatPane({
             <SvgScreenlessAttach />
             Attach a file
           </button>
-          {review.available ? (
-            <button
-              type="button"
-              role="menuitem"
-              className="chat-tools-item"
-              onClick={() => {
-                setToolsOpen(false);
-                void review.start();
-              }}
-            >
-              <SvgScreen />
-              Review a screen
-            </button>
-          ) : null}
           {voiceMic && voice.supported ? (
             <button
               type="button"
@@ -5871,17 +5820,6 @@ export const ChatPane = memo(function ChatPane({
         <SvgScreenlessAttach />
         Attach
       </button>
-      {review.available ? (
-        <button
-          type="button"
-          className="chat-tool-btn"
-          onClick={() => void review.start()}
-          title="Review a screen — talk while you point"
-        >
-          <SvgScreen />
-          Review a screen
-        </button>
-      ) : null}
       {/* NO DICTATE BUTTON. The mic is the composer's own right-hand button
           while the field is empty (mic → send → queue, as drawn): dictation
           REPLACES typing, where everything else here adds something to a
@@ -5919,13 +5857,6 @@ export const ChatPane = memo(function ChatPane({
       >
         <SvgAttach />
       </button>
-      <ReviewButton
-        state={review.state}
-        available={review.available}
-        unconfigured={review.unconfigured}
-        onStart={() => void review.start()}
-        onStop={() => void review.stop()}
-      />
       {voiceMic ? (
         <VoiceControl
           state={voice.state}
@@ -6539,18 +6470,6 @@ export const ChatPane = memo(function ChatPane({
                 onDismiss={() => voice.stop('user')}
               />
             ) : null}
-            {/* A review in progress, or a list waiting to be sent. Renders
-              nothing at rest — this strip costs the same space the last
-              message occupies. */}
-            <ReviewPanel
-              state={review.state}
-              elapsedMs={review.elapsedMs}
-              onStop={() => void review.stop()}
-              onScrap={review.scrap}
-              onSend={sendReview}
-              onDiscard={review.reset}
-              log={review.log}
-            />
             {/* Absolutely positioned (see ChatMentionPicker.css): the composer
               wrap's measured height is what reserves room at the foot of the
               transcript, so a picker in its flow would scroll the conversation
@@ -6916,7 +6835,7 @@ export const ChatPane = memo(function ChatPane({
               ) : null}
               {/* ── THE TOOL ROW — DESKTOP ONLY ─────────────────────────
                   Everything that is about this chat rather than about the
-                  words in the box: Attach, Review a screen and Fork on the
+                  words in the box: Attach and Fork on the
                   left, the model chip at the far end.
 
                   A PHONE GETS NO ROW. "I don't want that stuff to take up

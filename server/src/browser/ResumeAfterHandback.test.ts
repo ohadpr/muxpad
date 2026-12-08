@@ -1,5 +1,7 @@
 import Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
+import { openDb } from '../store/db.js';
+import { insertChatPane, insertTerminalPane } from '../test-helpers/chatPane.js';
 import {
   agentPaneForTab,
   handbackMessage,
@@ -101,27 +103,33 @@ describe('when a hand-back should wake somebody', () => {
 });
 
 describe('finding the pane a conversation is running in', () => {
+  // The REAL schema, and chat panes built the way the product builds them
+  // (see insertChatPane). A hand-written `kind='agent'` row is what let the
+  // old `kind = 'agent'` query pass here while matching no real chat.
   const db = () => {
-    const d = new Database(':memory:');
-    d.exec(`CREATE TABLE tabs (id TEXT PRIMARY KEY);
-            CREATE TABLE panes (id TEXT PRIMARY KEY, tab_id TEXT NOT NULL,
-                                kind TEXT NOT NULL DEFAULT 'shell',
-                                created_at INTEGER NOT NULL);`);
+    const d = openDb(':memory:');
+    d.prepare(
+      'INSERT INTO workspaces (id, slug, name, created_at, updated_at) VALUES (?,?,?,0,0)',
+    ).run('ws', 'ws', 'W');
+    d.prepare(
+      `INSERT INTO tabs (id, slug, name, layout, workspace_id, created_at, updated_at)
+       VALUES (?,?,?,'{}','ws',0,0)`,
+    ).run('TAB1', 'tab1', 'TAB1');
     return d;
   };
 
-  it('finds the agent pane of a tab', () => {
+  it('finds the agent pane of a chat as production writes it', () => {
     const d = db();
-    d.prepare('INSERT INTO panes VALUES (?,?,?,?)').run('p1', 'TAB1', 'agent', 1);
+    insertChatPane(d, { id: 'p1', tabId: 'TAB1' });
     expect(agentPaneForTab(d, 'TAB1')).toBe('p1');
   });
 
-  it('ignores a terminal sharing the tab', () => {
-    // A chat can have a shell pane beside the agent. Sending a sentence of
-    // English to a shell types it at a prompt.
+  it('ignores a terminal sharing the tab, even a newer one', () => {
+    // A chat can have a shell pane beside the agent, and both are kind
+    // `shell`. Sending a sentence of English to a shell types it at a prompt.
     const d = db();
-    d.prepare('INSERT INTO panes VALUES (?,?,?,?)').run('sh', 'TAB1', 'shell', 2);
-    d.prepare('INSERT INTO panes VALUES (?,?,?,?)').run('p1', 'TAB1', 'agent', 1);
+    insertTerminalPane(d, { id: 'sh', tabId: 'TAB1', createdAt: 2 });
+    insertChatPane(d, { id: 'p1', tabId: 'TAB1', createdAt: 1 });
     expect(agentPaneForTab(d, 'TAB1')).toBe('p1');
   });
 
@@ -130,9 +138,15 @@ describe('finding the pane a conversation is running in', () => {
     // this reason: the pane that raised the card may be dead by the time
     // somebody gets to their phone.
     const d = db();
-    d.prepare('INSERT INTO panes VALUES (?,?,?,?)').run('old', 'TAB1', 'agent', 1);
-    d.prepare('INSERT INTO panes VALUES (?,?,?,?)').run('new', 'TAB1', 'agent', 9);
+    insertChatPane(d, { id: 'old', tabId: 'TAB1', createdAt: 1 });
+    insertChatPane(d, { id: 'new', tabId: 'TAB1', createdAt: 9 });
     expect(agentPaneForTab(d, 'TAB1')).toBe('new');
+  });
+
+  it('answers nothing for a tab that holds only a terminal', () => {
+    const d = db();
+    insertTerminalPane(d, { id: 'sh', tabId: 'TAB1' });
+    expect(agentPaneForTab(d, 'TAB1')).toBeNull();
   });
 
   it('answers nothing for a tab with no agent', () => {

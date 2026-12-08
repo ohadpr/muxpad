@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { openDb } from '../store/db.js';
+import { insertChatPane, insertTerminalPane } from '../test-helpers/chatPane.js';
 import { CRON_RUNS_KEEP, CronStore } from './CronStore.js';
 import { DELIVERY_ATTEMPTS, ResultDelivery, renderResult } from './result-delivery.js';
 
@@ -51,9 +52,9 @@ describe('cron result delivery', () => {
       `INSERT INTO tabs (id, slug, name, layout, workspace_id, created_at, updated_at)
        VALUES (?,?,?,?,?,0,0)`,
     ).run(id, id.toLowerCase(), id, JSON.stringify(`p-${id}`), `ws-${id}`);
-    db.prepare(
-      'INSERT INTO panes (id, tab_id, kind, shell, cwd, created_at) VALUES (?,?,?,?,?,0)',
-    ).run(`p-${id}`, id, opts.agent === false ? 'shell' : 'agent', '/bin/zsh', '/tmp');
+    const pane = { id: `p-${id}`, tabId: id };
+    if (opts.agent === false) insertTerminalPane(db, pane);
+    else insertChatPane(db, pane);
     return id;
   };
 
@@ -152,9 +153,7 @@ describe('cron result delivery', () => {
       expect(sent[0]?.paneId).toBe('p-DEST');
 
       db.prepare('DELETE FROM panes WHERE id = ?').run('p-DEST');
-      db.prepare(
-        'INSERT INTO panes (id, tab_id, kind, shell, cwd, created_at) VALUES (?,?,?,?,?,1)',
-      ).run('p-DEST-2', 'DEST', 'agent', '/bin/zsh', '/tmp');
+      insertChatPane(db, { id: 'p-DEST-2', tabId: 'DEST', createdAt: 1 });
       firedWithResult(c.id, 'second');
       make().sweep();
       expect(sent[1]?.paneId).toBe('p-DEST-2');
