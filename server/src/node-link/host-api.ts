@@ -450,6 +450,38 @@ const ALLOWED: Allowed[] = [
     pattern: /^\/api\/agent-sessions\/([^/]+)\/send$/,
     parts: ['pane'],
     rebuild: ([p]) => `/api/agent-sessions/${p}/send`,
+    /**
+     * ── `from_pane` IS PROVENANCE, SO IT IS CHECKED LIKE ONE ──────────────
+     *
+     * This shape had no rebuild at all: the target pane was checked by
+     * `parts`, and the BODY travelled whole. `from_pane` says who is sending,
+     * the route records it in `inbound_messages`, and `directingOrigin` reads
+     * that to decide whose privilege a chat is acting under — so a host could
+     * name a LOCAL pane and launder itself into local privilege. Reported by
+     * an adversarial review with a reproduction: one forged send flipped
+     * `mayPaneUse('slack', vmPane)` from refused to allowed.
+     *
+     * A host may say a message came from one of ITS OWN panes, which is the
+     * true case (one VM chat messaging another). It may not say it came from
+     * this machine's.
+     */
+    rebuildBody: (raw, ctx) => {
+      let v: Record<string, unknown>;
+      try {
+        v = JSON.parse(raw ?? '{}') as Record<string, unknown>;
+      } catch {
+        return null;
+      }
+      const text = v.text;
+      if (typeof text !== 'string' || !text || text.length > 100_000) return null;
+      const out: Record<string, unknown> = { text };
+      if (v.from_pane !== undefined) {
+        const from = v.from_pane;
+        if (typeof from !== 'string' || !ID.test(from) || !ctx.paneIsOurs(from)) return null;
+        out.from_pane = from;
+      }
+      return JSON.stringify(out);
+    },
   },
   // ── muxpad agent new ────────────────────────────────────────────────────
   //
@@ -736,7 +768,19 @@ const ALLOWED: Allowed[] = [
     filterResponse: (body, ctx) => {
       try {
         const v = JSON.parse(body) as { panes?: unknown };
-        if (!Array.isArray(v.panes)) return body;
+        // FAILS CLOSED. This returned the body UNCHANGED for a shape it did
+        // not recognise — the same default that, in the cron filter next
+        // door, handed a host every job on this machine. A filter that cannot
+        // read a response must not pass that response on, and "I did not
+        // expect this shape" is the moment to be most careful, not least.
+        // FAILS CLOSED, and carries NOTHING from the answer it could not
+        // read. The first attempt at this spread the unknown object and set
+        // `panes: []` on top — which keeps every other field, including the
+        // ones that made it worth failing closed about. Same body as the
+        // parse failure below: this function did not understand the answer,
+        // so it hands none of it on.
+        if (!Array.isArray(v.panes))
+          return JSON.stringify({ error: { code: 'not_found', message: 'not found' } });
         const mine = (v.panes as Array<{ id?: unknown }>).filter(
           (p) => typeof p.id === 'string' && ctx.paneIsOurs(p.id),
         );
@@ -835,7 +879,17 @@ export class HostApi {
       // A query the shape does not name is a refusal, not something to strip:
       // stripping would silently change the meaning of the call.
       if (!a.rebuildQuery && query !== null && query !== a.query) return NOT_FOUND;
-      const captures = m.slice(1).map((s) => decodeURIComponent(s));
+      // A MALFORMED ESCAPE IS A REFUSAL, NOT A CRASH. `decodeURIComponent`
+      // throws on `%E0%A4%A`, and the throw became a 500 — which is a
+      // distinguishable answer, and this gate's whole discipline is that
+      // every rejected shape gets the SAME 404 so a host learns nothing from
+      // being refused.
+      let captures: string[];
+      try {
+        captures = m.slice(1).map((s) => decodeURIComponent(s));
+      } catch {
+        return NOT_FOUND;
+      }
       if (!this.capturesOk(nodeId, a.parts, captures)) return NOT_FOUND;
       let out = body;
       if (a.rebuildBody) {

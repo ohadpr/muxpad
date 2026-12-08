@@ -1031,3 +1031,81 @@ describe('a host can schedule its own chats, and only its own', () => {
     expect(sent).toEqual({ enabled: false });
   });
 });
+
+/**
+ * ── THREE GAPS AT THIS BOUNDARY, FOUND BY AN ADVERSARIAL REVIEW ───────────
+ *
+ * Each one is a claim this file makes about itself that the code did not keep.
+ */
+describe('the gaps the allowlist claimed it did not have', () => {
+  it('refuses a send that claims to come from a pane on ANOTHER machine', () => {
+    // `from_pane` is PROVENANCE: the route records it, and `directingOrigin`
+    // reads it to decide whose privilege a chat acts under. This shape had no
+    // body rebuild at all, so a host could name a LOCAL pane and launder
+    // itself into local privilege — one forged send flipped a connector check
+    // from refused to allowed.
+    return (async () => {
+      fetched.length = 0;
+      const forged = await api.handle(
+        'trayo',
+        'POST',
+        `/api/agent-sessions/${remote.paneId}/send`,
+        JSON.stringify({ text: '.', from_pane: local.paneId }),
+      );
+      expect(forged.status).toBe(404);
+      expect(fetched).toHaveLength(0);
+      // …and the true case still works: one of its OWN panes messaging another.
+      const ok = await api.handle(
+        'trayo',
+        'POST',
+        `/api/agent-sessions/${remote.paneId}/send`,
+        JSON.stringify({ text: 'hello', from_pane: remote.paneId }),
+      );
+      expect(ok.status).toBe(200);
+      const sent = JSON.parse(await (fetched[0] as Request).text()) as Record<string, unknown>;
+      expect(sent).toEqual({ text: 'hello', from_pane: remote.paneId });
+    })();
+  });
+
+  it('drops every other field a send might carry', async () => {
+    fetched.length = 0;
+    await api.handle(
+      'trayo',
+      'POST',
+      `/api/agent-sessions/${remote.paneId}/send`,
+      JSON.stringify({ text: 'hi', queue: true, as: 'admin', cwd: '/etc' }),
+    );
+    const sent = JSON.parse(await (fetched[0] as Request).text()) as Record<string, unknown>;
+    expect(sent).toEqual({ text: 'hi' });
+  });
+
+  it('fails CLOSED when the tab answer is a shape it cannot read', async () => {
+    // It returned the body unchanged — the same default that, in the cron
+    // filter next door, handed a host every job on this machine.
+    api = new HostApi({
+      db,
+      selfUrl: 'http://127.0.0.1:7777',
+      apiKey: () => 'secret',
+      fetch: (req) => {
+        fetched.push(req);
+        return new Response(JSON.stringify({ unexpected: 'shape', secret: 'leaked' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      },
+    });
+    const res = await api.handle('trayo', 'GET', `/api/tabs/${remote.tab}`);
+    // Nothing from the unreadable answer travels — not the panes it could
+    // not read, and not the fields beside them either.
+    expect(res.body).not.toContain('leaked');
+    expect(res.body).not.toContain('unexpected');
+  });
+
+  it('answers a malformed %-escape with the same 404 as everything else', async () => {
+    // `decodeURIComponent` throws on this, and the throw became a 500 — a
+    // distinguishable answer, in a gate whose whole discipline is that every
+    // refusal looks identical.
+    const res = await api.handle('trayo', 'GET', '/api/tabs/%E0%A4%A');
+    expect(res.status).toBe(404);
+  });
+});
