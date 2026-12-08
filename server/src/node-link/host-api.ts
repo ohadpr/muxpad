@@ -599,16 +599,38 @@ const ALLOWED: Allowed[] = [
     pattern: /^\/api\/crons$/,
     parts: [],
     rebuild: () => '/api/crons',
+    /**
+     * FAILS CLOSED, and that is the whole point of writing it this way.
+     *
+     * The first version looked for `{crons: [...]}` and returned the body
+     * UNCHANGED when it did not find it. The route answers with a bare array
+     * (`c.json(s.list())`), so the filter matched nothing and forwarded every
+     * cron the owner has — caught by running `muxpad cron list` on the VM and
+     * reading the Mac's own jobs back.
+     *
+     * A filter that does not understand a body must not hand that body on. An
+     * unexpected shape now yields an empty list: the cost of being wrong is a
+     * host that sees nothing, instead of a host that sees everything.
+     */
     filterResponse: (body, ctx) => {
+      const mine = (rows: unknown): unknown[] =>
+        Array.isArray(rows)
+          ? rows.filter(
+              (c) =>
+                !!c &&
+                typeof (c as { target_pane?: unknown }).target_pane === 'string' &&
+                ctx.paneIsOurs((c as { target_pane: string }).target_pane),
+            )
+          : [];
       try {
-        const v = JSON.parse(body) as { crons?: unknown };
-        if (!Array.isArray(v.crons)) return body;
-        const mine = (v.crons as Array<{ target_pane?: unknown }>).filter(
-          (c) => typeof c.target_pane === 'string' && ctx.paneIsOurs(c.target_pane),
-        );
-        return JSON.stringify({ ...v, crons: mine });
+        const v = JSON.parse(body) as unknown;
+        if (Array.isArray(v)) return JSON.stringify(mine(v));
+        const wrapped = (v as { crons?: unknown })?.crons;
+        if (Array.isArray(wrapped))
+          return JSON.stringify({ ...(v as object), crons: mine(wrapped) });
+        return '[]';
       } catch {
-        return JSON.stringify({ crons: [] });
+        return '[]';
       }
     },
   },

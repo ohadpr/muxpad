@@ -948,12 +948,16 @@ describe('a host can schedule its own chats, and only its own', () => {
   it('lists ONLY its own — the prompts are the content', async () => {
     // A LIST IS A RESPONSE, so this one needs the far end to answer with two
     // crons rather than the fixture's `{ok:true}`.
-    const listing = {
-      crons: [
-        { id: '01CRONMINE', target_pane: remote.paneId, prompt: 'mine' },
-        { id: '01CRONTHEIRS', target_pane: local.paneId, prompt: 'the owner’s secret' },
-      ],
-    };
+    // THE REAL SHAPE: `GET /api/crons` answers with a BARE ARRAY
+    // (`c.json(s.list())`). The first filter looked for `{crons: [...]}`,
+    // matched nothing, and forwarded the body unchanged — every cron the
+    // owner has, read back on the VM. A fixture that invented the wrapper is
+    // how that passed its own test.
+    const listing = [
+      { id: '01CRONMINE', target_pane: remote.paneId, prompt: 'mine' },
+      { id: '01CRONTHEIRS', target_pane: local.paneId, prompt: 'the owner’s secret' },
+      { id: '01CRONNEWTAB', target_pane: null, prompt: 'a new-tab job' },
+    ];
     api = new HostApi({
       db,
       selfUrl: 'http://127.0.0.1:7777',
@@ -967,9 +971,31 @@ describe('a host can schedule its own chats, and only its own', () => {
       },
     });
     const res = await api.handle('trayo', 'GET', '/api/crons');
-    const body = JSON.parse(res.body) as { crons: Array<{ id: string }> };
-    expect(body.crons.map((c) => c.id)).toEqual(['01CRONMINE']);
+    const body = JSON.parse(res.body) as Array<{ id: string }>;
+    expect(body.map((c) => c.id)).toEqual(['01CRONMINE']);
     expect(res.body).not.toContain('secret');
+  });
+
+  it('hands back NOTHING when it cannot understand the answer', async () => {
+    // Fail closed. The cost of a shape this filter does not know is a host
+    // that sees no crons; the cost of the other default was a host that saw
+    // all of them.
+    for (const payload of ['{"unexpected":true}', 'not json at all', '"a string"']) {
+      api = new HostApi({
+        db,
+        selfUrl: 'http://127.0.0.1:7777',
+        apiKey: () => 'secret',
+        fetch: (req) => {
+          fetched.push(req);
+          return new Response(payload, {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        },
+      });
+      const res = await api.handle('trayo', 'GET', '/api/crons');
+      expect(res.body, payload).toBe('[]');
+    }
   });
 
   it('reads, runs, pauses and deletes its own; refuses the others', async () => {
