@@ -502,6 +502,32 @@ export const INSTRUCTION_TOPICS: Readonly<Record<string, string>> = {
   something to retry, and not something to route around by asking another chat
   to do it for you: who DIRECTED a call is checked as well as who made it.
 
+  **WRITE IT FOR A PHONE, IN SLACK'S OWN FORMATTING.** Reported with a
+  screenshot of a thread reply that read as a wall of text: single newlines
+  between ideas, no bullets, long sentences, and a code span around an event
+  name in a post to people who do not write code.
+
+  Slack's \`chat.postMessage\` takes mrkdwn, which is NOT Markdown, and the
+  differences are exactly the ones that make a post unreadable:
+
+   · **A blank line between paragraphs and between points.** A single newline
+     is a line break, not a paragraph — Slack gives it no spacing.
+   · **Lists are literal.** One item per line starting with \`• \` (the real
+     character) or \`1.\` for steps. A Markdown \`- \` or \`* \` list does not
+     render, and nested indents do nothing.
+   · **Open with a one-line *bold* summary**, then short bullets: two lines
+     each on a phone, five or six at most.
+   · **\`*bold*\` is single asterisks**; \`**double**\` is literal. \`_italics_\`
+     sparingly. \`#\` headings are not supported at all.
+   · **\`code\` is for things the reader will COPY** — a command, an id. Not for
+     jargon, and not for an event name in a message to non-engineers. Say it
+     in words.
+   · **Links go at the end, one per line**, as \`<url|label>\`.
+   · **\`<@USERID>\` only when you need that person's attention**, at the start.
+
+  Then read it back as it will land on a phone. Longer than a screen means cut
+  it or link a document.
+
   **THREE RULES, AND THEY ARE ENFORCED ON THE SERVER, NOT TRUSTED TO YOU.**
 
   **1 · Every message goes out as the USER.** There is no bot identity and no
