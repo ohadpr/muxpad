@@ -2166,40 +2166,30 @@ export const ChatPane = memo(function ChatPane({
   // sub-chat is work this chat delegated: it reports back into its parent's
   // log and retires itself underneath you when done. A fork is the opposite —
   // a chat YOU intend to sit in alongside the original while the original
-  // keeps running untouched. `at` cuts the copy at the end of the turn holding
-  // that message (Claude only).
+  // keeps running untouched. A fork always carries the whole conversation.
   const [forking, setForking] = useState(false);
-  const fork = useCallback(
-    async (at?: string) => {
-      if (forking) return;
-      setForking(true);
-      try {
-        const groups = cachedAllTabs() ?? (await loadAllTabs());
-        const group = groups.find((g) => g.tabs.some((t) => t.id === tabId));
-        if (!group) return;
-        const made = await api.forkChat(paneId, at ? { at } : {});
-        insertTabRow(group.id, made);
-        void navigate({
-          to: '/w/$wsSlug/t/$tabSlug',
-          params: { wsSlug: group.slug, tabSlug: made.slug },
-        });
-      } catch (e) {
-        setNotice({
-          text: e instanceof Error ? `Could not fork: ${e.message}` : 'Could not fork.',
-          tone: 'danger',
-        });
-      } finally {
-        setForking(false);
-      }
-    },
-    [forking, tabId, paneId, navigate],
-  );
-  // ChatRow is memoised: hand it ONE stable function for the life of the pane,
-  // reading the latest `fork` through a ref, so offering "Fork from here" on
-  // every assistant message never re-renders the transcript.
-  const forkRef = useRef(fork);
-  forkRef.current = fork;
-  const forkAt = useCallback((eventId: string) => void forkRef.current(eventId), []);
+  const fork = useCallback(async () => {
+    if (forking) return;
+    setForking(true);
+    try {
+      const groups = cachedAllTabs() ?? (await loadAllTabs());
+      const group = groups.find((g) => g.tabs.some((t) => t.id === tabId));
+      if (!group) return;
+      const made = await api.forkChat(paneId);
+      insertTabRow(group.id, made);
+      void navigate({
+        to: '/w/$wsSlug/t/$tabSlug',
+        params: { wsSlug: group.slug, tabSlug: made.slug },
+      });
+    } catch (e) {
+      setNotice({
+        text: e instanceof Error ? `Could not fork: ${e.message}` : 'Could not fork.',
+        tone: 'danger',
+      });
+    } finally {
+      setForking(false);
+    }
+  }, [forking, tabId, paneId, navigate]);
   // Authoritative emptiness, from the server (see the session frame). Starts
   // TRUE — "assume there is history until told otherwise" — so a slow first
   // frame can never flash the alternatives over someone's conversation.
@@ -2232,18 +2222,15 @@ export const ChatPane = memo(function ChatPane({
   // Start button, not a field that would queue into nothing.
   const agentStarting = agentNative && !session?.current_sid && !stale && !provisionError;
   const composerOpen = Boolean(session?.current_sid) || agentStarting;
-  // Fork needs a copyable transcript on disk: Claude (whole + per-message) and
-  // Codex (whole chat, best effort). Unsupported backends (Cursor, Antigravity)
-  // and empty/remote chats degrade honestly — never silently opening an empty
-  // chat. `forkFromMessage` stays stable per capability so memoised ChatRows
-  // never re-render when unrelated composer state changes.
+  // Fork needs a copyable transcript on disk: Claude, and Codex (best effort).
+  // Unsupported backends (Cursor, Antigravity) and empty/remote chats degrade
+  // honestly — never silently opening an empty chat.
   const forkCap = forkCapability({
     assistant: session?.assistant,
     currentSid: session?.current_sid,
     hasMessages,
     remoteHost,
   });
-  const forkFromMessage = forkCap.canForkMessage ? forkAt : undefined;
   const onForkWhole = useCallback(() => {
     if (!forkCap.canFork) {
       setNotice({
@@ -5029,14 +5016,7 @@ export const ChatPane = memo(function ChatPane({
       if (e.kind === 'tool_result')
         return <ToolRow key={e.id} result={e} anchorId={anchorId} onOpen={setOpenTool} />;
       return (
-        <ChatRow
-          key={e.id}
-          event={e}
-          anchorId={anchorId}
-          onOpenImage={setOpenImage}
-          hl={hl}
-          onFork={forkFromMessage}
-        />
+        <ChatRow key={e.id} event={e} anchorId={anchorId} onOpenImage={setOpenImage} hl={hl} />
       );
     };
 
@@ -5381,7 +5361,6 @@ export const ChatPane = memo(function ChatPane({
     jumpTargetId,
     jumpTerms,
     toolIndex,
-    forkFromMessage,
     // The cards live in the transcript now, so the transcript re-renders when a
     // child is spawned or finishes. That is one memo recompute per `tab.updated`
     // for this chat's children — the rows themselves are memoized, which is what
@@ -5831,8 +5810,7 @@ export const ChatPane = memo(function ChatPane({
           carries this chat's real history (copied on disk by the server),
           rather than an empty chat told to read a 200-line tail. Backends that
           cannot be forked (Cursor, Antigravity) stay visible as muted and say
-          honestly why on hover or click — never silently opening an empty chat.
-          Per-message "Fork from here" lives on the assistant messages. */}
+          honestly why on hover or click — never silently opening an empty chat. */}
       <button
         type="button"
         className={`chat-tool-btn${!forkCap.canFork ? ' -unavailable' : ''}`}

@@ -1,17 +1,11 @@
 /**
  * The long-press menu on an assistant message — the TOUCH home of a message's
- * verbs.
- *
- * A pointer device reveals "Fork from here" on hover, under the message it
- * belongs to. A phone has no hover, so showing the button under EVERY
- * assistant message would put a row of chrome after each reply and a fork
- * one stray thumb away. On touch the button is gone (ChatFork.css) and the
- * verbs live here instead, behind a deliberate hold — the gesture every
- * messaging app already taught people.
+ * verbs, behind a deliberate hold (the gesture every messaging app already
+ * taught people).
  *
  * Holding a message also means the platform's own text selection would race
- * this menu, so on touch the message is not selectable (ChatFork.css) and the
- * menu carries "Copy" for the whole message.
+ * this menu, so on touch the message is not selectable (ChatMessageMenu.css)
+ * and the menu carries "Copy" for the whole message.
  */
 import { useCallback, useRef, useState } from 'react';
 import type { ReactNode, PointerEvent as ReactPointerEvent } from 'react';
@@ -19,6 +13,7 @@ import { createPortal } from 'react-dom';
 import { writeClipboard } from '../lib/clipboard-write';
 import { useDismissable } from '../lib/use-dismissable';
 import { useLongPress } from '../use-long-press';
+import './ChatMessageMenu.css';
 
 export interface MessageMenuItem {
   label: string;
@@ -26,13 +21,8 @@ export interface MessageMenuItem {
 }
 
 /** What a hold on this message offers. Pure, so the rule is testable. */
-export function messageMenuItems(
-  text: string,
-  onFork: (() => void) | undefined,
-): MessageMenuItem[] {
-  const items: MessageMenuItem[] = [{ label: 'Copy', onSelect: () => void writeClipboard(text) }];
-  if (onFork) items.push({ label: 'Fork from here', onSelect: onFork });
-  return items;
+export function messageMenuItems(text: string): MessageMenuItem[] {
+  return [{ label: 'Copy', onSelect: () => void writeClipboard(text) }];
 }
 
 /**

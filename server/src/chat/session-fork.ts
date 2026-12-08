@@ -35,7 +35,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { type ChatEvent, isPlumbingUserText } from '@muxpad/shared';
+import type { ChatEvent } from '@muxpad/shared';
 import type Database from 'better-sqlite3';
 import { codexHome } from '../codex-models.js';
 import {
@@ -91,35 +91,6 @@ function contentBlocks(o: Obj): Array<Obj> {
   return Array.isArray(c) ? (c.filter((b) => b && typeof b === 'object') as Obj[]) : [];
 }
 
-/** Synthetic Claude Code XML wrappers that sit inside `user` entries but are
- *  not turns a person typed. Narrower than `startsWith('<')` because muxpad's
- *  own Chat-mode (`<muxpad-mode>`) and `@mention` (`<muxpad-mention>`) prompts
- *  — as well as a user pasting HTML/JSX — legitimately start with `<`. */
-function isHarnessPlumbing(text: string): boolean {
-  const t = text.trimStart();
-  return (
-    isPlumbingUserText(t) ||
-    t.startsWith('<system-reminder>') ||
-    t.startsWith('<task-notification>')
-  );
-}
-
-/** A prompt a person typed (not a tool result, not harness plumbing). */
-function isHumanPrompt(o: Obj): boolean {
-  if (o.type !== 'user' || o.isMeta === true || o.isSidechain === true) return false;
-  const c = (o.message as { content?: unknown } | undefined)?.content;
-  if (typeof c === 'string') return c.trim().length > 0 && !isHarnessPlumbing(c);
-  const blocks = contentBlocks(o);
-  if (blocks.some((b) => b.type === 'tool_result')) return false;
-  return blocks.some(
-    (b) =>
-      b.type === 'text' &&
-      typeof b.text === 'string' &&
-      b.text.trim().length > 0 &&
-      !isHarnessPlumbing(b.text),
-  );
-}
-
 /** Claude Code writes one JSONL entry per content block of an assistant API
  *  message (thinking, text, tool_use), all sharing `message.id`. */
 function assistantMessageId(o: Obj): string | null {
@@ -139,7 +110,7 @@ function assistantMessageId(o: Obj): string | null {
  * earlier crashed or rewound branch stays in the open-tool set forever and
  * truncates every subsequent turn out of the fork.
  */
-function activeChain(lines: Array<Obj | null>, targetUuid?: string | null): Obj[] {
+function activeChain(lines: Array<Obj | null>): Obj[] {
   const byUuid = new Map<string, Obj>();
   let leaf: Obj | null = null;
   for (const o of lines) {
@@ -148,32 +119,22 @@ function activeChain(lines: Array<Obj | null>, targetUuid?: string | null): Obj[
     if (isChain(o) && o.isSidechain !== true) leaf = o;
   }
   if (!leaf) return [];
-  const walkFrom = (start: Obj): Obj[] => {
-    const rev: Obj[] = [];
-    const seen = new Set<string>();
-    let cur: Obj | undefined = start;
-    while (cur && typeof cur.uuid === 'string' && !seen.has(cur.uuid)) {
-      seen.add(cur.uuid);
-      if (isChain(cur) && cur.isSidechain !== true) rev.push(cur);
-      const nextId: string | null =
-        typeof cur.parentUuid === 'string'
-          ? cur.parentUuid
-          : typeof cur.logicalParentUuid === 'string'
-            ? cur.logicalParentUuid
-            : null;
-      cur = nextId ? byUuid.get(nextId) : undefined;
-    }
-    rev.reverse();
-    return rev;
-  };
-  const main = walkFrom(leaf);
-  if (targetUuid && !main.some((o) => o.uuid === targetUuid)) {
-    const target = byUuid.get(targetUuid);
-    if (target && isChain(target) && target.isSidechain !== true) {
-      return walkFrom(target);
-    }
+  const rev: Obj[] = [];
+  const seen = new Set<string>();
+  let cur: Obj | undefined = leaf;
+  while (cur && typeof cur.uuid === 'string' && !seen.has(cur.uuid)) {
+    seen.add(cur.uuid);
+    if (isChain(cur) && cur.isSidechain !== true) rev.push(cur);
+    const nextId: string | null =
+      typeof cur.parentUuid === 'string'
+        ? cur.parentUuid
+        : typeof cur.logicalParentUuid === 'string'
+          ? cur.logicalParentUuid
+          : null;
+    cur = nextId ? byUuid.get(nextId) : undefined;
   }
-  return main;
+  rev.reverse();
+  return rev;
 }
 
 export interface ClaudeForkResult {
@@ -186,57 +147,39 @@ export interface ClaudeForkResult {
 }
 
 /**
- * Copy a Claude transcript into a new session beside it.
+ * Copy a Claude transcript — the whole active conversation — into a new
+ * session beside it.
  *
- * `at` (a message uuid, or a ChatEvent id `<uuid>:<n>`) cuts the history at
- * the END OF THE TURN that message belongs to — the next prompt a person typed
- * starts what is left out. A cut in the middle of a turn would leave a tool
- * call with no result, which the API refuses on the very next message.
- *
- * For the same reason the copy always ends at a CONSISTENT point: trailing
- * lines are dropped back to the last place where every tool call has its
- * result. That matters for the case this exists for — forking a chat that is
- * busy right now, mid-tool-call.
+ * The copy always ends at a CONSISTENT point: trailing lines are dropped back
+ * to the last place where every tool call has its result, because a tool call
+ * with no result is refused by the API on the very next message. That matters
+ * for the case this exists for — forking a chat that is busy right now,
+ * mid-tool-call.
  */
 export function forkClaudeTranscript(
   srcPath: string,
-  opts: { newSid?: string; at?: string | null; cwd?: string } = {},
+  opts: { newSid?: string; cwd?: string } = {},
 ): ClaudeForkResult {
   const newSid = opts.newSid ?? randomUUID();
   const lines = parseLines(readFileSync(srcPath, 'utf8'));
-  const atUuid = opts.at ? opts.at.split(':')[0] : null;
-  const chain = activeChain(lines, atUuid);
+  const chain = activeChain(lines);
   if (chain.length === 0) throw new ForkError('empty', 'that session has no messages to fork');
   const oldSid = typeof chain[0]?.sessionId === 'string' ? (chain[0].sessionId as string) : null;
 
-  // 1. The turn cut.
-  let end = chain.length; // exclusive
-  if (atUuid) {
-    const idx = chain.findIndex((o) => o.uuid === atUuid);
-    if (idx === -1) throw new ForkError('not_found', 'that message is not in this session');
-    end = chain.length;
-    for (let i = idx + 1; i < chain.length; i++) {
-      if (isHumanPrompt(chain[i] as Obj)) {
-        end = i;
-        break;
-      }
-    }
-  }
-
-  // 2. The consistency cut: the last index (exclusive) at which no tool call
+  // 1. The consistency cut: the last index (exclusive) at which no tool call
   //    is waiting for its result AND we are not mid-way through a multi-entry
   //    assistant message sharing one `message.id` (e.g. a `thinking` entry
   //    whose sibling `tool_use` entry is still awaiting its result).
   const open = new Set<string>();
   let consistent = 0;
-  for (let i = 0; i < end; i++) {
+  for (let i = 0; i < chain.length; i++) {
     const o = chain[i] as Obj;
     for (const b of contentBlocks(o)) {
       if (b.type === 'tool_use' && typeof b.id === 'string') open.add(b.id);
       if (b.type === 'tool_result' && typeof b.tool_use_id === 'string') open.delete(b.tool_use_id);
     }
     const mid = assistantMessageId(o);
-    const nextMid = i + 1 < end ? assistantMessageId(chain[i + 1] as Obj) : null;
+    const nextMid = i + 1 < chain.length ? assistantMessageId(chain[i + 1] as Obj) : null;
     const sameAssistantMsg = mid !== null && mid === nextMid;
     if (open.size === 0 && !sameAssistantMsg) consistent = i + 1;
   }
@@ -244,7 +187,7 @@ export function forkClaudeTranscript(
   if (kept.length === 0)
     throw new ForkError('empty', 'nothing to fork yet — the first turn has not finished a step');
 
-  // 3. Re-mint and re-link.
+  // 2. Re-mint and re-link.
   const remap = new Map<string, string>();
   for (const o of kept) remap.set(o.uuid as string, randomUUID());
   let prev: string | null = null;
@@ -280,7 +223,7 @@ export function forkClaudeTranscript(
 
 export class ForkError extends Error {
   constructor(
-    readonly code: 'empty' | 'not_found' | 'unsupported',
+    readonly code: 'empty' | 'unsupported',
     message: string,
   ) {
     super(message);
@@ -417,7 +360,7 @@ export interface StoredSessionFork {
 export function forkStoredSession(
   backend: ForkableBackend,
   sid: string,
-  opts: { cwd?: string; at?: string | null } = {},
+  opts: { cwd?: string } = {},
 ): StoredSessionFork {
   if (backend === 'claude') {
     const src = findTranscript(sid);

@@ -582,11 +582,10 @@ export const api = {
     ),
 
   /**
-   * Fork a chat into a new peer tab resuming a server-side copy of its
-   * transcript. `at` cuts Claude history at the end of the turn holding that
-   * message; omitted forks the whole chat (Claude and Codex).
+   * Fork a chat into a new peer tab resuming a server-side copy of its whole
+   * transcript (Claude and Codex).
    */
-  forkChat: (paneId: string, body: { at?: string; name?: string } = {}) =>
+  forkChat: (paneId: string) =>
     req<
       Tab & {
         panes?: TabWithPanes['panes'];
@@ -594,7 +593,7 @@ export const api = {
       }
     >(`/api/agent-sessions/${paneId}/fork`, {
       method: 'POST',
-      body: JSON.stringify(body),
+      body: '{}',
     }),
 
   /**

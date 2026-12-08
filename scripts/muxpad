@@ -4329,7 +4329,7 @@ agent_subcommand_usage() {
   its panes and their pane ids. For a STANDING worker pass --deliver=none --pin:
   without them it floods the parent at every turn and is eventually retired.' ;;
     list) echo 'usage: muxpad agent list' ;;
-    fork) echo 'usage: muxpad agent fork [<paneId>] [--at=<message id>] [--name=<tab name>]   (defaults to this chat)' ;;
+    fork) echo 'usage: muxpad agent fork [<paneId>] [--name=<tab name>]   (defaults to this chat)' ;;
     rebase) echo 'usage: muxpad agent rebase [<paneId>] [--mode=chat|agent]   — same chat, fresh context, current instructions' ;;
     respawn) echo 'usage: muxpad agent respawn <paneId> | --all [--backend=<id>]' ;;
     send) echo 'usage: muxpad agent send <paneId> "message"' ;;
@@ -4453,20 +4453,15 @@ resolve_tab_id() {
 cmd_agent_fork() {
   require_api_url
   require_jq
-  reset_flags at name
-  parse_flags at name -- "$@"
+  reset_flags name
+  parse_flags name -- "$@"
   local pane="${POSITIONAL[0]:-${MUXPAD_PANE_ID:-}}"
   if [ -z "$pane" ]; then
-    echo 'usage: muxpad agent fork [<paneId>] [--at=<message id>] [--name=<tab name>]   (defaults to this chat)' >&2
+    echo 'usage: muxpad agent fork [<paneId>] [--name=<tab name>]   (defaults to this chat)' >&2
     exit 1
   fi
-  local body='{'
-  [ -n "${FLAG_at:-}" ] && body+="\"at\":$(json_string "$FLAG_at")"
-  if [ -n "${FLAG_name:-}" ]; then
-    [ "$body" != '{' ] && body+=','
-    body+="\"name\":$(json_string "$FLAG_name")"
-  fi
-  body+='}'
+  local body='{}'
+  [ -n "${FLAG_name:-}" ] && body="{\"name\":$(json_string "$FLAG_name")}"
   local tab_json tab_id tab_slug ws_id pane_id ws_slug url
   tab_json="$(http_request POST "/api/agent-sessions/$pane/fork" "$body")"
   tab_id="$(printf '%s' "$tab_json" | jq -r '.id')"
