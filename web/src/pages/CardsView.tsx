@@ -820,6 +820,7 @@ function CardTile({
   };
 
   return (
+    // biome-ignore lint/a11y/noNoninteractiveTabindex: the card IS the drag handle, and this tabIndex is the only keyboard route to move one — see the comment on it below.
     <article
       ref={el}
       data-card-id={card.id}

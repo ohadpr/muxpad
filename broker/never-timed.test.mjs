@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import test from 'node:test';
 import { Broker } from './core.mjs';
 
@@ -16,6 +17,18 @@ import { Broker } from './core.mjs';
  * decided it — had zero production callers.
  */
 const policy = () => ({ enforce: false, allow: Object.create(null) });
+/**
+ * CREATING AN `msgvault.run` REQUEST NEEDS THE INSTALLED BINARY.
+ *
+ * Its payload IS the argv, and reviewing one means asking the real msgvault
+ * what flags each command takes. With no msgvault on the machine every review
+ * answers "msgvault has no command calendar" — correctly — and `create`
+ * throws before this file's subject is reached. CI has no msgvault, so the
+ * halves below that mint one are gated, exactly as msgvault.test.mjs and
+ * msgvault-argv.test.mjs already gate theirs. The half that holds everywhere
+ * — a grant must not ADVERTISE the verb — is asserted unconditionally.
+ */
+const ARGV_REVIEWABLE = existsSync('/usr/local/libexec/msgvault/msgvault');
 const fixture = () => {
   const session = { tokenHash: 'h', csrf: 'c', expires: Date.now() + 3_600_000 };
   const executed = [];
@@ -33,7 +46,7 @@ const fixture = () => {
   return { broker, session, executed };
 };
 
-test('a timed grant does not carry msgvault.run, and cannot spend it', async () => {
+test('a timed grant does not carry msgvault.run, and cannot spend it', async (t) => {
   const { broker, session, executed } = fixture();
   const search = await broker.create({
     action: 'msgvault.search',
@@ -48,6 +61,10 @@ test('a timed grant does not carry msgvault.run, and cannot spend it', async () 
   assert.equal(out.state, 'complete');
   assert.ok(!broker.listGrants()[0].actions.includes('msgvault.run'), 'grant advertises it');
 
+  if (!ARGV_REVIEWABLE) {
+    t.diagnostic('msgvault not installed: the SPEND half needs a reviewable argv');
+    return;
+  }
   const run = await broker.create({
     action: 'msgvault.run',
     origin: 'local',
@@ -60,9 +77,13 @@ test('a timed grant does not carry msgvault.run, and cannot spend it', async () 
   );
 });
 
-test('and it cannot be APPROVED for a duration either', async () => {
+test('and it cannot be APPROVED for a duration either', async (t) => {
   // The offer and the gate have to agree, or the dialog promises something
   // the broker then refuses.
+  if (!ARGV_REVIEWABLE) {
+    t.diagnostic('msgvault not installed: minting an msgvault.run needs a reviewable argv');
+    return;
+  }
   const { broker, session } = fixture();
   const run = await broker.create({
     action: 'msgvault.run',

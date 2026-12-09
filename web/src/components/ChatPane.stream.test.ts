@@ -240,7 +240,10 @@ describe('the optimistic user echo', () => {
     const anchor = anchorFor(before, 'my message');
     // The REAL marker shape — `parseCronMarker` needs both `id` and `name`,
     // and a fixture that only looks like one is not a machine message at all.
-    const fired = [...before, ev('c1', 'user', '<muxpad-cron id="c1" name="sweep">\nfired\n</muxpad-cron>\n\ndo it')];
+    const fired = [
+      ...before,
+      ev('c1', 'user', '<muxpad-cron id="c1" name="sweep">\nfired\n</muxpad-cron>\n\ndo it'),
+    ];
     expect(optimisticEchoLanded(fired, anchor, false)).toBe(false);
     expect(optimisticEchoLanded([...fired, ev('u2', 'user', 'my message')], anchor, false)).toBe(
       true,

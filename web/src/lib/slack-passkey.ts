@@ -176,7 +176,10 @@ export async function passkeyCeremony(
         id: dec(c.id),
       })),
     };
-    credential = await navigator.credentials.create({ publicKey: options, ...(signal ? { signal } : {}) });
+    credential = await navigator.credentials.create({
+      publicKey: options,
+      ...(signal ? { signal } : {}),
+    });
   } else {
     if (spec.rpId !== expectedRP || !['discouraged', 'required'].includes(spec.userVerification))
       throw Error('Unexpected approval origin or policy');
@@ -190,7 +193,10 @@ export async function passkeyCeremony(
         id: dec(c.id),
       })),
     };
-    credential = await navigator.credentials.get({ publicKey: options, ...(signal ? { signal } : {}) });
+    credential = await navigator.credentials.get({
+      publicKey: options,
+      ...(signal ? { signal } : {}),
+    });
   }
   if (!credential || !('rawId' in credential)) throw Error('Passkey cancelled');
   const c = credential as PublicKeyCredential;
