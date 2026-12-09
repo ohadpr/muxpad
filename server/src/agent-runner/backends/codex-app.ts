@@ -36,6 +36,7 @@ import type { ChatEvent } from '@muxpad/shared';
 import { appendTranscriptEvent, migrateTranscript } from '../../chat/TranscriptReader.js';
 import { codexHome, readCodexDefaultModel, readCodexModels } from '../../codex-models.js';
 import { bold, dim } from '../ansi.js';
+import { turnPreamble } from '../preamble.js';
 import type { AgentMode, RunnerFrame } from '../protocol.js';
 import { createSelfTitler } from '../self-title.js';
 import {
@@ -90,6 +91,8 @@ export function createCodexAppBackend(
   let lastAnswer = '';
   let streamedTextThisTurn = false;
   let lastStatus: (RunnerFrame & { t: 'status' }) | null = null;
+  /** Has THIS RUNNER PROCESS put the full instruction document in-thread? */
+  let sentInstructions = false;
   let resolveDone: (() => void) | null = null;
   let finishCurrentTurn: ((ok: boolean, error?: string) => void) | null = null;
 
@@ -361,9 +364,33 @@ export function createCodexAppBackend(
         finishTurn(true);
         return;
       }
+      // ── THE RULES, ON EVERY TURN ─────────────────────────────────
+      //
+      // The same arrangement as codex.ts and for the same measured
+      // reason: the full document on this runner's first turn, the
+      // standing rules on every turn after it. A four-day-old codex pane
+      // was found with 2,392 turns and ZERO occurrences of any muxpad
+      // rule, and then DM'd a colleague as a bot. It had never been told.
+      //
+      // app-server DOES have a system-prompt surface the exec path lacks
+      // (`baseInstructions` / `developerInstructions` on `thread/start`),
+      // and moving to it would save re-sending the card forever. Not
+      // taken here: `baseInstructions` REPLACES codex's own base prompt,
+      // and which of the two is additive is a question to answer by
+      // measurement rather than by the name. The proven mechanism ships
+      // first.
+      //
+      // The transcript records the RAW prompt — logEvent ran above — so
+      // the rendered history stays clean.
+      const finalPrompt = turnPreamble({
+        prompt,
+        instructionsInThread: sentInstructions,
+        modeOverlay: null,
+      });
+      sentInstructions = true;
       await client?.request('turn/start', {
         threadId,
-        input: [{ type: 'text', text: prompt }],
+        input: [{ type: 'text', text: finalPrompt }],
         ...(model ? { model } : {}),
       });
       // The turn is now the server's; `turn/completed` finishes it.

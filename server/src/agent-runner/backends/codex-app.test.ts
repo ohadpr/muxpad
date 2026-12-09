@@ -255,3 +255,67 @@ describe('codex app-server backend', () => {
     expect(server.closes()).toBe(1);
   });
 });
+
+describe('the rules reach a codex-app session', () => {
+  // A pane that was never told the rules is the failure agent-instructions.ts
+  // records: 2,392 turns, zero occurrences, and a Slack DM sent as a bot.
+  let dataDir: string;
+  let prev: string | undefined;
+  beforeEach(() => {
+    dataDir = mkdtempSync(join(tmpdir(), 'codex-app-rules-'));
+    prev = process.env.MUXPAD_DATA_DIR;
+    process.env.MUXPAD_DATA_DIR = dataDir;
+  });
+  afterEach(() => {
+    // biome-ignore lint/performance/noDelete: restoring an env var
+    if (prev === undefined) delete process.env.MUXPAD_DATA_DIR;
+    else process.env.MUXPAD_DATA_DIR = prev;
+    rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  it('prepends them to the turn input, and the TRANSCRIPT keeps the raw prompt', async () => {
+    const server = fakeServer();
+    const { host, frames: _f } = makeHost();
+    const b = createCodexAppBackend(
+      host,
+      { requestedSid: null, requestedModel: null, mode: 'agent' },
+      { createClient: server.createClient, listModels: noModels },
+    );
+    void b.start();
+    await tick();
+    b.send('do the thing');
+    await tick();
+    const start = server.sent.find((s) => s.method === 'turn/start');
+    const input = (start?.params as { input: Array<{ text: string }> }).input[0]!.text;
+    expect(input).not.toBe('do the thing');
+    expect(input).toContain('do the thing');
+    expect(input.length).toBeGreaterThan('do the thing'.length + 100);
+    server.note('turn/completed', { threadId: 'thread-new', turn: { status: 'completed' } });
+    await tick();
+    // The rendered history is the user's words, not muxpad's.
+    expect(readLog('thread-new')[0]).toMatchObject({ kind: 'user', text: 'do the thing' });
+  });
+
+  it('re-asserts them on EVERY turn — a long session must not drift', async () => {
+    const server = fakeServer();
+    const { host } = makeHost();
+    const b = createCodexAppBackend(
+      host,
+      { requestedSid: null, requestedModel: null, mode: 'agent' },
+      { createClient: server.createClient, listModels: noModels },
+    );
+    void b.start();
+    await tick();
+    b.send('one');
+    await tick();
+    server.note('turn/completed', { threadId: 'thread-new', turn: { status: 'completed' } });
+    await tick();
+    b.send('two');
+    await tick();
+    const starts = server.sent.filter((s) => s.method === 'turn/start');
+    expect(starts).toHaveLength(2);
+    const second = (starts[1]?.params as { input: Array<{ text: string }> }).input[0]!.text;
+    expect(second).not.toBe('two');
+    expect(second).toContain('two');
+  });
+});
