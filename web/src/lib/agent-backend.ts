@@ -1,7 +1,7 @@
 import { ApiError } from '../api';
 
 // Agent backends a pane can run. Mirrors the server's BackendId allowlist.
-export type AgentBackendId = 'claude' | 'codex' | 'cursor' | 'antigravity';
+export type AgentBackendId = 'claude' | 'codex' | 'codex-app' | 'cursor' | 'antigravity';
 
 /**
  * How a failed conversion should be reported.
@@ -43,6 +43,10 @@ export function conversionFailure(e: unknown, fallback: string): ConversionFailu
 export const AGENT_BACKENDS: ReadonlyArray<{ id: AgentBackendId; label: string }> = [
   { id: 'claude', label: 'Claude' },
   { id: 'codex', label: 'Codex' },
+  // The same Codex, held open as ONE `codex app-server` session instead of a
+  // process per turn. Named for the mechanism rather than "fast", because the
+  // thing you are choosing is a session — the latency is a consequence.
+  { id: 'codex-app', label: 'Codex (session)' },
   { id: 'cursor', label: 'Cursor' },
   // Google's `agy`. Named for the product rather than for the model, like
   // every other row here: you pick a harness, and it picks among the Gemini

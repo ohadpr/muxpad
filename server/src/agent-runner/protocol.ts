@@ -32,8 +32,14 @@ export function parseAgentMode(v: unknown): AgentMode | null {
  *  hello; the server stores it (AgentSession.assistant) and preserves it in the
  *  self-heal startup_cmd. The allowlist makes the value safe to bake into a
  *  shell command (only these literals can ever appear). */
-export type BackendId = 'claude' | 'codex' | 'cursor' | 'antigravity';
-export const KNOWN_BACKENDS: readonly BackendId[] = ['claude', 'codex', 'cursor', 'antigravity'];
+export type BackendId = 'claude' | 'codex' | 'codex-app' | 'cursor' | 'antigravity';
+export const KNOWN_BACKENDS: readonly BackendId[] = [
+  'claude',
+  'codex',
+  'codex-app',
+  'cursor',
+  'antigravity',
+];
 export function isBackendId(v: unknown): v is BackendId {
   return typeof v === 'string' && (KNOWN_BACKENDS as readonly string[]).includes(v);
 }

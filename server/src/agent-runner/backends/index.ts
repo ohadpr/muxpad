@@ -46,6 +46,11 @@ export async function createBackend(
         host,
         opts,
       );
+    case 'codex-app':
+      return (await loadBackendModule(id, () => import('./codex-app.js'))).createCodexAppBackend(
+        host,
+        opts,
+      );
     case 'cursor':
       return (await loadBackendModule(id, () => import('./cursor.js'))).createCursorBackend(
         host,

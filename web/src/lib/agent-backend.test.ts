@@ -30,8 +30,17 @@ describe('what a new tab opens as', () => {
   });
 
   it('names every backend exactly once', () => {
-    expect(AGENT_BACKENDS.map((b) => b.id)).toEqual(['claude', 'codex', 'cursor', 'antigravity']);
+    expect(AGENT_BACKENDS.map((b) => b.id)).toEqual([
+      'claude',
+      'codex',
+      'codex-app',
+      'cursor',
+      'antigravity',
+    ]);
     expect(backendLabel('codex')).toBe('Codex');
+    // The SAME Codex, held open as one session instead of a process per turn.
+    // Named for the mechanism, because that is what you are choosing.
+    expect(backendLabel('codex-app')).toBe('Codex (session)');
     // Named for the PRODUCT, not for the model: you pick a harness, and it
     // picks among the Gemini models it is entitled to.
     expect(backendLabel('antigravity')).toBe('Antigravity');
