@@ -250,6 +250,48 @@ export function tabsRoutes(deps: {
       // so named reuse is checked BEFORE the fan-out cap.
       if (body.reuse_named && body.name?.trim()) {
         const hit = findLiveNamedChild(deps.db, deps.cache, spawned_by, body.name);
+        // ── REUSE RETURNS A WORKER; IT DOES NOT RECONFIGURE ONE ──────────
+        //
+        // The early return hands back the pane that already exists, so every
+        // provisioning field in THIS request is discarded in silence. Asking
+        // for `backend: codex, model: opus, cwd: repoB` under a name already
+        // held by a claude/sonnet worker in repoA returned that worker, 200,
+        // with nothing in the response saying the three things you asked for
+        // did not happen — and `reused: true` reads as success.
+        //
+        // Reuse is still the right default for the case it exists for:
+        // routing another brief to a live worker, where the caller is naming
+        // a conversation rather than a configuration. So a request that only
+        // NAMES one is reused as before, and one that also asks for different
+        // equipment is refused loudly instead of answered wrongly.
+        //
+        // AN ABSENT FLAG IS A DEFAULT, NOT A DIFFERENCE. `agent-tab.ts` omits
+        // `--backend` when the backend is claude, so reading the flag alone
+        // made every ordinary claude worker look like a mismatch — which the
+        // fan-out test caught immediately, and which would have turned the
+        // common case into a 409.
+        const cmd = hit?.pane.startup_cmd ?? '';
+        const mismatch = hit
+          ? (
+              [
+                ['backend', body.backend, cmd.match(/--backend\s+(\S+)/)?.[1] ?? 'claude'],
+                ['cwd', body.cwd, hit.pane.cwd],
+                // No `--model` means the harness's own default, which is NOT
+                // the same as the model this caller is naming.
+                ['model', body.model, cmd.match(/--model\s+(\S+)/)?.[1] ?? null],
+              ] as const
+            ).find(([, want, have]) => want !== undefined && want !== have)
+          : undefined;
+        if (hit && mismatch)
+          return c.json(
+            {
+              error: {
+                code: 'reuse_mismatch',
+                message: `a live child named "${body.name.trim()}" already exists with ${mismatch[0]} ${JSON.stringify(mismatch[2] ?? null)}, and reuse cannot change it to ${JSON.stringify(mismatch[1])}. Send the brief to the one that exists, or use a different name for a differently configured worker.`,
+              },
+            },
+            409,
+          );
         if (hit)
           return c.json(
             {

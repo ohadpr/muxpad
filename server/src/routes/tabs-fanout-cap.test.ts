@@ -118,6 +118,31 @@ describe('fan-out cap on POST /api/tabs', () => {
     expect((await spawn({ spawned_by: b, force: true })).status).toBe(201);
   });
 
+  it('refuses a reuse that asks for DIFFERENT equipment, instead of answering with the old worker', async () => {
+    // Reuse hands back the worker that exists, so every provisioning field in
+    // the new request is discarded. Asking for a codex worker in another
+    // directory under a name held by a claude worker returned that claude
+    // worker, 200, `reused: true` — and nothing said the three things you
+    // asked for had not happened.
+    const parent = (await spawn()).body.id;
+    const first = await spawn({ spawned_by: parent, name: 'audit', reuse_named: true });
+    expect(first.status).toBe(201);
+    for (const [field, extra] of [
+      ['backend', { backend: 'codex' }],
+      ['cwd', { cwd: '/tmp/somewhere-else' }],
+      ['model', { model: 'opus' }],
+    ] as const) {
+      const again = await spawn({ spawned_by: parent, name: 'audit', reuse_named: true, ...extra });
+      expect(again.status, field).toBe(409);
+      expect(again.body.error?.code).toBe('reuse_mismatch');
+      expect(again.body.error?.message, field).toContain(field);
+    }
+    // …and asking for the SAME equipment still reuses.
+    const same = await spawn({ spawned_by: parent, name: 'audit', reuse_named: true });
+    expect(same.status).toBe(200);
+    expect(same.body).toMatchObject({ id: first.body.id, reused: true });
+  });
+
   it('a same-named live child is reused BEFORE the cap is checked', async () => {
     new PrefStore(db).set('subagent_cap', '1');
     const parent = (await spawn()).body.id;

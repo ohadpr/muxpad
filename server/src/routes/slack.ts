@@ -473,6 +473,38 @@ export function connectorRoutes(deps: Deps): { slack: Hono; archive: Hono } {
     try {
       const result = await slackBrokerRequest(`/requests/${id}`);
       if (result.id !== id) throw Error('Mismatched request status');
+      // ── A REQUEST IS READ BY THE MACHINE THAT MADE IT ──────────────────
+      //
+      // Authorising the caller's pane key says WHO is asking, not what they
+      // may read. This route then handed back the broker's whole view of the
+      // request — action, payload and result — to anybody holding a valid key
+      // for any pane. A chat on the VM could read a Mac-only `msgvault`
+      // search, mail and all, given its id.
+      //
+      // That crosses the boundary scope.ts exists to draw: "those chats that
+      // can write to slack can't read my personal muxpad stuff". The id is a
+      // random UUID, so this needed one to leak first — which is exactly the
+      // kind of thing an agent passes around in a log line.
+      //
+      // The origin is RESOLVED from the asking pane's own row, never taken
+      // from the request, for the reason scope.ts gives: a host asserting
+      // which host it is would be the control answering to the thing it
+      // controls. A mismatch gets the SAME 404 as an id that does not exist,
+      // so the refusal cannot be used to ask whether one does.
+      // `mayPaneUse` resolves the origin from the pane row before it consults
+      // the policy at all, so the answer does not depend on which connector is
+      // named here; only `ok`/`reason` would, and neither is read.
+      const askerPane = String(c.req.query('pane') ?? '');
+      const askerOrigin = mayPaneUse(
+        deps.db,
+        'slack',
+        askerPane,
+        (deps.policy ?? loadPolicy)(),
+        directingOrigin(deps.db, askerPane),
+      ).origin;
+      if (result.origin && askerOrigin && result.origin !== askerOrigin) {
+        return c.json(refusal('Unknown broker request'), 404);
+      }
       safeTrack(result);
       return c.json(result);
     } catch (error) {

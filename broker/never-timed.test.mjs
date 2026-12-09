@@ -123,3 +123,89 @@ test('…while the curated verbs are unaffected', async () => {
   assert.equal(second.state, 'complete');
   assert.equal(executed.length, 2);
 });
+
+/**
+ * ── THE FRONT DOOR, WHICH THE ARGV FIX LEFT OPEN ────────────────────────
+ *
+ * The tests above cover `msgvault.run`, where a calendar deletion is reached
+ * by ARGV. `msgvault.calendar-delete` reaches the same place with no argv at
+ * all, and it was still timed: with no `timedGrants` in the config the timed
+ * scope is the full scope, so approving one SEARCH for an hour authorised
+ * deleting an event from the owner's real calendar for the life of the grant.
+ *
+ * These need no msgvault binary — a calendar verb's payload is validated by
+ * shape, not by asking the installed tool what flags it takes — so unlike
+ * their neighbours they run everywhere, CI included.
+ */
+for (const verb of ['calendar-create', 'calendar-update', 'calendar-delete']) {
+  test(`a timed grant cannot spend msgvault.${verb}`, async () => {
+    const { broker, session, executed } = fixture();
+    const search = await broker.create({
+      action: 'msgvault.search',
+      origin: 'local',
+      payload: { query: 'x' },
+    });
+    const out = await broker.decideSession(search.id, search.fingerprint, 'approve', {
+      duration: '1h',
+      scope: search.timedScope,
+      session,
+    });
+    assert.equal(out.state, 'complete');
+    assert.ok(
+      !broker.listGrants()[0].actions.includes(`msgvault.${verb}`),
+      'the grant advertises a calendar write',
+    );
+    const write = await broker.create({
+      action: `msgvault.${verb}`,
+      origin: 'local',
+      payload: {
+        // NAMED BY THE CALLER, which is the point: an agent does not need a
+        // `defaultCalendar` to be configured — `resolveCalendarAccount`
+        // accepts an account the payload supplies, and the owner's address
+        // is not a secret from his own agents.
+        account: 'owner@example.com',
+        calendar: 'primary',
+        event: 'evt-1',
+        summary: 's',
+        start: '2026-01-01T10:00:00Z',
+        end: '2026-01-01T11:00:00Z',
+        tz: 'America/Los_Angeles',
+      },
+    });
+    assert.equal(write.state, 'pending', 'dispatched with no dialog');
+    assert.deepEqual(
+      executed.map((e) => e.a),
+      ['msgvault.search'],
+    );
+  });
+}
+
+test('…but the calendar READS keep their duration', async () => {
+  // Asking what is in the calendar is the thing a standing approval is for.
+  const { broker, session, executed } = fixture();
+  const first = await broker.create({
+    action: 'msgvault.search',
+    origin: 'local',
+    payload: { query: 'a' },
+  });
+  await broker.decideSession(first.id, first.fingerprint, 'approve', {
+    duration: '1h',
+    scope: first.timedScope,
+    session,
+  });
+  const read = await broker.create({
+    action: 'msgvault.calendar-freebusy',
+    origin: 'local',
+    payload: {
+      account: 'owner@example.com',
+      start: '2026-01-01T10:00:00Z',
+      end: '2026-01-01T11:00:00Z',
+      tz: 'America/Los_Angeles',
+    },
+  });
+  assert.equal(read.state, 'complete', 'a calendar read should ride the grant');
+  assert.deepEqual(
+    executed.map((e) => e.a),
+    ['msgvault.search', 'msgvault.calendar-freebusy'],
+  );
+});
