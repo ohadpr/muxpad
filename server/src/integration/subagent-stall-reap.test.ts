@@ -94,9 +94,13 @@ let dataDir: string;
 beforeAll(() => {
   dataDir = mkdtempSync(join(tmpdir(), 'muxpad-stall-reap-'));
   process.env.MUXPAD_DATA_DIR = dataDir;
+  const prevClaudeConfigDir = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = dataDir;
   return () => {
     rmSync(dataDir, { recursive: true, force: true });
     process.env.MUXPAD_DATA_DIR = undefined;
+    if (prevClaudeConfigDir === undefined) Reflect.deleteProperty(process.env, 'CLAUDE_CONFIG_DIR');
+    else process.env.CLAUDE_CONFIG_DIR = prevClaudeConfigDir;
   };
 });
 
@@ -193,7 +197,7 @@ async function boot(): Promise<Fixture> {
     process.env.MUXPAD_PTYD_SOCKET = undefined;
   };
 
-  const flush = () => new Promise<void>((r) => setTimeout(r, 25));
+  const flush = () => new Promise<void>((r) => setTimeout(r, 2));
   await flush();
 
   return {

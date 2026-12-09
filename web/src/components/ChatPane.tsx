@@ -14,11 +14,10 @@ import {
   type ToolResultEvent,
   type ToolUseEvent,
   attachmentExtForMime,
-  attachmentPathRe,
   imageExtForMime,
   isAgentLaunchTool,
+  isMachineMessage,
   parseCronMarker,
-  stripMentionContext,
   subagentLabel,
   summarizeToolInput,
   withMentionContext,
@@ -709,20 +708,73 @@ export function streamingPreview(
  * second opinion about what an attachment path looks like is how the two ends
  * come to disagree.
  */
-const sameAttachments = (text: string): string =>
-  text.replace(attachmentPathRe(), (_whole, name: string) => name);
-
-export function optimisticEchoLanded(events: readonly ChatEvent[], optimistic: string): boolean {
-  const normalize = (text: string) => sameAttachments(stripMentionContext(text)).trimEnd();
-  const want = normalize(optimistic);
-  if (!want) return false;
+/**
+ * The newest user event of the SAME KIND as the echo, or null.
+ *
+ * "Kind" is one bit: is this a message a person typed, or one muxpad delivered
+ * (a cron fire, a batch of sub-chat reports, a task marker — see
+ * `isMachineMessage`). Both are user-role events in the transcript, and the
+ * echo has to be retired by its own kind: a cron firing while you have a send
+ * in flight must not take your bubble off the screen, and a drained cron fire
+ * — which gets an echo of its own — must not wait for a line you never typed.
+ *
+ * Named `…EventId` because this component already has a `newestUserId` for an
+ * unrelated thing (the newest chat in the sidebar).
+ */
+export function newestUserEventId(events: readonly ChatEvent[], machine: boolean): string | null {
   for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i];
     if (e?.kind !== 'user') continue;
-    const have = normalize(e.text);
-    return have === want || have.endsWith(want);
+    if (isMachineMessage(e.text) === machine) return e.id;
   }
-  return false;
+  return null;
+}
+
+/**
+ * Has the echo's real transcript line landed — asked by IDENTITY, not by text.
+ *
+ * `anchor` is the newest user event of the echo's own kind at the moment the
+ * echo was set. The line has landed when a newer one of that kind exists.
+ * What it SAYS does not come into it.
+ *
+ * ── WHY THIS STOPPED BEING A TEXT COMPARISON ─────────────────────────────
+ *
+ * It was one, and the comparison lost five times. Each loss was a decoration
+ * on one side the other did not have, and each fix taught it to forgive one
+ * more: the `<muxpad-mode>` note on the first send after a mode switch; the
+ * `<muxpad-context>` block an @mention appends; the attachment path a remote
+ * runner rewrites to its own machine. The function's own comment argued for
+ * normalising "rather than growing a list of prefixes and suffixes to
+ * forgive", and then grew one.
+ *
+ * An audit found the two it could never have forgiven, which settled it:
+ *
+ *  · A FALSE POSITIVE that no normalising fixes. Send "continue" when the
+ *    previous turn's line was also "continue", and the newest user event —
+ *    still the OLD one, yours has not landed — matches exactly. The echo
+ *    retires early, leaving a gap, and `inFlightUser` flips false so the next
+ *    turn's live preview is compared against the previous turn's text and
+ *    wiped. ("Only the newest counts" fixed the case where the duplicate is
+ *    OLDER; it could not fix the case where the duplicate IS the newest.)
+ *  · A drained CRON FIRE or SPAWN DELIVERY, where the echo holds the raw
+ *    `<muxpad-cron …>` wrapper and the transcript renders it stripped, so it
+ *    never matched — and somebody else's scheduled fire was drawn as the
+ *    reader's own right-aligned message for the length of the turn.
+ *
+ * Identity has neither, and the kind bit is what keeps it honest in the one
+ * place pure identity would have been worse than the text: a cron firing
+ * mid-send is a newer user event, and without the bit it would retire a
+ * bubble whose line has not arrived.
+ */
+export function optimisticEchoLanded(
+  events: readonly ChatEvent[],
+  anchor: string | null,
+  machine: boolean,
+): boolean {
+  const newest = newestUserEventId(events, machine);
+  // No event of this kind at all cannot be "a newer one than the anchor".
+  if (newest === null) return false;
+  return newest !== anchor;
 }
 
 /**
@@ -1045,7 +1097,12 @@ export const ChatPane = memo(function ChatPane({
   const syncScrollDownArrow = useCallback(() => {
     const el = scrollRef.current;
     if (!el || el.clientHeight < 40) return;
-    setShowScrollDown(el.scrollHeight - el.scrollTop - el.clientHeight > 120);
+    const clampedTop = Math.min(
+      Math.max(0, el.scrollTop),
+      Math.max(0, el.scrollHeight - el.clientHeight),
+    );
+    const held = Math.min(0, scroll.current?.contentOffset() ?? 0);
+    setShowScrollDown(el.scrollHeight + held - clampedTop - el.clientHeight > 120);
   }, []);
 
   // ── HOLD A READER PARKED IN PAGED-IN HISTORY ─────────────────────────────
@@ -1078,9 +1135,9 @@ export const ChatPane = memo(function ChatPane({
     const rec = c.record(renderedSid.current);
     if (rec) rememberChatScroll(paneId, rec);
     setParkedInPaged(
-      c.phase(hasMoreOlderRef.current) === 'ANCHORED' &&
-        !!rec?.anchorId &&
-        pagedIds.current.has(rec.anchorId),
+      !!rec?.anchorId &&
+        pagedIds.current.has(rec.anchorId) &&
+        c.phase(hasMoreOlderRef.current) === 'ANCHORED',
     );
   }, [paneId]);
 
@@ -1287,7 +1344,7 @@ export const ChatPane = memo(function ChatPane({
   // Browsers muxpad owns. The machinery lives in the hook; the CARDS are placed
   // in the log below, at the moment each thing happened.
   const {
-    moments: browserMoments,
+    moments: liveBrowserMoments,
     open: openBrowser,
     answer: answerBrowser,
     modal: browserModal,
@@ -1315,7 +1372,7 @@ export const ChatPane = memo(function ChatPane({
   // whatever integrations come next. Same shape as the browsers above: the
   // machinery is a poll in the lib, the CARDS are placed in the log at the
   // moment each act happened.
-  const chatActions = useChatActions(paneId, ACTIONS_POLL_MS, active);
+  const liveChatActions = useChatActions(paneId, ACTIONS_POLL_MS, active);
   // ── THE WORK DRAWER ───────────────────────────────────────────────────
   // What this conversation set in motion, on its right-hand side. Closed by
   // default and remembered per pane for as long as the pane is mounted —
@@ -1344,7 +1401,41 @@ export const ChatPane = memo(function ChatPane({
     parent: '',
     rounds: NO_ROUNDS,
   });
-  const spawnRounds = roundsHeld.parent === spawnParent ? roundsHeld.rounds : NO_ROUNDS;
+  const liveSpawnRounds = roundsHeld.parent === spawnParent ? roundsHeld.rounds : NO_ROUNDS;
+  // Hold in-transcript async card/round updates (`spawnRounds`, `browserMoments`,
+  // `chatActions`) steady while a touch/momentum fling is in flight, just like
+  // `deferredOlder`, then flush once motion settles.
+  const [, flushDeferredCards] = useState(0);
+  const deferredCardsPending = useRef(false);
+  const renderedAsyncCards = useRef<{
+    paneId: string;
+    spawnRounds: SpawnRoundsByChild;
+    browserMoments: typeof liveBrowserMoments;
+    chatActions: typeof liveChatActions;
+  } | null>(null);
+  if (
+    !renderedAsyncCards.current ||
+    renderedAsyncCards.current.paneId !== paneId ||
+    events.length === 0 ||
+    !scroll.current?.readerIsMoving()
+  ) {
+    renderedAsyncCards.current = {
+      paneId,
+      spawnRounds: liveSpawnRounds,
+      browserMoments: liveBrowserMoments,
+      chatActions: liveChatActions,
+    };
+    deferredCardsPending.current = false;
+  } else if (
+    renderedAsyncCards.current.spawnRounds !== liveSpawnRounds ||
+    renderedAsyncCards.current.browserMoments !== liveBrowserMoments ||
+    renderedAsyncCards.current.chatActions !== liveChatActions
+  ) {
+    deferredCardsPending.current = true;
+  }
+  const spawnRounds = renderedAsyncCards.current.spawnRounds;
+  const browserMoments = renderedAsyncCards.current.browserMoments;
+  const chatActions = renderedAsyncCards.current.chatActions;
   // ONLY A CHANGE TO ONE OF THIS CHAT'S OWN CHILDREN TRIGGERS A READ. This
   // effect used to run on every corpus change, and the corpus changes whenever
   // ANY agent on the install changes state: measured on the live server, one
@@ -1416,7 +1507,23 @@ export const ChatPane = memo(function ChatPane({
     () => subChatsOf(spawnCorpus, spawnParent ?? ''),
     [spawnCorpus, spawnParent],
   );
-  const runningSubs = subChats.filter(subChatIsOpen).length;
+  // ── "RUNNING" MEANS WORK YOU ARE WAITING ON ─────────────────────────────
+  //
+  // A STANDING worker is excluded. The badge in the corner spins while a child
+  // chat runs, and a triage agent that has been going since Tuesday kept it
+  // spinning around the clock — so the one signal that says "something is
+  // happening" said it permanently, about something nobody was waiting for.
+  // In the owner's words, the spinner is "for actions that I sent it off to
+  // do", not for the thing that just lives there.
+  //
+  // The discriminator is the one that already exists: a worker launched with
+  // `--deliver=none` reports to nobody, which IS the statement that no one is
+  // waiting for it. Nothing new to configure, and the chat that spawns a
+  // worker is the one that decides — which is where the decision belongs.
+  //
+  // They are still in the drawer, still live, still openable. What they no
+  // longer do is claim the parent's attention.
+  const runningSubs = subChats.filter((s) => subChatIsOpen(s) && !s.chat.standing).length;
   /**
    * A CHILD CHAT IS ON SCREEN, IN THE DRAWER.
    *
@@ -2019,6 +2126,11 @@ export const ChatPane = memo(function ChatPane({
   const hasMoreOlderRef = useRef(true);
   hasMoreOlderRef.current = hasMoreOlder;
   const [loadingOlder, setLoadingOlder] = useState(false);
+  /** Older history already received from the server but waiting for touch/glide
+   *  motion to settle before prepending into the DOM. Kept outside `body`'s
+   *  memo (just like `loadingOlder`) so toggling the out-of-flow spinner never
+   *  rebuilds the transcript. */
+  const [hasDeferredOlder, setHasDeferredOlder] = useState(false);
   // How many times the reader has asked to go back further than the automatic
   // budget — see lib/history-budget. Each ask grants another whole budget.
   const [olderGrants, setOlderGrants] = useState(0);
@@ -2094,6 +2206,13 @@ export const ChatPane = memo(function ChatPane({
   // The message you just sent, shown immediately as a user bubble until the
   // real one lands from the transcript tail (then deduped away).
   const [optimisticUser, setOptimisticUser] = useState<string | null>(null);
+  /** The echo currently on screen, and the newest user event when it began.
+   *  Together they are "has a user line landed SINCE this echo appeared". */
+  const echoedText = useRef<string | null>(null);
+  const echoAnchor = useRef<string | null>(null);
+  /** Whether that echo is a machine message (a cron fire, a delivery) — it is
+   *  retired by its own kind, not by whatever user event happens to be next. */
+  const echoIsMachine = useRef(false);
   // Live mirror for the WS handler's closures, which capture state at
   // subscription time. Its one reader is `landedThisTurn`: an echo on screen
   // means the running turn's user line is NOT in `ordered` yet, so nothing has
@@ -2280,6 +2399,7 @@ export const ChatPane = memo(function ChatPane({
     byId.current = new Set();
     ordered.current = [];
     deferredOlder.current = [];
+    setHasDeferredOlder(false);
     pagedIds.current.clear();
     setParkedInPaged(false);
     setEvents([]);
@@ -2337,6 +2457,7 @@ export const ChatPane = memo(function ChatPane({
           byId.current = new Set();
           ordered.current = [];
           deferredOlder.current = [];
+          setHasDeferredOlder(false);
           pagedIds.current.clear();
           setParkedInPaged(false);
           setEvents([]);
@@ -2462,6 +2583,7 @@ export const ChatPane = memo(function ChatPane({
             // page waiting on a touch glide) belongs to the pre-reset list, so
             // drop it and reset the paging cursor cleanly.
             deferredOlder.current = [];
+            setHasDeferredOlder(false);
             pagedIds.current.clear();
             setParkedInPaged(false);
             setHasMoreOlder(true);
@@ -2511,6 +2633,7 @@ export const ChatPane = memo(function ChatPane({
             // document as it is AFTER the prepend.
             if (scroll.current?.readerIsMoving()) {
               deferredOlder.current = [...fresh, ...deferredOlder.current];
+              setHasDeferredOlder(true);
               return;
             }
             ordered.current = [...fresh, ...ordered.current];
@@ -3465,7 +3588,10 @@ export const ChatPane = memo(function ChatPane({
     watchRows();
     const c = scroll.current;
     if (c?.strandedRestore(hasMoreOlderRef.current)) {
-      c.dispatch({ t: 'jump-to-latest' });
+      if (events.length > 0) {
+        c.dispatch({ t: 'jump-to-latest' });
+        saveScroll();
+      }
     } else if (c?.place()) {
       saveScroll();
     }
@@ -3746,7 +3872,10 @@ export const ChatPane = memo(function ChatPane({
       phase: c.phase(hasMoreOlder),
       placed: c.hasPlaced(),
       geo: {
-        scrollTop: el.scrollTop,
+        scrollTop: Math.min(
+          Math.max(0, el.scrollTop),
+          Math.max(0, el.scrollHeight - el.clientHeight),
+        ),
         scrollHeight: el.scrollHeight,
         clientHeight: el.clientHeight,
       },
@@ -3755,6 +3884,7 @@ export const ChatPane = memo(function ChatPane({
       loadingOlder,
       haveEvents: events.length > 0,
       sessionBound: !!session?.current_sid,
+      contentOffset: c.contentOffset(),
     });
     // THE SAME BUDGET AS `onScroll`, AND FOR THE SAME REASON. This effect pages
     // for two causes: content that does not overflow (so no scroll event will
@@ -4297,7 +4427,10 @@ export const ChatPane = memo(function ChatPane({
       phase: c.phase(hasMoreOlderRef.current),
       placed: c.hasPlaced(),
       geo: {
-        scrollTop: Math.max(0, el.scrollTop),
+        scrollTop: Math.min(
+          Math.max(0, el.scrollTop),
+          Math.max(0, el.scrollHeight - el.clientHeight),
+        ),
         scrollHeight: el.scrollHeight,
         clientHeight: el.clientHeight,
       },
@@ -4306,6 +4439,7 @@ export const ChatPane = memo(function ChatPane({
       loadingOlder: loadingOlderRef.current,
       haveEvents: events.length > 0,
       sessionBound: !!(renderedSid.current || session?.current_sid),
+      contentOffset: c.contentOffset(),
     });
     if (
       why === 'top-zone' &&
@@ -4327,24 +4461,42 @@ export const ChatPane = memo(function ChatPane({
   const deferredOlder = useRef<ChatEvent[]>([]);
 
   /**
-   * Land the buffered history once the gesture is over.
+   * Land the buffered history once the gesture is over — or immediately on a
+   * fresh touch at the top ceiling so repeated upward flicks against `scrollTop
+   * === 0` never starve the buffer forever.
    *
-   * Polled rather than driven by an event, because the thing being waited for
-   * is the ABSENCE of one: `scrollend` is not on every engine, so motion ends
-   * on a quiet timer, and nothing fires when a timer expires. A 60ms tick is
-   * two or three frames of latency on a buffer that is usually empty.
+   * Event-driven via `onMotionSettled` / `onTopWallTouch` on the controller's
+   * surface instead of a permanent 60ms `setInterval` poll.
    */
   useEffect(() => {
     if (!active) return;
-    const id = window.setInterval(() => {
-      if (deferredOlder.current.length === 0) return;
-      if (scroll.current?.readerIsMoving()) return;
-      const held = deferredOlder.current;
-      deferredOlder.current = [];
-      ordered.current = [...held, ...ordered.current];
-      setEvents(ordered.current);
-    }, 60);
-    return () => window.clearInterval(id);
+    const c = scroll.current;
+    if (!c) return;
+    const flush = (allowTopWallTouch = false) => {
+      if (!allowTopWallTouch) {
+        // Fold any mid-gesture layout-space hold back into `scrollTop` in one
+        // write before any deferred history page or async card lands on top.
+        c.releaseHeld();
+      }
+      if (deferredOlder.current.length > 0 && (allowTopWallTouch || !c.readerIsMoving())) {
+        const held = deferredOlder.current;
+        deferredOlder.current = [];
+        setHasDeferredOlder(false);
+        ordered.current = [...held, ...ordered.current];
+        setEvents(ordered.current);
+      }
+      if (deferredCardsPending.current && !c.readerIsMoving()) {
+        deferredCardsPending.current = false;
+        flushDeferredCards((n) => n + 1);
+      }
+    };
+    flush(false);
+    const unsubSettled = c.onMotionSettled(() => flush(false));
+    const unsubTopTouch = c.onTopWallTouch(() => flush(true));
+    return () => {
+      unsubSettled();
+      unsubTopTouch();
+    };
   }, [active]);
 
   const scrollToBottom = () => {
@@ -4386,7 +4538,18 @@ export const ChatPane = memo(function ChatPane({
   // that a pinned reader gets re-pinned through in both directions, at the
   // exact moment they are looking at the bottom of the chat.
   useLayoutEffect(() => {
-    if (optimisticUser && optimisticEchoLanded(events, optimisticUser)) {
+    // THE ANCHOR IS TAKEN THE MOMENT THE ECHO APPEARS, in this same effect, so
+    // there is one place that knows when an echo begins — rather than every
+    // `setOptimisticUser` call site having to remember to stamp one.
+    if (optimisticUser !== echoedText.current) {
+      echoedText.current = optimisticUser;
+      echoIsMachine.current = optimisticUser ? isMachineMessage(optimisticUser) : false;
+      echoAnchor.current = optimisticUser ? newestUserEventId(events, echoIsMachine.current) : null;
+      // A fresh echo cannot already have landed: the line it is standing in
+      // for has not been written yet.
+      if (optimisticUser) return;
+    }
+    if (optimisticUser && optimisticEchoLanded(events, echoAnchor.current, echoIsMachine.current)) {
       setOptimisticUser(null);
     }
   }, [events, optimisticUser]);
@@ -6031,7 +6194,7 @@ export const ChatPane = memo(function ChatPane({
               toggling `loadingOlder` mid-scroll never rebuilds the transcript
               tree on a phone. Still a direct child of `.chat-list` (position:
               relative) so it rides with the log at 0px flow height. */}
-            {showTranscript && loadingOlder ? (
+            {showTranscript && (loadingOlder || hasDeferredOlder) ? (
               <div className="chat-load-earlier-spinner" aria-hidden="true">
                 <div className="chat-empty-spinner" />
               </div>

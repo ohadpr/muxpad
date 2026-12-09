@@ -43,7 +43,9 @@ const FLAT = QUEUE.replace(/\s+/g, ' ');
 /** The two arms, split at the early return the cron branch takes. */
 const [CRON_ARM, MESSAGE_ARM] = (() => {
   const i = FLAT.indexOf('const fire = parseCronMarker(q.text)');
-  const j = FLAT.indexOf('return ( <div key={q.id} className="chat-turn chat-turn-arrive chat-turn-user');
+  const j = FLAT.indexOf(
+    'return ( <div key={q.id} className="chat-turn chat-turn-arrive chat-turn-user',
+  );
   expect(i).toBeGreaterThan(-1);
   expect(j).toBeGreaterThan(i);
   return [FLAT.slice(i, j), FLAT.slice(j)];

@@ -41,6 +41,7 @@ interface TabRow {
   retired_at: number | null;
   retired_reason: string | null;
   spawn_task: string | null;
+  spawn_deliver: string | null;
   spawn_artifacts: string | null;
   spawn_report: string | null;
   spawn_report_at: number | null;
@@ -1268,6 +1269,9 @@ export class TabStore {
       // that has no headline adds nothing to the payload — and nothing to the
       // client's change-dedup signature.
       ...(x.headline ? { headline: x.headline } : {}),
+      // Only when true, so every ordinary chat adds nothing to the payload —
+      // and nothing to the client's change-dedup signature.
+      ...(x.spawn_deliver === 'none' ? { standing: true } : {}),
       ...(x.name_sticky ? { name_sticky: true } : {}),
       // Absent, not null, when this chat has no parent — the common case, and
       // one that should not widen every payload. `clock_started_at` is

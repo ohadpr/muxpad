@@ -165,22 +165,36 @@ describe('mobile touch & momentum edge cases — zero writes while in motion', (
 
     sim.touchDown();
     sim.glideBy(-100);
+    drainScroll(sim, c);
+    const seen = sim.rowOffset('m20');
     // An image in row m5 (above the reader) finishes decoding mid-glide.
     sim.resizeRow('m5', 500);
     c.place();
     drainScroll(sim, c);
+    // NOT MOVED. This test used to assert only `writes === []` and the final
+    // scrollTop, which a 300px jump under the reader satisfies: with anchoring
+    // off nothing paid for the decode. Layout-space hold (`contentOffset`) pays
+    // it now with zero `scrollTop` writes during motion.
+    expect(sim.rowOffset('m20')).toBe(seen);
     // Continue gliding after the image decoded.
     sim.glideBy(-100);
     c.place();
     drainScroll(sim, c);
+    expect(sim.rowOffset('m20')).toBe(seen + 100);
+    expect(sim.writes).toEqual([]);
     sim.motionEnds();
-    const landed = sim.scrollTop;
+    const landed = sim.rowOffset('m20');
+    // Motion over: the hold is folded into scrollTop in ONE write, invisibly.
+    expect(c.releaseHeld()).toBe(true);
+    expect(sim.writes).toHaveLength(1);
+    expect(sim.heldOffset).toBe(0);
+    expect(sim.rowOffset('m20')).toBe(landed);
     // After motion ends, a live append below must keep them where the glide landed.
     sim.append(simRows(1, 200, 'live'));
     c.place();
     drainScroll(sim, c);
-    expect(sim.writes).toEqual([]);
-    expect(sim.scrollTop).toBe(landed);
+    expect(sim.writes).toHaveLength(1);
+    expect(sim.rowOffset('m20')).toBe(landed);
   });
 
   it('does not yank the chat under a thumb resting on a streaming tail', () => {

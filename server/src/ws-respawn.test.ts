@@ -402,3 +402,109 @@ describe('a sub-chat whose runner is given up on', () => {
     SUPERVISION_TIMEOUT_MS,
   );
 });
+
+/**
+ * ── A REGISTRATION IS NOT A HEARTBEAT ────────────────────────────────────
+ *
+ * The zombie guard above fires on a socket that is NOT open, which is the
+ * right test for a LOCAL runner: the socket closing is how we learn it died.
+ *
+ * A REMOTE pane has no such guarantee. Its runner reaches this server through
+ * the host link, so when the process on the other machine dies no FIN arrives
+ * here — the registration survives with `readyState === OPEN` and `turnActive`
+ * stuck true, and the sweep reads it as a healthy agent mid-turn.
+ *
+ * Measured on the live install: 146 identical warnings for one chat, each
+ * `a turn that has been active since 1970-01-01T00:00:00.000Z`. The epoch is
+ * the second tell — `lastSendAt` is 0 when no send of ours started that turn.
+ * The reader's message sat queued the whole time behind an agent that no
+ * longer existed, and the chat looked idle. "What's with Funnel analysis,
+ * it's stuck."
+ */
+describe('a runner registration whose process is gone', () => {
+  /** Register a runner, then have it declare a turn it will never finish. */
+  async function zombie(port: number, paneId: string) {
+    const sock = new WebSocket(`ws://127.0.0.1:${port}/ws/agent-runner/${paneId}`);
+    await new Promise<void>((resolve, reject) => {
+      sock.once('open', () => resolve());
+      sock.once('error', reject);
+    });
+    sock.send(
+      JSON.stringify({ t: 'hello', sid: '11111111-2222-3333-4444-555555555555', mode: 'chat' }),
+    );
+    sock.send(JSON.stringify({ t: 'turn-start' }));
+    await settle();
+    return sock;
+  }
+
+  it('is dropped and respawned when the pty says the runner is gone', async () => {
+    const { db, handle, port, paneId } = await boot({
+      ptydWrap: (client) =>
+        new Proxy(client, {
+          get(target, prop, receiver) {
+            // The pane is alive — ptyd still has it — but its foreground is a
+            // shell, because the runner exited. That is the exact shape the
+            // socket cannot report for a remote pane.
+            if (prop === 'hasPane') return async () => true;
+            if (prop === 'getForegroundCommand') return async () => '-zsh';
+            return Reflect.get(target, prop, receiver);
+          },
+        }) as SpawnedPtyd['client'],
+    });
+    new AgentQueueStore(db).enqueue(paneId, 'the message nobody ran');
+    const chat = await openChat(port, paneId);
+    const runner = await zombie(port, paneId);
+    await handle.sweepDeadRunners();
+    await settle();
+    expect(chat.restarts()).toHaveLength(1);
+    runner.close();
+    chat.sock.close();
+  });
+
+  it('is LEFT ALONE while the pty still shows a runner — this is not a turn timeout', async () => {
+    // Turns here legitimately run for an hour; one was measured at 3,446s. The
+    // probe decides, never the clock.
+    const { db, handle, port, paneId } = await boot({
+      ptydWrap: (client) =>
+        new Proxy(client, {
+          get(target, prop, receiver) {
+            if (prop === 'hasPane') return async () => true;
+            if (prop === 'getForegroundCommand')
+              return async () => 'node /x/server/dist/agent-runner/index.js --mode chat';
+            return Reflect.get(target, prop, receiver);
+          },
+        }) as SpawnedPtyd['client'],
+    });
+    new AgentQueueStore(db).enqueue(paneId, 'queued behind a long but real turn');
+    const chat = await openChat(port, paneId);
+    const runner = await zombie(port, paneId);
+    await handle.sweepDeadRunners();
+    await settle();
+    expect(chat.restarts()).toHaveLength(0);
+    runner.close();
+    chat.sock.close();
+  });
+
+  it('does nothing at all when no work is waiting behind the turn', async () => {
+    // The probe costs a round trip to ptyd per pane. It is spent only where
+    // there is something to rescue; an idle chat with a long turn and an empty
+    // queue is nobody's emergency.
+    const { handle, port, paneId } = await boot({
+      ptydWrap: (client) =>
+        new Proxy(client, {
+          get(target, prop, receiver) {
+            if (prop === 'hasPane') return async () => true;
+            if (prop === 'getForegroundCommand') return async () => '-zsh';
+            return Reflect.get(target, prop, receiver);
+          },
+        }) as SpawnedPtyd['client'],
+    });
+    const chat = await openChat(port, paneId);
+    const runner = await zombie(port, paneId);
+    await handle.sweepDeadRunners();
+    await settle();
+    expect(chat.restarts()).toHaveLength(0);
+    runner.close();
+    chat.sock.close();
+  });
+});

@@ -58,6 +58,26 @@ const FORBIDDEN_FLAGS = [
   /^--account$/,
   /^--source-id$/,
   /^--oauth-app$/,
+  // ── WRITE A FILE, AT A PATH THE AGENT CHOOSES, AS THE BROKER ──────────
+  //
+  // These are a write primitive, which is a different thing from "a flag
+  // that changes what the call means": the broker runs as its own account
+  // and can reach places the agent cannot, so a path it is handed is a path
+  // the agent has borrowed privilege to write.
+  //
+  // `--log-file` and `--remote` arrive from the GLOBAL FLAGS block that every
+  // `msgvault <cmd> --help` prints, which `parseHelpFlags` folds into the
+  // allowed set — so they were allowed on every subcommand without anyone
+  // listing them. `--log-file=` also overrides the `--no-log-file` the broker
+  // puts in itself, because the payload's argv is appended AFTER it.
+  // `-o`/`--output` is the same primitive on the export verbs.
+  //
+  // Found by an adversarial review and reproduced before fixing:
+  //   reviewArgv(['search','--log-file=/tmp/x','--','q'])            -> ok
+  //   reviewArgv(['export-attachment','<hash>','-o','/tmp/x'])       -> ok
+  /^--log-file$/,
+  /^--output$/,
+  /^--remote$/,
 ];
 /** …except where the flag IS the subject: a calendar verb cannot work
  *  without `--account`, and `--from` is a time there, not an identity. */
@@ -70,8 +90,28 @@ const FORBIDDEN_VALUES = [{ flag: '--scope', bad: /^(all|future)$/ }];
  *  long flag it stands for, or refused if help lists no such short. */
 export function parseHelpShorts(help) {
   const shorts = new Map();
-  for (const m of String(help).matchAll(/(^|\s)-([A-Za-z]), (--[a-z][a-z0-9-]*)/g))
-    shorts.set(m[2], m[3]);
+  // ── AND WHETHER IT TAKES A VALUE ───────────────────────────────────────
+  //
+  // cobra prints the TYPE after a flag that takes one — `-n, --limit int`,
+  // `-a, --account string` — and nothing after a boolean: `-j, --json`. That
+  // distinction is the only thing that separates an INLINE VALUE from a
+  // BUNDLE, and getting it wrong goes one of two bad ways: refuse `-n5` and
+  // break an ordinary call, or accept `-ja` and let a forbidden short ride in
+  // behind an allowed one.
+  //
+  // Unknown (no type printed) is treated as BOOLEAN, which is the safe
+  // direction: the worst case is refusing an inline value that would have
+  // been fine, and the caller can pass `-n 5` or `--limit=5` instead.
+  // The type is matched against cobra's OWN type names, not against "any
+  // word": a description follows the flag too (`-j, --json   output json`),
+  // and treating that as a type told us `-j` takes a value — which is
+  // precisely the mistake that lets `-ja` through as `--json=a`.
+  const TYPE =
+    /^(string|int|int8|int16|int32|int64|uint|uint8|uint16|uint32|uint64|float32|float64|bool|duration|bytesHex|bytesBase64|ip|ipMask|ipNet|count|stringArray|stringSlice|intSlice|uintSlice|boolSlice|float64Slice|durationSlice|stringToString|stringToInt)$/;
+  for (const m of String(help).matchAll(
+    /(^|\s)-([A-Za-z]), (--[a-z][a-z0-9-]*)(?:[ \t]+([A-Za-z0-9]+))?/g,
+  ))
+    shorts.set(m[2], { long: m[3], takesValue: !!m[4] && TYPE.test(m[4]) });
   return shorts;
 }
 
@@ -125,8 +165,28 @@ export function reviewArgv(args, helpFor) {
     // does not list is refused. After `--` it is a positional, not a flag.
     if (!a.startsWith('--')) {
       if (ended) continue;
-      const long = shorts.get(a[1]);
-      if (!long) return { ok: false, why: `${sub} has no ${a.slice(0, 2)}` };
+      const short = shorts.get(a[1]);
+      if (!short) return { ok: false, why: `${sub} has no ${a.slice(0, 2)}` };
+      const long = short.long;
+      // ── A BUNDLE IS NOT AN INLINE VALUE ─────────────────────────────────
+      //
+      // `a.slice(2)` was treated as the value of `a[1]`, so `-ja` became
+      // `--json=a` — one allowed flag wearing the other's letter. In cobra
+      // and pflag, which msgvault is built with, boolean short flags BUNDLE:
+      // `-ja` is `-j` then `-a`. So a forbidden short rode in behind an
+      // allowed one, and `-a` alone was correctly refused the whole time,
+      // which is what made it look safe.
+      //
+      // Refused rather than unbundled. Unbundling needs to know which shorts
+      // are booleans and which take a value — that is only in the help text
+      // we are already parsing loosely, and guessing wrong here means
+      // approving a string nobody read. A bundle is never necessary: the
+      // caller can pass the flags separately and each one is reviewed.
+      if (a.length > 2 && a[2] !== '=' && !short.takesValue)
+        return {
+          ok: false,
+          why: `pass ${a.slice(0, 2)} and -${a[2]} separately — bundled short flags are not reviewed`,
+        };
       a = a.length > 2 ? `${long}=${a.slice(a[2] === '=' ? 3 : 2)}` : long;
     }
     const [flag, inlineValue] = a.includes('=')

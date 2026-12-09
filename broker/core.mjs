@@ -656,6 +656,9 @@ export class Broker {
   #timedAllowed(r) {
     const cap = this.capabilityOfRequest(r);
     if (!timedOriginTrusted(r.origin, r.originVerified)) return false;
+    // Never OFFER a duration for an act whose effect is not known until the
+    // payload exists; the dialog and the gate have to agree.
+    if ((cap.neverTimed ?? []).includes(r.action)) return false;
     return this.timedScope(cap) !== cap.readScope || cap.readActions.includes(r.action);
   }
   /** The capability a pending request belongs to. */
@@ -695,6 +698,10 @@ export class Broker {
       agreed = null;
     }
     if (agreed === cap.readScope && !cap.readActions.includes(request.action)) return false;
+    // APPROVED ONCE, whatever this grant says — see `neverTimed` in
+    // capabilities.mjs. This is the SPEND; the offer and the decision refuse
+    // it too, because one of the three being edited away must not re-open it.
+    if ((cap.neverTimed ?? []).includes(request.action)) return false;
     return (
       g.teamID === request.teamID &&
       g.actions.includes(request.action) &&
@@ -762,6 +769,21 @@ export class Broker {
       // earlier one in this loop is still executing.
       if (!this.activeGrants().some((g) => g.id === grant.id)) return;
       if (r.state !== 'pending' || r.expires <= this.now()) continue;
+      // ── CONSUME FIRST. THE ORDER HERE IS THE WHOLE GUARANTEE ───────────
+      //
+      // `verifying` is set BEFORE any await, exactly as the mint path does,
+      // so a human decision arriving mid-flight cannot race this automatic
+      // dispatch. This was written the other way round — the peer check was
+      // awaited first, leaving the request `pending` for the duration — and
+      // an adversarial review reproduced the consequence: while the sweep was
+      // suspended on `ownerAuthorized`, a human REJECTED the request, the
+      // reject succeeded and set `rejected`, and then this line overwrote it
+      // and sent the thing anyway. A second, contradicting `approve` was
+      // written to the audit beside the reject.
+      //
+      // The comment claiming this was already true sat two lines BELOW the
+      // await that broke it.
+      r.state = 'verifying';
       // THE LIVE PEER CHECK, as every other dispatch path does it. A grant
       // surviving in memory is a local answer; `ownerAuthorized` asks
       // tailscaled whether the device is STILL authorized and invalidates the
@@ -770,11 +792,13 @@ export class Broker {
       // the rest dispatched on its behalf.
       if (this.config.authMode === 'tailnet-peer') {
         const owner = this.ownerSessions().find((s) => s.tokenHash === grant.owner);
-        if (!owner || !(await this.ownerAuthorized(owner))) return;
+        if (!owner || !(await this.ownerAuthorized(owner))) {
+          // Nothing was sent, so hand it back rather than swallowing it: it
+          // returns to the queue and the human can still decide it.
+          r.state = 'pending';
+          return;
+        }
       }
-      // Consume before the await, exactly as the mint path does, so a human
-      // decision arriving now cannot race this automatic dispatch.
-      r.state = 'verifying';
       try {
         this.recordAuthorization({
           id: r.id,
@@ -887,6 +911,10 @@ export class Broker {
       fail(
         `${r.action} can only be approved once from "${r.origin ?? 'unknown'}" — that machine did not prove it asked, so a timed permission would be spendable by anything on this one`,
       );
+    if (duration !== 'once' && (rCap.neverTimed ?? []).includes(r.action))
+      fail(
+        `${r.action} is approved once, with its exact command in front of you — it cannot ride a duration`,
+      );
     if (
       duration !== 'once' &&
       this.timedScope(rCap) === rCap.readScope &&
@@ -991,7 +1019,12 @@ export class Broker {
               scope: this.grantScope(r),
               action:
                 this.timedScope(rCap) === rCap.readScope ? `${rCap.id}.read-all` : `${rCap.id}.all`,
-              actions: this.timedScope(rCap) === rCap.readScope ? rCap.readActions : rCap.actions,
+              // The never-timed verbs are stripped from the list a grant
+              // advertises, so the dialog cannot promise what the gate refuses.
+              actions: (this.timedScope(rCap) === rCap.readScope
+                ? rCap.readActions
+                : rCap.actions
+              ).filter((a) => !(rCap.neverTimed ?? []).includes(a)),
               permissionScope: this.timedScope(rCap),
               origin: r.origin ?? 'unknown',
               teamID: r.teamID,

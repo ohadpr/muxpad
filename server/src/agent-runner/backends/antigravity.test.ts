@@ -906,3 +906,109 @@ describe('a turn that ends without a result', () => {
     });
   });
 });
+
+/**
+ * ── A RUNNING TOOL IS NOT A STALLED CLI ──────────────────────────────────
+ *
+ * `agy` emits nothing for the whole duration of a tool call. The quiet-period
+ * watchdog counted that as a dead CLI and killed the turn at exactly 180s —
+ * measured on a worker asked to time this repo's builds and suites, which did
+ * the obvious thing and shelled out. muxpad then had no assistant message to
+ * summarise, so the chat that dispatched it was told the worker "never ran".
+ *
+ * Any task that touches an install, a build, or the server serial project
+ * (measured 360–560s) is unreachable under a three-minute silence rule.
+ */
+describe('the stall watchdog and a tool that takes its time', () => {
+  async function bootForStall() {
+    const { host, frames, logs } = makeHost();
+    const { spawn, calls } = fakeSpawner();
+    const b = createAntigravityBackend(
+      host,
+      { requestedSid: null, requestedModel: null, mode: 'agent' },
+      { spawn, listModels: noModels, bin: 'agy' },
+    );
+    b.start();
+    await vi.advanceTimersByTimeAsync(0);
+    calls[0]?.child.emit('close', 0);
+    await vi.advanceTimersByTimeAsync(0);
+    return { b, frames, logs, calls };
+  }
+
+  it('does not kill a turn while a tool call is in flight', async () => {
+    vi.useFakeTimers();
+    try {
+      const { b, frames, logs, calls } = await bootForStall();
+      b.send('measure the suites');
+      await vi.advanceTimersByTimeAsync(0);
+      const child = calls[calls.length - 1]?.child;
+      if (!child) throw new Error('no spawn');
+      line(child, {
+        event: 'step_update',
+        step_update: {
+          step_type: 'tool',
+          state: 'ACTIVE',
+          step_index: 1,
+          tool_name: 'run_command',
+        },
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      // Well past the idle budget, and silent throughout — which is exactly
+      // what a long command looks like from here.
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(frames.some((f) => f.t === 'turn-done')).toBe(false);
+      expect(logs.join('\n')).not.toContain('silent for');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('survives agy running its OWN sub-agents, which emit no tool event', async () => {
+    // The case the tool budget did not cover. `agy` dispatches sub-agents of
+    // its own and goes silent while they work — no `tool-start`, so nothing is
+    // "in flight" — and a worker was killed at exactly 180s mid-sentence,
+    // right after saying it had dispatched four of them and was waiting.
+    vi.useFakeTimers();
+    try {
+      const { b, frames, logs, calls } = await bootForStall();
+      b.send('audit four areas');
+      await vi.advanceTimersByTimeAsync(0);
+      const child = calls[calls.length - 1]?.child;
+      if (!child) throw new Error('no spawn');
+      line(child, {
+        event: 'step_update',
+        step_update: { step_type: 'agent_response', state: 'ACTIVE', text_delta: 'dispatched…' },
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      // Four minutes of silence with NOTHING in flight: once fatal, now fine.
+      await vi.advanceTimersByTimeAsync(4 * 60_000);
+      expect(logs.join('\n')).not.toContain('silent for');
+      expect(frames.some((f) => f.t === 'turn-done')).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('still catches a CLI that goes quiet BETWEEN tools, on the short budget', async () => {
+    vi.useFakeTimers();
+    try {
+      const { b, frames, logs, calls } = await bootForStall();
+      b.send('do a thing');
+      await vi.advanceTimersByTimeAsync(0);
+      const child = calls[calls.length - 1]?.child;
+      if (!child) throw new Error('no spawn');
+      for (const state of ['ACTIVE', 'DONE'])
+        line(child, {
+          event: 'step_update',
+          step_update: { step_type: 'tool', state, step_index: 1, tool_name: 'read_file' },
+        });
+      await vi.advanceTimersByTimeAsync(0);
+      // The tool ended, so silence is judged on the idle budget again.
+      await vi.advanceTimersByTimeAsync(10 * 60_000 + 1_000);
+      expect(logs.join('\n')).toContain('silent for');
+      expect(frames.some((f) => f.t === 'turn-done')).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

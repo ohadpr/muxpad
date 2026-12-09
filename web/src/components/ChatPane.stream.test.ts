@@ -1,10 +1,12 @@
 import type { ChatEvent } from '@muxpad/shared';
+import { isMachineMessage } from '@muxpad/shared';
 import { describe, expect, it } from 'vitest';
 import {
   chatKeyboardInset,
   consumeStreamedText,
   landedThisTurn,
   mergeHistorySnapshot,
+  newestUserEventId,
   optimisticEchoLanded,
   streamingPreview,
 } from './ChatPane';
@@ -194,93 +196,76 @@ describe('the preview is DERIVED from the stream buffer, not subtracted from its
 });
 
 describe('the optimistic user echo', () => {
-  it('is not retired by an OLDER identical message', () => {
-    const events = [
-      ev('u1', 'user', 'yes'),
-      ev('a1', 'assistant', 'ok'),
-      ev('u2', 'user', 'and now this'),
-      ev('a2', 'assistant', 'done'),
+  /**
+   * ── RETIRED BY IDENTITY, NOT BY TEXT ──────────────────────────────────
+   *
+   * The echo is anchored to the newest user event OF ITS OWN KIND when it
+   * appears, and retires when a newer one of that kind exists. What the line
+   * says never comes into it — which is what ended a run of five bugs where
+   * one side carried a decoration the other did not (a mode note, an
+   * @mention's context block, an attachment path a remote runner rewrote).
+   */
+  const anchorFor = (events: readonly ChatEvent[], echo: string) =>
+    newestUserEventId(events, isMachineMessage(echo));
+
+  it('waits for a line NEWER than the one that was there when it appeared', () => {
+    const before = [ev('u1', 'user', 'continue'), ev('a1', 'assistant', 'ok')];
+    const anchor = anchorFor(before, 'continue');
+    // THE CASE TEXT COULD NEVER GET RIGHT. Sending "continue" when the newest
+    // line is already "continue" matched instantly, retiring the echo before
+    // the send had landed — leaving a gap and wiping the next live preview.
+    expect(optimisticEchoLanded(before, anchor, false)).toBe(false);
+    const after = [...before, ev('u2', 'user', 'continue')];
+    expect(optimisticEchoLanded(after, anchor, false)).toBe(true);
+  });
+
+  it('forgives every decoration at once, because it reads none of them', () => {
+    // Mode note, mention context, a path rewritten by a remote runner: all of
+    // them were a fix of their own, and none of them is a case any more.
+    const anchor = anchorFor([], 'hello');
+    for (const landed of [
+      '<muxpad-mode>chat</muxpad-mode>\n\nhello',
+      'hello\n\n<muxpad-context count="1">\n- @X — tab 1\n</muxpad-context>',
+      'see /home/you/.muxpad/attachments/0c0c056a.png',
+      'something else entirely',
+    ])
+      expect(optimisticEchoLanded([ev('u1', 'user', landed)], anchor, false)).toBe(true);
+  });
+
+  it('is NOT retired by a cron fire landing mid-send', () => {
+    // A cron fire is a user event too. Pure identity would have taken the
+    // reader's own bubble off the screen before their line arrived, which is
+    // the one place it would have been worse than the text comparison.
+    const before = [ev('u1', 'user', 'earlier')];
+    const anchor = anchorFor(before, 'my message');
+    // The REAL marker shape — `parseCronMarker` needs both `id` and `name`,
+    // and a fixture that only looks like one is not a machine message at all.
+    const fired = [
+      ...before,
+      ev('c1', 'user', '<muxpad-cron id="c1" name="sweep">\nfired\n</muxpad-cron>\n\ndo it'),
     ];
-    expect(optimisticEchoLanded(events, 'yes')).toBe(false);
+    expect(optimisticEchoLanded(fired, anchor, false)).toBe(false);
+    expect(optimisticEchoLanded([...fired, ev('u2', 'user', 'my message')], anchor, false)).toBe(
+      true,
+    );
   });
 
-  it('IS retired by the newest line', () => {
-    expect(optimisticEchoLanded([ev('u1', 'user', 'yes')], 'yes')).toBe(true);
+  it('…and a drained cron fire IS retired, by its own kind', () => {
+    // The other half: a queued fire draining gets an echo holding the raw
+    // wrapper, which the transcript renders stripped — so the text never
+    // matched and somebody else's schedule was drawn as the reader's own
+    // message for the whole turn.
+    const echo = '<muxpad-cron id="c1" name="sweep">\nfired\n</muxpad-cron>\n\ndo it';
+    const before = [ev('u1', 'user', 'earlier')];
+    const anchor = anchorFor(before, echo);
+    expect(anchor).toBeNull();
+    expect(optimisticEchoLanded(before, anchor, true)).toBe(false);
+    const landed = [...before, ev('c1', 'user', echo)];
+    expect(optimisticEchoLanded(landed, anchor, true)).toBe(true);
   });
 
-  it('is retired by a transcript line wearing the mode note', () => {
-    // The first send after a Chat/Agent switch is written as
-    // `<muxpad-mode>…</muxpad-mode>\n\n` + what was typed.
-    const line = '<muxpad-mode>chat</muxpad-mode>\n\nhello there';
-    expect(optimisticEchoLanded([ev('u1', 'user', line)], 'hello there')).toBe(true);
-  });
-
-  /**
-   * ── THE @MENTION CASE, REPORTED WITH A SCREENSHOT ─────────────────────────
-   * "there's some issue with messages repeating when they were originally like
-   * pending messages" — the same bubble twice, the second one sitting at the
-   * live end of the log while the turn ran.
-   *
-   * The echo for a QUEUED send is seeded from `turn-start.text`, which is the
-   * server's correlation stamp: the text as SENT. A message with an @mention
-   * is sent with a `<muxpad-context>` block appended, and the transcript line
-   * is rendered with that block STRIPPED. So the comparison ran
-   * stripped-vs-raw: not equal, and `endsWith` cannot save it either, because
-   * here the transcript text is the SHORTER of the two (the mode-note case
-   * above is the opposite direction, which is why it kept working).
-   *
-   * The echo therefore never retired and the message rendered twice until
-   * `turn-done` cleared it.
-   */
-  it('is retired when the echo carries an @mention context the line does not', () => {
-    const typed = "@Builder v2 is having trouble using a browser check what's up with it";
-    const sent = `${typed}\n\n<muxpad-context count="1">\n- @Builder v2 — tab 01M5E68\n</muxpad-context>`;
-    expect(optimisticEchoLanded([ev('u1', 'user', typed)], sent)).toBe(true);
-  });
-
-  /**
-   * ── THE ATTACHMENT CASE, ON A REMOTE CHAT ────────────────────────────────
-   * "I keep seeing double inputted messages after sending them in. A refresh
-   * resolves this" — a screenshot of one message drawn twice with the agent's
-   * `Read` of the attached image between the copies.
-   *
-   * A message names its attachments by the SERVER's path. On a remote host
-   * that path does not exist, so the runner fetches the bytes and rewrites the
-   * text to its own copy before the backend sees it. The echo holds what was
-   * SENT and the transcript holds what was RUN, and the difference is in the
-   * MIDDLE of the string — which neither `===` nor `endsWith` can bridge.
-   * Remote chats only, which is why it took a while to be seen as a bug rather
-   * than a glitch, and a reload cleared it because a reload has no echo.
-   */
-  it('is retired when a remote runner rewrote the attachment path', () => {
-    const sent =
-      'but these numbers differ from the funnel viz we make /Users/you/.muxpad/attachments/0c0c056a.png';
-    const line =
-      'but these numbers differ from the funnel viz we make /home/you/.muxpad/attachments/0c0c056a.png';
-    expect(optimisticEchoLanded([ev('u1', 'user', line)], sent)).toBe(true);
-  });
-
-  it('is retired for a LOCAL attachment too — the path is simply unchanged', () => {
-    const same = 'look at this /Users/you/.muxpad/attachments/62b45fbb.png';
-    expect(optimisticEchoLanded([ev('u1', 'user', same)], same)).toBe(true);
-  });
-
-  it('does NOT confuse two different attachments', () => {
-    // The bare name is the content hash, so a different file is a different
-    // message — normalising the DIRECTORY away must not normalise that away.
-    const sent = 'see /Users/you/.muxpad/attachments/aaaaaaaa.png';
-    const line = 'see /home/you/.muxpad/attachments/bbbbbbbb.png';
-    expect(optimisticEchoLanded([ev('u1', 'user', line)], sent)).toBe(false);
-  });
-
-  it('still refuses an unrelated line that merely carries a context block', () => {
-    const sent =
-      'ask @Builder v2 about the browser\n\n<muxpad-context count="1">\n- x\n</muxpad-context>';
-    expect(optimisticEchoLanded([ev('u1', 'user', 'something else entirely')], sent)).toBe(false);
-  });
-
-  it('is not retired by an unrelated newest line', () => {
-    expect(optimisticEchoLanded([ev('u1', 'user', 'something else')], 'hello')).toBe(false);
+  it('an empty transcript retires nothing', () => {
+    expect(optimisticEchoLanded([], null, false)).toBe(false);
   });
 });
 
