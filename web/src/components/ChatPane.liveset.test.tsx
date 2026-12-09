@@ -132,7 +132,8 @@ describe('the bar, the roster and the sidebar name the same running children', (
   /** ChatPane's own derivation, so the label under test is the shipped one. */
   const labelFor = (agents: ReturnType<typeof rosterFor>) => {
     const chats = agents.filter((a) => 'chat' in a && a.chat).length;
-    return liveStatusLabel({ chats, subagents: agents.length - chats });
+    // Child chats are deliberately not passed — the drawer button owns them.
+    return liveStatusLabel({ subagents: agents.length - chats });
   };
 
   function mountBar(kids: readonly Kid[], subagents = 0) {
@@ -162,19 +163,31 @@ describe('the bar, the roster and the sidebar name the same running children', (
     expect(running().map((k) => k.tabName)).toEqual(sidebarSpins());
   });
 
-  it('and on HOW MANY — the number above the composer', () => {
-    const truth = sidebarSpins();
-    expect(liveStatusLabel({ chats: running().length })).toBe(
-      `${truth.length} agent${truth.length === 1 ? '' : 's'}`,
-    );
+  it('and says NOTHING about them above the composer — the drawer has that', () => {
+    // This asserted the cell printed the child-chat count, and that count was
+    // correct. It was also the SECOND place it appeared: the work-drawer
+    // button spins for exactly this population and opens onto its rows.
+    // "Why do I see this? I already have the top right sub-chat indicator."
+    //
+    // So the cell gives the half that is covered elsewhere and keeps the half
+    // that is not. The agreement between `running()` and the sidebar is still
+    // asserted above; what changed is only who SAYS it.
+    expect(running().length).toBeGreaterThan(0);
+    expect(liveStatusLabel({ subagents: 0 })).toBe(null);
+    // …and a harness subagent, which has no row anywhere, still shows here.
+    expect(liveStatusLabel({ subagents: 2 })).toBe('2 subagents');
   });
 
-  it('and the roster lists exactly those, openable', () => {
+  it('and the roster still lists exactly those, openable', () => {
+    // The ROSTER is unchanged — it is the cell's LABEL that stopped counting
+    // child chats. One subagent is mounted alongside so the cell exists to be
+    // clicked at all: with only child chats running there is no cell now, and
+    // the drawer is the way in.
     const truth = sidebarSpins();
-    const box = mountBar(running());
+    const box = mountBar(running(), 1);
     act(() => box.querySelector<HTMLButtonElement>('.chat-status-seg.-live')?.click());
     const names = [...box.querySelectorAll('.chat-roster-name')].map((n) => n.textContent);
-    expect(names).toEqual(truth);
+    expect(names.slice(0, truth.length)).toEqual(truth);
   });
 
   /**
@@ -214,7 +227,7 @@ describe('the bar, the roster and the sidebar name the same running children', (
     // demoting every `working` row, so it cannot rot when a row is added above.
     const quiet = CHILDREN.map((k) => ({ ...k, status: 'idle' as const }));
     expect(runningChildren(quiet)).toEqual([]);
-    expect(liveStatusLabel({ chats: runningChildren(quiet).length })).toBe(null);
+    expect(liveStatusLabel({ subagents: 0 })).toBe(null);
   });
 });
 
@@ -256,7 +269,7 @@ describe('the number above the composer equals the child rows, whatever else run
           folder={null}
           status={null}
           send={() => {}}
-          liveLabel={liveStatusLabel({ chats, subagents: agents.length - chats })}
+          liveLabel={liveStatusLabel({ subagents: agents.length - chats })}
           agents={agents}
           mode="chat"
         />,
@@ -291,15 +304,18 @@ describe('the number above the composer equals the child rows, whatever else run
         ?.textContent?.match(/^(\d+)/)?.[1] ?? -1,
     );
 
-  it('reads the sidebar count, not the roster length, with subagents present', () => {
+  it('never prints the sum of the two populations, with subagents present', () => {
     // THE OBSERVED SCENE, reconstructed: the running children of the real set,
-    // plus three harness subagents. `5 agents` is what shipped.
+    // plus three harness subagents. `5 agents` is what shipped. The cell now
+    // reports only the subagents — the children are the drawer's — so the sum
+    // is unreachable from either direction.
     const truth = sidebarSpins();
     const box = mount(buildRoster(runningChildren(CHILDREN), 3));
-    expect(leadingCount(box)).toBe(truth.length);
-    expect(
-      box.querySelector('.chat-status-seg.-live .chat-status-seg-label')?.textContent,
-    ).not.toBe(`${truth.length + 3} agents`);
+    expect(leadingCount(box)).toBe(3);
+    const label = box.querySelector('.chat-status-seg.-live .chat-status-seg-label')?.textContent;
+    expect(label).not.toBe(`${truth.length + 3} agents`);
+    // Word boundary: `3 subagents` legitimately CONTAINS "agents".
+    expect(label).not.toMatch(/(^|\s)\d+ agents?\b/);
   });
 
   it('names the subagents instead of folding them in', () => {
@@ -310,18 +326,19 @@ describe('the number above the composer equals the child rows, whatever else run
     ).toContain('3 subagents');
   });
 
-  it('matches the number of NAVIGABLE rows the roster opens', () => {
-    // The tightest form of "one source": the number and the list it opens are
-    // rendered from the same array, so a child row and a subagent row cannot be
-    // counted alike. Only child chats render a link — a subagent has nowhere to
-    // go — which is the same `chat` field the count splits on.
-    const box = mount(buildRoster(runningChildren(CHILDREN), 4));
+  it('separates NAVIGABLE rows from the ones with nowhere to go', () => {
+    // The tightest form of "one source": the count and the list it opens are
+    // rendered from the same array, and the `chat` field is what splits them.
+    // Only child chats render a link — a subagent has nowhere to go — and the
+    // cell's number is now the population WITHOUT links, because the ones with
+    // links are reachable from the drawer instead.
+    const kids = runningChildren(CHILDREN);
+    const box = mount(buildRoster(kids, 4));
     act(() => box.querySelector<HTMLButtonElement>('.chat-status-seg.-live')?.click());
-    expect(box.querySelectorAll('.chat-roster-link')).toHaveLength(leadingCount(box));
+    expect(box.querySelectorAll('.chat-roster-link')).toHaveLength(kids.length);
+    expect(leadingCount(box)).toBe(4);
     // …and the roster still lists everything that is running, both kinds.
-    expect(box.querySelectorAll('.chat-roster-item')).toHaveLength(
-      runningChildren(CHILDREN).length + 4,
-    );
+    expect(box.querySelectorAll('.chat-roster-item')).toHaveLength(kids.length + 4);
   });
 
   it('says nothing about agents when only subagents are running', () => {

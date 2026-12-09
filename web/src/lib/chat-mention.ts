@@ -99,6 +99,13 @@ export interface MentionChat extends SearchableTab {
    */
   done?: boolean | undefined;
   /**
+   * A STANDING worker: `--deliver=none`, reporting to nobody, running
+   * indefinitely. The parent's "something is running" badge excludes these —
+   * see `runningSubs` in ChatPane. They are still drawn in the drawer, with
+   * their own state; what they do not do is claim the parent's attention.
+   */
+  standing?: boolean | undefined;
+  /**
    * WHY it is done, when it is. The picker says this out loud for a reason:
    * after the amendment a sub-chat leaves the live list the moment it delivers,
    * so `@` is one of the two ways back to it (the other is its card), and
@@ -208,6 +215,9 @@ type TabWithLifecycle = {
   spawn_report?: string | null;
   spawn_report_at?: number | null;
   spawn_report_state?: 'ok' | 'none' | 'crashed' | 'awaiting' | 'failed' | null;
+  /** A STANDING worker — reports to nobody, runs indefinitely. See the note on
+   *  `standing` in shared/types and `runningSubs` in ChatPane. */
+  standing?: boolean | null;
 };
 
 /**
@@ -241,6 +251,7 @@ export function toMentionChats(groups: readonly WorkspaceTabs[]): MentionChat[] 
     return {
       ...t,
       ...(done ? { done: true } : {}),
+      ...(row?.standing ? { standing: true } : {}),
       ...(reason ? { doneReason: reason } : {}),
       ...(row?.spawned_by ? { parentId: row.spawned_by } : {}),
       ...(parentName ? { parentName } : {}),

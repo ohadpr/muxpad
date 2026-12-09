@@ -154,7 +154,7 @@ describe('POST /api/agent-sessions/:paneId/fork', () => {
       startupCmd: "muxpad agent --mode chat --model 'claude-opus-4-8[1m]' --resume src-sid",
     });
 
-    const res = await post(`/api/agent-sessions/${paneId}/fork`, { at: 'a1:0' });
+    const res = await post(`/api/agent-sessions/${paneId}/fork`, {});
     expect(res.status).toBe(201);
     const body = (await res.json()) as {
       name: string;
@@ -166,11 +166,11 @@ describe('POST /api/agent-sessions/:paneId/fork', () => {
     // Peer, NOT a sub-chat.
     expect(body.spawned_by ?? null).toBeNull();
     expect(body.forked.from).toBe('src-sid');
-    expect(body.forked.messages).toBe(2);
+    expect(body.forked.messages).toBe(4);
 
     const copy = join(tmp, 'claude', 'projects', '-work-sub', `${body.forked.sid}.jsonl`);
     expect(existsSync(copy)).toBe(true);
-    expect(readFileSync(copy, 'utf8').trim().split('\n')).toHaveLength(2);
+    expect(readFileSync(copy, 'utf8').trim().split('\n')).toHaveLength(4);
 
     const forkedPane = await paneRow(body.panes[0]?.id as string);
     expect(forkedPane.startup_cmd).toBe(
@@ -181,7 +181,7 @@ describe('POST /api/agent-sessions/:paneId/fork', () => {
     expect(forkedPane.mode).toBe('chat');
   });
 
-  it('forks a Codex chat whole, copying rollout and muxpad log, and refuses per-message cut', async () => {
+  it('forks a Codex chat whole, copying rollout and muxpad log', async () => {
     const parentSid = '019a0000-0000-7000-8000-000000000001';
     const rolloutPath = codexRolloutPath(parentSid);
     mkdirSync(dirname(rolloutPath), { recursive: true });
@@ -207,12 +207,6 @@ describe('POST /api/agent-sessions/:paneId/fork', () => {
       startupCmd: `muxpad agent --backend codex --model 'gpt-5.4' --resume ${parentSid}`,
     });
 
-    // Per-message cut is honestly refused on Codex.
-    const cut = await post(`/api/agent-sessions/${paneId}/fork`, { at: 'm1' });
-    expect(cut.status).toBe(400);
-    expect(((await cut.json()) as { error: { code: string } }).error.code).toBe('unsupported');
-
-    // Whole-chat fork succeeds.
     const res = await post(`/api/agent-sessions/${paneId}/fork`, {});
     expect(res.status).toBe(201);
     const body = (await res.json()) as {

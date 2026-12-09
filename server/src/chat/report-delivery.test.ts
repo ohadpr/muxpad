@@ -5,8 +5,9 @@ import { parseSpawnDelivery } from '@muxpad/shared';
 import type Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { SpawnRoundStore } from '../store/SpawnRoundStore.js';
+import { TabStore } from '../store/TabStore.js';
 import { openDb } from '../store/db.js';
-import { reviveChat } from '../tab-clock.js';
+import { childAwaitingReturn, reviveChat } from '../tab-clock.js';
 import {
   BATCH_MAX_HOLD_MS,
   BATCH_SPAWN_WINDOW_MS,
@@ -556,6 +557,93 @@ describe('report delivery — the join', () => {
    * sibling for nine minutes while its parent had nothing to do, and the
    * ceiling that eventually released it is TEN MINUTES.
    */
+  /**
+   * A STANDING WORKER REPORTS TO NOBODY — `--deliver=none`.
+   *
+   * The case: an alert-triage agent taking ~100 watcher alerts a day and
+   * forwarding the few that matter. As a sub-chat it delivered "ignored X"
+   * into its parent a hundred times a day — flooding the context it exists to
+   * protect, and defeating the triage — so it had been moved out of the drawer
+   * to a detached top-level tab to shut it up.
+   */
+  describe('a worker whose delivery is off', () => {
+    const silent = (id: string) =>
+      db.prepare("UPDATE tabs SET spawn_deliver = 'none' WHERE id = ?").run(id);
+    const abandonedAt = (id: string) =>
+      (
+        db.prepare('SELECT abandoned_at FROM spawn_rounds WHERE id = ?').get(`r-${id}`) as {
+          abandoned_at: number | null;
+        }
+      ).abandoned_at;
+
+    it('never wakes its parent', () => {
+      const p = parent('P');
+      const triage = child('triage', p, { turn: 7 });
+      silent(triage);
+      const out = make().sweep();
+      expect(sent).toHaveLength(0);
+      expect(out.delivered).toBe(0);
+      expect(out.abandoned).toBe(1);
+    });
+
+    it('SETTLES the round rather than leaving it pending for ever', () => {
+      // The sweep retries unstamped rounds once a minute, for ever. A mode
+      // that merely declined to send would have turned into a permanent
+      // retry loop over a row nobody will ever read.
+      const p = parent('P');
+      const triage = child('triage', p, { turn: 7 });
+      silent(triage);
+      make().sweep();
+      expect(delivered(triage)).not.toBeNull();
+      expect(abandonedAt(triage)).not.toBeNull();
+      // And a second pass has nothing left to do.
+      expect(make().sweep().abandoned).toBe(0);
+    });
+
+    it('does not make its parent look permanently busy', () => {
+      // THE REASON THE ROUND IS STAMPED. `childAwaitingReturn` reads
+      // `owes_report` (delivered_at IS NULL), so a standing worker that never
+      // settled would pin the parent chat — and its favicon — to `working`
+      // for ever. A chat with a standing worker in its drawer must still look
+      // idle when it is idle.
+      const p = parent('P');
+      const triage = child('triage', p, { turn: 7 });
+      silent(triage);
+      make().sweep();
+      const row = new TabStore(db).clockRow(triage);
+      expect(row && childAwaitingReturn(row)).toBe(false);
+    });
+
+    it('holds nothing back from the siblings that DO report', () => {
+      // One standing worker in the drawer must not change what an ordinary
+      // sub-chat does. It is opt-in, per chat, and nothing else moves.
+      const p = parent('P');
+      const triage = child('triage', p, { turn: 7 });
+      silent(triage);
+      const ordinary = child('ordinary', p, { turn: 7 });
+      const out = make().sweep();
+      expect(out.delivered).toBe(1);
+      expect(out.abandoned).toBe(1);
+      expect(sent).toHaveLength(1);
+      expect(sent[0]?.text).toContain('task ordinary');
+      expect(sent[0]?.text).not.toContain('task triage');
+      expect(delivered(ordinary)).not.toBeNull();
+    });
+
+    it('is not handed over when an archived parent comes back', () => {
+      // `undeliverAbandoned` re-queues a parent's abandoned rounds on revival,
+      // which is right for the results it never got to read and wrong here:
+      // these were abandoned BY DESIGN. Without the guard, reviving the parent
+      // delivers a day of suppressed reports in one go.
+      const p = parent('P');
+      const triage = child('triage', p, { turn: 7 });
+      silent(triage);
+      make().sweep();
+      expect(new SpawnRoundStore(db).undeliverAbandoned(p)).toBe(0);
+      expect(delivered(triage)).not.toBeNull();
+    });
+  });
+
   describe('a worker can ask not to be held for its siblings', () => {
     const instant = (id: string) =>
       db.prepare("UPDATE tabs SET spawn_deliver = 'instant' WHERE id = ?").run(id);

@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 /**
  * THE LEFT CLUSTER COLLAPSES ON TOUCH, AND ONLY WHILE IT IS IDLE.
  *
- * Three permanent targets — attach, review a screen, dictate — for actions
+ * Several permanent targets — attach, dictate and more — for actions
  * taken a few times a day each, eating ~90px of a 360px pill: "there are too
  * many buttons in the composer window itself on mobile."
  *
@@ -32,9 +32,7 @@ describe('the composer tools', () => {
     // A recording in progress is not an action waiting to be taken, it is the
     // thing you are doing — its elapsed time and its stop have to stay
     // reachable, which they are not from behind a `+`.
-    expect(SRC).toMatch(
-      /toolsIdle =\s*review\.state\.phase === 'idle' && !voiceIsLive\(voice\.state\)/,
-    );
+    expect(SRC).toMatch(/toolsIdle = !voiceIsLive\(voice\.state\)/);
   });
 
   it('closes the sheet when the + that opened it goes away', () => {
@@ -44,12 +42,11 @@ describe('the composer tools', () => {
   });
 
   it('still has the full row to fall back to, for a LIVE control', () => {
-    // The expanded branch is not dead code: it is what renders while a screen
-    // review or the mic is running, because that is state rather than an
-    // action and its stop has to stay reachable.
+    // The expanded branch is not dead code: it is what renders while the mic
+    // is running, because that is state rather than an action and its stop
+    // has to stay reachable.
     const el = SRC.slice(SRC.indexOf('const composerTools = collapsedTools ? ('));
     const expanded = el.slice(el.indexOf(') : labelledTools ? ('));
-    expect(expanded).toMatch(/<ReviewButton/);
     expect(expanded).toMatch(/<VoiceControl/);
     expect(expanded).toMatch(/className="chat-attach"/);
   });

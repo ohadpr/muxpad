@@ -7,6 +7,7 @@ import { hostMayPublishAs } from './publish-actions.js';
 import {
   readable,
   recordSlackAction,
+  recordSlackRefusal,
   resolveSlackAction,
   stateFromBroker,
 } from './slack-actions.js';
@@ -81,8 +82,20 @@ describe('recording a post', () => {
     expect(store().listForPane(pane)[0]?.title).toBe('Posted to #general');
   });
 
+  it('says DM, not "a channel (D0…)", when the post went to a person', () => {
+    // `slack post @dana` resolves the person to a conversation id first, so
+    // what the post carries is a `D…` — which is a DM and not a channel.
+    recordSlackAction(db, {
+      action: 'slack.post',
+      payload: { ref: 'D0ABCDEF123', text: 'x' },
+      pane,
+      result: { id: REQ, state: 'pending' },
+    });
+    expect(store().listForPane(pane)[0]?.title).toBe('Sent a DM');
+  });
+
   it('draws every verb that is an ACT, and nothing that is a read', () => {
-    const verbs = ['slack.post', 'slack.dm', 'slack.edit', 'slack.upload', 'slack.react'];
+    const verbs = ['slack.post', 'slack.edit', 'slack.upload', 'slack.unpost'];
     for (const [i, action] of verbs.entries()) {
       recordSlackAction(db, {
         action,
@@ -91,13 +104,32 @@ describe('recording a post', () => {
         result: { id: `${REQ.slice(0, -1)}${i}`, state: 'pending' },
       });
     }
-    // A read is not an act: `slack.read` has no title and records nothing.
-    recordSlackAction(db, {
-      action: 'slack.read',
-      payload: { ref: '#g' },
-      pane,
-      result: { id: REQ, state: 'pending' },
-    });
+    // A card is for something that LANDED IN FRONT OF A PERSON. Not a read,
+    // not a lookup, and not a reaction: "I don't want cards for things I
+    // don't care about… a card is to show/celebrate something."
+    for (const action of [
+      'slack.read',
+      'slack.search',
+      'slack.thread',
+      'slack.users',
+      'slack.channels',
+      'slack.dm',
+      'slack.react',
+      'msgvault.search',
+      'msgvault.stats',
+      'msgvault.show-message',
+      'msgvault.export-attachment',
+      'msgvault.calendar-create',
+      'msgvault.draft-get',
+      'msgvault.run',
+    ]) {
+      recordSlackAction(db, {
+        action,
+        payload: { ref: '#g', user: 'U01ABCDEF', emoji: 'tada', query: 'q' },
+        pane,
+        result: { id: `${REQ.slice(0, -2)}${action.length}`, state: 'pending' },
+      });
+    }
     expect(store().listForPane(pane)).toHaveLength(verbs.length);
   });
 
@@ -124,6 +156,30 @@ describe('recording a post', () => {
         result: { id: REQ, state: 'pending' },
       }),
     ).not.toThrow();
+  });
+});
+
+describe('a refusal muxpad made itself', () => {
+  const refused = (action: string, payload: Record<string, unknown> = {}) => {
+    recordSlackRefusal(db, { action, payload, pane, why: 'no' });
+    return store().listForPane(pane).at(-1);
+  };
+
+  it('records a refused SEND, which is the state cards exist to show', () => {
+    const card = refused('slack.post', { ref: '#general', text: 'x' });
+    expect(card?.title).toBe('Posted to #general');
+    expect(card?.state).toBe('declined');
+    expect(card?.detail).toBe('no');
+  });
+
+  it('records NOTHING for a verb that would not have carded anyway', () => {
+    // It used to fall back to the action id, so the log holds rows titled
+    // literally `slack.thread` and `slack.channels` — a machine's name in the
+    // one line a person reads, for exactly the lookups nobody wanted a card
+    // for. The refusal is already its own tool-call row.
+    for (const a of ['slack.thread', 'slack.channels', 'slack.dm', 'slack.react'])
+      refused(a, { ref: '#g' });
+    expect(store().listForPane(pane)).toHaveLength(0);
   });
 });
 
@@ -563,10 +619,12 @@ describe('a failure a person can read', () => {
     expect(card?.detail ?? '').not.toMatch(/did not take/i);
   });
 
-  it('keeps the content hash as a handle, out of the headline', () => {
+  it('runs the error through `readable` on the way to the card', () => {
+    // Reading it through the PRODUCER is what catches `readable` being dropped
+    // from detailFor, which a direct unit test of either cannot see.
     recordSlackAction(db, {
-      action: 'msgvault.export-attachment',
-      payload: { hash: 'a'.repeat(64) },
+      action: 'msgvault.draft-compose',
+      payload: { to: ['a@b.c'], subject: 'hi' },
       pane,
       result: {
         id: REQ,
@@ -575,12 +633,6 @@ describe('a failure a person can read', () => {
       },
     });
     const card = store().listForPane(pane)[0];
-    expect(card?.title).toBe('Downloaded an email attachment');
-    expect(card?.title).not.toContain('aaaa');
-    expect(card?.body).toBe(`content_hash ${'a'.repeat(64)}`);
-    // The card's own detail must be the readable form, not the raw error —
-    // reading it through the producer is what catches `readable` being
-    // dropped from detailFor, which a direct unit test cannot see.
     expect(card?.detail).toBe(
       'The mail archive refused the attachment — 401 Invalid or missing API key',
     );

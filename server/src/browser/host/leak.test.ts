@@ -63,6 +63,7 @@ const opts = (chromePath: string, port: number, log: (l: string) => void) => ({
   port,
   dataDir: mkdtempSync(join(tmpdir(), 'muxpad-leak-')),
   chromePath,
+  cdpReadyTimeoutMs: 1000,
   log,
 });
 

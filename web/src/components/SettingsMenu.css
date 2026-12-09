@@ -1171,8 +1171,8 @@
   word-break: break-all;
   opacity: 0.75;
 }
-.settings-team-audit tr[data-outcome='refused'] td,
-.settings-team-audit tr[data-outcome='failed'] td {
+.settings-team-audit tr[data-outcome="refused"] td,
+.settings-team-audit tr[data-outcome="failed"] td {
   color: var(--status-dead);
 }
 .settings-team-filter {

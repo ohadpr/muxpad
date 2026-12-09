@@ -1,3 +1,5 @@
+import { type CardWriter, cardRemovalMessage } from '@muxpad/shared';
+
 /**
  * THE TWO THINGS A PERSON WANTS TO DO TO A PINNED CARD, and neither is "read it".
  *
@@ -30,11 +32,7 @@
  * where the writer is invisible, which is most of them.
  */
 
-/** A schedule muxpad can see that names this card. */
-export interface CardWriter {
-  name: string;
-  enabled: boolean;
-}
+export type { CardWriter };
 
 /** What the composer is filled with when somebody asks for a change. NOT sent:
  *  the person finishes the sentence, because only they know the change. */
@@ -43,27 +41,11 @@ export function changeRequestDraft(cardName: string): string {
 }
 
 /**
- * What to say in the chat after a card was removed.
- *
- * Names what the database knew — including PAUSED schedules, which are litter
- * even when they cannot fire, and which somebody will one day resume into a
- * card that no longer exists. Then says plainly that the list may be short.
+ * What to say in the chat after a card was removed. The wording lives in
+ * shared (card-requests.ts) because the cards page sends the same message
+ * from the server, and two copies would drift into telling an agent different
+ * things about the same act.
  */
 export function removalFollowUp(cardName: string, writers: readonly CardWriter[]): string {
-  const live = writers.filter((w) => w.enabled).map((w) => `\`${w.name}\``);
-  const paused = writers.filter((w) => !w.enabled).map((w) => `\`${w.name}\``);
-  const known: string[] = [];
-  if (live.length) known.push(`${live.join(', ')} still write${live.length > 1 ? '' : 's'} it`);
-  if (paused.length)
-    known.push(
-      `${paused.join(', ')} ${paused.length > 1 ? 'are' : 'is'} paused but still named for it`,
-    );
-  return [
-    `I removed the \`${cardName}\` card from this chat.`,
-    known.length
-      ? `Schedules muxpad can see: ${known.join('; ')}.`
-      : 'muxpad knows of no schedule naming it.',
-    'That list is a hint, not an inventory — a card is often written by a script a cron runs, and then its name is nowhere in the database.',
-    `Find what actually keeps it fresh (\`muxpad cron list\`, this chat's history, any helper script), retire or repoint it, delete what rendered it, and tell me in one line what you removed.`,
-  ].join(' ');
+  return cardRemovalMessage(cardName, writers, 'chat');
 }

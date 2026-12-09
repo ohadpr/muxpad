@@ -67,7 +67,6 @@ import { hostMayPublishAs } from './publish-actions.js';
 import { expiryOf } from './publish-expiry.js';
 import { Presence, PushService, attachAttentionPush, createPaneNotifier } from './push.js';
 import { releaseResidentPane } from './resident-release.js';
-import { openAiTranscriber } from './review/transcribe.js';
 import { findExistingSlug, publicDirOf } from './routes/publish.js';
 import { startServeSupervisor } from './serve-supervisor.js';
 import { createApp } from './server.js';
@@ -665,13 +664,6 @@ const app = createApp({
   },
   apps: { registry: appRegistry, status: appStatus },
   voice,
-  // Screen review shares voice's key and voice's glossary — one secret, one
-  // vocabulary. The transcriber is built here, at the call site that reads the
-  // key, and closes over it (never on `config`, never logged).
-  review: {
-    ...(voiceKey ? { transcribe: openAiTranscriber(voiceKey) } : {}),
-    glossary: voiceGlossary,
-  },
   // A folder change drops a chat's queue; give back any worker report in it.
   onQueueDropped: (ids) => reportDelivery.noteQueueDropped(ids),
 });

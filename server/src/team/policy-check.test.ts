@@ -77,8 +77,7 @@ describe('team policy check', () => {
     // `team-connectors.ts` sat beside it mounting a second `/api/slack`, and
     // only spoke up after the commit that added it — one commit too late.
     const dir = fixture({ 'server/src/routes/sneaky.ts': "app.route('/api/msgvault', a);\n" });
-    const git = (...args: string[]) =>
-      execFileSync('git', args, { cwd: dir, stdio: 'ignore' });
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, stdio: 'ignore' });
     git('init', '-q');
     // Staged: nothing. The file is merely THERE, which is how it arrives.
     const r = gate(dir);

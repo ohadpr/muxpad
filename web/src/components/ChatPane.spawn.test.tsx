@@ -51,7 +51,11 @@ describe('the status strip counts child chats as running work', () => {
           folder={null}
           status={null}
           send={() => {}}
-          liveLabel={liveStatusLabel({ chats: agents.length })}
+          // Split exactly as ChatPane does: a roster entry with `chat` is a
+          // child chat (the drawer's job) and the rest are harness subagents.
+          liveLabel={liveStatusLabel({
+            subagents: agents.filter((a) => !('chat' in a && a.chat)).length,
+          })}
           agents={agents}
           onOpenChat={onOpenChat}
           mode="chat"
@@ -61,16 +65,22 @@ describe('the status strip counts child chats as running work', () => {
     return { box: host, onOpenChat };
   }
 
-  it('says a child chat is running, with no turn and no subagent in sight', () => {
-    // The pre-fix state of this exact scene was an empty cell: no turn active,
-    // roster empty, and a worker chat busy for the last ten minutes.
+  it('leaves a lone child chat to the drawer — the cell says nothing', () => {
+    // This asserted `1 agent`, and that was right until the work drawer grew a
+    // badge that spins for the same child and opens onto its row. Two surfaces,
+    // one fact: "I already have the top right sub-chat indicator." The cell now
+    // carries only what has no row anywhere — see lib/live-status.ts.
     const { box } = mount([CHILD]);
-    expect(box.textContent).toContain('1 agent');
+    expect(box.textContent).not.toContain('1 agent');
   });
 
-  it('counts children alongside the harness roster rather than instead of it', () => {
+  it('still counts the harness roster, which the drawer cannot show', () => {
+    // A subagent is not a pane and has no row in the drawer or the sidebar, so
+    // it is reported here and nowhere else — and the child beside it is not
+    // folded into that number.
     const { box } = mount([SUBAGENT, CHILD]);
-    expect(box.textContent).toContain('2 agents');
+    expect(box.textContent).toContain('1 subagent');
+    expect(box.textContent).not.toContain('2 agents');
   });
 
   it('names the panel for what is in it, and a child is not a subagent', () => {
@@ -85,7 +95,10 @@ describe('the status strip counts child chats as running work', () => {
   });
 
   it('opens the child from its row — the one entry you can GO to', () => {
-    const { box, onOpenChat } = mount([CHILD]);
+    // A subagent rides along so the cell EXISTS to be clicked: with only a
+    // child chat running the cell is silent now and the drawer is the way in.
+    // What is under test is unchanged — the child's row is the navigable one.
+    const { box, onOpenChat } = mount([SUBAGENT, CHILD]);
     act(() => box.querySelector<HTMLButtonElement>('.chat-status-seg.-live')?.click());
     const link = box.querySelector<HTMLButtonElement>('.chat-roster-link');
     expect(link?.textContent).toBe('Work review');

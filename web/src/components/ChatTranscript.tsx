@@ -49,7 +49,6 @@ import { messageMenuItems, useMessageMenu } from './ChatMessageMenu';
 import { CopyablePre } from './CopyablePre';
 import { FromAgentMessage } from './FromAgentMessage';
 import { SvgAgentGlyph } from './PaneWebSwitch';
-import './ChatFork.css';
 
 /** Open a full-screen image or video. Lives here with the media it opens. */
 /** One openable attachment. */
@@ -425,16 +424,8 @@ export const ChatRow = memo(function ChatRow({
   anchorId,
   onOpenImage,
   hl,
-  onFork,
 }: {
   event: ChatEvent;
-  /**
-   * "Fork from here": a new peer chat carrying the conversation up to the end
-   * of this message's turn. Offered on assistant messages only, and only when
-   * the chat can fork per message (Claude). Must be a STABLE function — the
-   * row is memoised on it.
-   */
-  onFork?: ((eventId: string) => void) | undefined;
   /** See ANCHOR_ATTR — the scroll memory's handle on this row. */
   anchorId?: string | undefined;
   onOpenImage?: OpenMedia | undefined;
@@ -487,7 +478,6 @@ export const ChatRow = memo(function ChatRow({
           found={found}
           onOpenImage={onOpenImage}
           hl={hl}
-          onFork={onFork}
         />
       );
     case 'thinking':
@@ -507,26 +497,21 @@ export const ChatRow = memo(function ChatRow({
   }
 });
 
-/** A spoken assistant message: its text, the hover "Fork from here" (pointer
- *  devices), and the long-press menu that replaces it on touch. */
+/** A spoken assistant message: its text, and its long-press menu on touch. */
 function AssistantTurn({
   event,
   anchorId,
   found,
   onOpenImage,
   hl,
-  onFork,
 }: {
   event: Extract<ChatEvent, { kind: 'assistant' }>;
   anchorId?: string | undefined;
   found: 'true' | undefined;
   onOpenImage?: OpenMedia | undefined;
   hl?: readonly string[] | undefined;
-  onFork?: ((eventId: string) => void) | undefined;
 }) {
-  const { handlers, pressing, menu } = useMessageMenu(() =>
-    messageMenuItems(event.text, onFork ? () => onFork(event.id) : undefined),
-  );
+  const { handlers, pressing, menu } = useMessageMenu(() => messageMenuItems(event.text));
   return (
     <div
       className="chat-turn chat-turn-assistant"
@@ -547,35 +532,6 @@ function AssistantTurn({
       <div className="chat-msg">
         <AssistantText text={event.text} onOpenImage={onOpenImage} hl={hl} />
       </div>
-      {/* Pointer devices only — on touch this lives in the long-press menu
-          (ChatMessageMenu; hidden by ChatFork.css under hover: none). */}
-      {onFork ? (
-        <button
-          type="button"
-          className="chat-fork-here"
-          title="Fork from here — a new chat with the conversation up to the end of this turn"
-          aria-label="Fork from here"
-          onClick={() => onFork(event.id)}
-        >
-          <svg
-            width="12"
-            height="12"
-            viewBox="0 0 24 24"
-            aria-hidden="true"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <circle cx="12" cy="19" r="2.4" />
-            <circle cx="6" cy="5" r="2.4" />
-            <circle cx="18" cy="5" r="2.4" />
-            <path d="M6 7.4v1.6a4 4 0 0 0 4 4h4a4 4 0 0 0 4-4V7.4M12 13v3.6" />
-          </svg>
-          <span>Fork from here</span>
-        </button>
-      ) : null}
       {menu}
     </div>
   );

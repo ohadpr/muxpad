@@ -1,6 +1,12 @@
 import type { ChatAction } from '@muxpad/shared';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
+import {
+  type BackgroundCommandRow,
+  commandLabel,
+  commandStateLabel,
+  plainOutput,
+} from '../lib/background-commands';
 import type { MentionChat } from '../lib/chat-mention';
 import { spawnLabel, spawnState, spawnStateLabel } from '../lib/chat-mention';
 import { isOutsideDismiss } from '../lib/dismiss-outside';
@@ -9,10 +15,10 @@ import { shortAge } from '../lib/short-age';
 import {
   type SubChat,
   artifactsOf,
-  subChatGroups,
   subChatIsOpen,
   subChatLiveWord,
   subChatsOf,
+  workGroups,
 } from '../lib/sub-chats';
 import { useArmed } from '../lib/use-armed';
 import { ChatChip } from './ChatChip';
@@ -69,6 +75,22 @@ export interface ChatDrawerProps {
   renderChat: (chat: { paneId: string; tabId: string }) => React.ReactNode;
   /** Go to a sub-chat as a full page, for when the drawer is too small. */
   onNavigate?: ((chat: MentionChat) => void) | undefined;
+  /** This chat's background commands — see lib/background-commands. */
+  commands?: readonly BackgroundCommandRow[];
+  /** The last output tail read for each task id. */
+  outputs?: Readonly<Record<string, TaskOutput>>;
+  /** Ask the agent for a command's output tail (answers into `outputs`). */
+  onReadOutput?: (taskId: string) => void;
+}
+
+/** One `task-output` answer: the END of what a command printed. */
+export interface TaskOutput {
+  output?: string;
+  totalBytes?: number;
+  truncated?: boolean;
+  error?: string;
+  /** When this answer arrived. */
+  at: number;
 }
 
 export function ChatDrawer({
@@ -82,11 +104,20 @@ export function ChatDrawer({
   onClose,
   renderChat,
   onNavigate,
+  commands = [],
+  outputs = {},
+  onReadOutput,
 }: ChatDrawerProps) {
   const subs = useMemo(() => subChatsOf(corpus, tabId), [corpus, tabId]);
   const artifacts = useMemo(() => artifactsOf(actions), [actions]);
   const open = openPaneId ? subs.find((s) => s.paneId === openPaneId) : undefined;
-  const running = subs.filter(subChatIsOpen).length;
+  // A command opens IN the drawer the way a sub-chat does. Local: unlike a
+  // sub-chat, nothing outside the panel ever asks to open one.
+  const [openCmdKey, setOpenCmdKey] = useState<string | null>(null);
+  const openCmd = !open && openCmdKey ? commands.find((c) => c.key === openCmdKey) : undefined;
+  const runningCommands = commands.filter((c) => c.state === 'running').length;
+  // The tab counts RUNNING work, and a background command is running work.
+  const running = subs.filter(subChatIsOpen).length + runningCommands;
   const panel = useRef<HTMLElement>(null);
 
   /**
@@ -124,11 +155,11 @@ export function ChatDrawer({
             showing a sub-chat has two different exits — back to the list, and
             shut the whole thing — and collapsing them meant glancing at two
             workers took four clicks. */}
-        {open ? (
+        {open || openCmd ? (
           <button
             type="button"
             className="chat-drawer__back"
-            onClick={() => onOpenChat(null)}
+            onClick={() => (open ? onOpenChat(null) : setOpenCmdKey(null))}
             aria-label="Back to the list"
           >
             ‹
@@ -137,6 +168,10 @@ export function ChatDrawer({
         {open ? (
           <span className="chat-drawer__title" dir="auto">
             {spawnLabel(open.chat)}
+          </span>
+        ) : openCmd ? (
+          <span className="chat-drawer__title" dir="auto">
+            {commandLabel(openCmd)}
           </span>
         ) : (
           <div className="chat-drawer__tabs" role="tablist">
@@ -194,8 +229,19 @@ export function ChatDrawer({
           <div className="chat-drawer__chat">
             {renderChat({ paneId: open.paneId, tabId: open.chat.tabId })}
           </div>
+        ) : openCmd ? (
+          <CommandDetail
+            row={openCmd}
+            output={openCmd.taskId ? outputs[openCmd.taskId] : undefined}
+            onRead={onReadOutput}
+          />
         ) : tab === 'subchats' ? (
-          <SubChatList subs={subs} onOpen={onOpenChat} />
+          <SubChatList
+            subs={subs}
+            onOpen={onOpenChat}
+            commands={commands}
+            onOpenCommand={(c) => setOpenCmdKey(c.key)}
+          />
         ) : (
           <ArtifactList artifacts={artifacts} />
         )}
@@ -226,13 +272,18 @@ export function ChatDrawer({
 function SubChatList({
   subs,
   onOpen,
+  commands = [],
+  onOpenCommand,
   now = Date.now(),
 }: {
   subs: SubChat[];
   onOpen: (s: SubChat) => void;
+  /** Background commands, drawn as rows in the SAME blocks — see workGroups. */
+  commands?: readonly BackgroundCommandRow[];
+  onOpenCommand?: (c: BackgroundCommandRow) => void;
   now?: number;
 }) {
-  if (subs.length === 0)
+  if (subs.length === 0 && commands.length === 0)
     return (
       <p className="chat-drawer__empty">
         Nothing yet. Work this chat hands to another agent shows up here — while it runs, and after
@@ -241,23 +292,32 @@ function SubChatList({
     );
   return (
     <>
-      {subChatGroups(subs, now).map((g) => (
+      {workGroups(subs, commands, now).map((g) => (
         <section className="chat-drawer__block" key={g.key} data-block={g.key} data-heat={g.heat}>
           <h3 className="chat-drawer__group">
             <span className="chat-drawer__group-label">{g.label}</span>
             {/* A PILL, not a bare number: "YESTERDAY 10" in a slab face reads
                 as "|0". A count needs to look like a count. */}
-            <span className="chat-drawer__group-count">{g.subs.length}</span>
+            <span className="chat-drawer__group-count">{g.items.length}</span>
             {/* The rule carries the block's tint across the panel, which is
                 what gives the list its horizon lines. */}
             <span className="chat-drawer__group-rule" aria-hidden="true" />
           </h3>
           <ul className="chat-drawer__list">
-            {g.subs.map((s) => {
+            {g.items.map((item) => {
+              if (item.kind === 'command')
+                return (
+                  <CommandRow
+                    key={item.key}
+                    cmd={item.cmd}
+                    onOpen={() => onOpenCommand?.(item.cmd)}
+                  />
+                );
+              const s = item.sub;
               const state = spawnState(s.chat);
               const liveWord = subChatLiveWord(s);
               return (
-                <li key={s.chat.tabId}>
+                <li key={item.key}>
                   <button
                     type="button"
                     className="chat-drawer__row"
@@ -357,6 +417,207 @@ function SubChatList({
         </section>
       ))}
     </>
+  );
+}
+
+/**
+ * ── A BACKGROUND COMMAND IS A ROW LIKE ANY OTHER ─────────────────────────
+ *
+ * "I only want to see sub-chats as primitives." A Bash call the main model
+ * left running is work this chat set in motion, so it sits in the same
+ * blocks, is counted the same way and opens the same way.
+ *
+ * MARKED FOR WHAT IT IS, quietly: a prompt glyph instead of the branch, and a
+ * small `bash` tag. It has no transcript, no model and no report — what it has
+ * is a command, a state and output, and opening it shows exactly those.
+ */
+function commandRowState(r: BackgroundCommandRow): string {
+  if (r.state === 'running') return 'working';
+  if (r.state === 'gone') return 'done';
+  const code = r.summary ? /exit code (\d+)/.exec(r.summary)?.[1] : undefined;
+  if (r.status === 'failed' || (code !== undefined && code !== '0')) return 'failed';
+  if (r.status === 'completed') return 'delivered';
+  return 'done';
+}
+
+function CommandRow({ cmd, onOpen }: { cmd: BackgroundCommandRow; onOpen: () => void }) {
+  const state = commandRowState(cmd);
+  return (
+    <li>
+      <button
+        type="button"
+        className="chat-drawer__row"
+        data-state={state}
+        data-kind="command"
+        data-testid="drawer-command"
+        onClick={onOpen}
+        title={`A shell command the main agent left running in the background${
+          cmd.command ? `:\n${cmd.command}` : ''
+        }`}
+      >
+        <span className="chat-drawer__mark" aria-hidden="true">
+          <SvgPrompt />
+        </span>
+        <span className="chat-drawer__row-text">
+          <span className="chat-drawer__row-name" dir="auto">
+            {commandLabel(cmd)}
+          </span>
+          <span className="chat-drawer__kind">bash</span>
+          <span className="chat-drawer__row-live" data-state={state}>
+            {state === 'working' ? (
+              <span className="chat-drawer__spin" aria-hidden="true">
+                <RosterSpinner />
+              </span>
+            ) : null}
+            {commandStateLabel(cmd)}
+          </span>
+        </span>
+      </button>
+    </li>
+  );
+}
+
+/** How often an open, RUNNING command's output is re-read. The read is a
+ *  local control request to the SDK — no model turn — and stops the moment
+ *  the row is closed or the command ends. */
+const OUTPUT_POLL_MS = 2_000;
+/** How long to wait for any answer before saying the runner cannot read
+ *  output. A request/response timeout — not a membership decay: it decides
+ *  only what this panel SAYS, never whether the command is running. */
+const OUTPUT_NO_ANSWER_MS = 6_000;
+
+function CommandDetail({
+  row,
+  output,
+  onRead,
+}: {
+  row: BackgroundCommandRow;
+  output: TaskOutput | undefined;
+  onRead: ((taskId: string) => void) | undefined;
+}) {
+  const { taskId, state } = row;
+  const [askedAt, setAskedAt] = useState<number | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  const pre = useRef<HTMLPreElement>(null);
+  const pinned = useRef(true);
+
+  // Read on open; re-read while it runs; read ONCE more when it stops —
+  // `state` is a dependency so the running→ended edge triggers that last read.
+  useEffect(() => {
+    if (!taskId || !onRead) return;
+    onRead(taskId);
+    setAskedAt(Date.now());
+    if (state !== 'running') return;
+    const t = setInterval(() => onRead(taskId), OUTPUT_POLL_MS);
+    return () => clearInterval(t);
+  }, [taskId, state, onRead]);
+
+  // Only to let the "no answer" note appear; stops once anything arrives.
+  useEffect(() => {
+    if (output || askedAt === null) return;
+    const t = setTimeout(() => setNow(Date.now()), OUTPUT_NO_ANSWER_MS + 50);
+    return () => clearTimeout(t);
+  }, [output, askedAt]);
+
+  // Follow the tail like a terminal does — unless the reader scrolled up.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-run on new output text
+  useEffect(() => {
+    const el = pre.current;
+    if (el && pinned.current) el.scrollTop = el.scrollHeight;
+  }, [output?.output]);
+
+  const text = output?.output !== undefined ? plainOutput(output.output) : null;
+  const silent = !output && askedAt !== null && now - askedAt > OUTPUT_NO_ANSWER_MS;
+  const kb = (n: number) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB`);
+
+  return (
+    <div className="chat-drawer__cmd" data-testid="drawer-command-detail">
+      <div className="chat-drawer__cmd-meta">
+        <span className="chat-drawer__row-live" data-state={commandRowState(row)}>
+          {state === 'running' ? (
+            <span className="chat-drawer__spin" aria-hidden="true">
+              <RosterSpinner />
+            </span>
+          ) : null}
+          {commandStateLabel(row)}
+        </span>
+        {row.startedAt ? (
+          <span className="chat-drawer__row-sub">
+            started {shortAge(Date.now() - row.startedAt)} ago
+          </span>
+        ) : null}
+        {taskId ? <code className="chat-drawer__cmd-id">{taskId}</code> : null}
+      </div>
+      {row.command ? (
+        <pre className="chat-drawer__cmd-text" dir="ltr">
+          <span aria-hidden="true">$ </span>
+          {row.command}
+        </pre>
+      ) : (
+        <p className="chat-drawer__empty">
+          Its launching command is not in the part of this chat that has loaded.
+        </p>
+      )}
+      {row.summary ? <p className="chat-drawer__cmd-summary">{row.summary}</p> : null}
+      <div className="chat-drawer__cmd-out-head">
+        <span>Output</span>
+        {output?.totalBytes !== undefined && output.totalBytes > 0 ? (
+          <span className="chat-drawer__row-sub">
+            {output.truncated ? `last 8 KB of ${kb(output.totalBytes)}` : kb(output.totalBytes)}
+            {state === 'running' ? ' · live' : ''}
+          </span>
+        ) : null}
+      </div>
+      {!taskId ? (
+        <p className="chat-drawer__empty">
+          No task id was reported for this one, so its output cannot be read.
+        </p>
+      ) : output?.error ? (
+        <p className="chat-drawer__empty">Can’t read its output: {output.error}</p>
+      ) : silent ? (
+        <p className="chat-drawer__empty">
+          No answer from the agent. A runner started before this build cannot read command output;
+          it will once the chat’s agent is restarted.
+        </p>
+      ) : text === null ? (
+        <p className="chat-drawer__empty">Reading…</p>
+      ) : text === '' ? (
+        <p className="chat-drawer__empty">
+          {state === 'running'
+            ? 'Nothing printed yet.'
+            : 'It printed nothing (or its output file is gone).'}
+        </p>
+      ) : (
+        <pre
+          className="chat-drawer__cmd-out"
+          ref={pre}
+          dir="ltr"
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+          }}
+        >
+          {text}
+        </pre>
+      )}
+    </div>
+  );
+}
+
+/** A shell prompt: the mark for "a process", beside the sub-chats' branch. */
+function SvgPrompt() {
+  return (
+    // biome-ignore lint/a11y/noSvgWithoutTitle: decorative — the wrapper is aria-hidden
+    <svg viewBox="0 0 16 16" width="11" height="11" fill="none">
+      <path
+        d="M3.5 4.5 7 8l-3.5 3.5"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path d="M8.5 11.5h4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+    </svg>
   );
 }
 

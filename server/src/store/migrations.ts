@@ -2070,7 +2070,7 @@ const MIGRATIONS: Migration[] = [
      * autopilot task is an INFERENCE about what the owner wanted, written by
      * the gate when a chat tried to yield.
      *
-     * Observed in the Kalshi chat: the gate opened a reconciliation task, the
+     * Observed in the Watchlist chat: the gate opened a reconciliation task, the
      * agent did it, then the owner said something else entirely — a standing
      * rule about liquidating positions — and the chat answered that. The old
      * reconciliation task was handed back on the very next turn, dragging the
@@ -2110,6 +2110,71 @@ const MIGRATIONS: Migration[] = [
         CREATE INDEX IF NOT EXISTS attachments_pane_id ON attachments(pane_id);
       `);
     },
+  },
+  {
+    version: 64,
+    /**
+     * CARDS PAGE ORDER — `tab_cards.position`, the owner's own arrangement.
+     *
+     * The page used to order itself: newest-written first, overdue on top.
+     * That is a fine default and a bad permanent answer, because "newest
+     * written" is decided by whichever cron fired last — a quota card that
+     * refreshes hourly climbs over a portfolio card you read every morning,
+     * every hour. Asked for in so many words: "allow reordering cards in cards
+     * view and maintaining their order".
+     *
+     * NULLABLE, and null means "never placed". A card nobody has dragged yet
+     * has no opinion to preserve, so the page puts it ABOVE the placed ones,
+     * newest first — a card an agent just made is the one you have not seen,
+     * and appending it under twelve you have arranged is how it would go
+     * unnoticed. REAL rather than INTEGER so a later "drop between" can take
+     * a midpoint without renumbering the set; today every write renumbers.
+     *
+     * ONE ORDER FOR THE PAGE, not per chat. The page interleaves every chat's
+     * cards, and a per-tab position could not say "the backup card goes
+     * between two of the market chat's".
+     */
+    apply: (db) => {
+      const cols = db.prepare('PRAGMA table_info(tab_cards)').all() as { name: string }[];
+      if (!cols.some((c) => c.name === 'position')) {
+        db.exec('ALTER TABLE tab_cards ADD COLUMN position REAL');
+      }
+    },
+  },
+  {
+    version: 65,
+    /**
+     * THE CARDS FOR THINGS NOBODY ASKED TO SEE, swept out of the log.
+     *
+     * A card used to be written for every brokered action, reads included: the
+     * log holds rows titled "Searched your mail for …", "Read one email", and —
+     * where the title table had no entry at all — the bare action id,
+     * `slack.thread`. The rule is now that a card is for something that landed
+     * in front of a person, or an email prepared for one, because everything
+     * else is already a collapsed tool-call row: "I don't want cards for things
+     * I don't care about… a card is to show/celebrate something."
+     *
+     * New rows stopped at the producer (slack-actions.ts TITLES). This removes
+     * the ones already written, because the alternative is a rule that applies
+     * only to chats started after today.
+     *
+     * NAMED EXPLICITLY, AND ONLY WITHIN THE TWO CONNECTORS IT KNOWS. A
+     * `kind NOT IN (kept)` sweep would also take `publish.*` — the most common
+     * card there is — and any integration added after this migration was
+     * written, which is the kind of delete that cannot be undone.
+     */
+    sql: `
+      DELETE FROM chat_actions
+       WHERE (kind LIKE 'slack.%' OR kind LIKE 'msgvault.%')
+         AND kind NOT IN (
+           'slack.post',
+           'slack.edit',
+           'slack.unpost',
+           'slack.upload',
+           'msgvault.draft-reply',
+           'msgvault.draft-compose'
+         );
+    `,
   },
 ];
 

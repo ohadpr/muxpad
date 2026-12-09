@@ -42,11 +42,14 @@ import { LOCAL_NODE_ID } from '../store/NodeStore.js';
 
 /** One allowed shape: a method, a path pattern, and what each capture is. */
 interface Allowed {
-  method: 'GET' | 'PUT' | 'POST' | 'DELETE';
+  // PATCH joined the set for `muxpad cron pause|resume`, which is the only
+  // PATCH a host may make and is narrowed to `{enabled}` by its own rebuild.
+  // `dispatch` passes the method through verbatim, so nothing else changed.
+  method: 'GET' | 'PUT' | 'POST' | 'PATCH' | 'DELETE';
   /** Captures are named by what they must be, which is what gets checked. */
   pattern: RegExp;
   /** `tab` / `pane` must be owned by the calling host; `name` is just a label. */
-  parts: Array<'tab' | 'pane' | 'name'>;
+  parts: Array<'tab' | 'pane' | 'name' | 'cron'>;
   /** Rebuild the path from validated captures. */
   rebuild: (c: string[]) => string;
   /**
@@ -124,6 +127,133 @@ const callerQuery = (query: string | null, ctx: BodyContext): string | null => {
   return `pane=${encodeURIComponent(pane)}&key=${encodeURIComponent(key)}`;
 };
 
+/**
+ * `?pane=…&key=…` PLUS the named parameters a particular read needs.
+ *
+ * The caller rebuild above carries two values and drops everything else,
+ * which is right for `channels` (it takes nothing) and wrong for every other
+ * read: `slack read` needs its channel, `users` a name, `thread` a ts. With
+ * their parameters dropped they could not have worked even if they had been
+ * listed — and they were not listed, so a chat on the VM got a flat 404 from
+ * the relay: "muxpad's Slack connection can only list channels and post. It
+ * can't look up people or read messages."
+ *
+ * Each name is still declared here, checked, and rebuilt in a fixed order.
+ * Nothing travels that this list does not name.
+ */
+const callerQueryWith =
+  (names: readonly string[]) =>
+  (query: string | null, ctx: BodyContext): string | null => {
+    const caller = callerQuery(query, ctx);
+    if (!caller) return null;
+    const p = new URLSearchParams(query ?? '');
+    const extra: string[] = [];
+    for (const n of names) {
+      const v = p.get(n);
+      if (v === null) continue;
+      // One line of printable text. A Slack ref, a ts, a limit or a search
+      // phrase all fit; a newline or a 10KB blob is not one of those.
+      // A code-point test, not a regex: biome refuses control characters in
+      // a character class, and the question here is exactly about them.
+      if (v.length > 300 || [...v].some((c) => c.charCodeAt(0) < 0x20)) return null;
+      extra.push(`${n}=${encodeURIComponent(v)}`);
+    }
+    return extra.length ? `${caller}&${extra.join('&')}` : caller;
+  };
+
+/**
+ * A Slack WRITE body, rebuilt field by field.
+ *
+ * These carry the caller in the BODY rather than the query (routes/slack.ts
+ * parses `pane`/`key` from the JSON), so the caller check that `callerQuery`
+ * does for the reads has to happen here — same rule, same reason: the pane
+ * must be one of THIS host's, or a VM could act as a chat on the mac.
+ *
+ * Everything else is named explicitly. `text` is the message a person will
+ * read, so it is length-capped and otherwise untouched; the rest are Slack
+ * refs and timestamps.
+ */
+const slackWriteBody =
+  (names: readonly string[]) =>
+  (raw: string | undefined, ctx: BodyContext): string | null => {
+    let v: Record<string, unknown>;
+    try {
+      v = JSON.parse(raw ?? '{}') as Record<string, unknown>;
+    } catch {
+      return null;
+    }
+    const pane = v.pane;
+    const key = v.key;
+    if (typeof pane !== 'string' || !ID.test(pane) || !ctx.paneIsOurs(pane)) return null;
+    if (typeof key !== 'string' || !/^[A-Za-z0-9_.:-]{1,256}$/.test(key)) return null;
+    const out: Record<string, unknown> = { pane, key };
+    for (const n of names) {
+      const value = v[n];
+      if (value === undefined) continue;
+      if (typeof value !== 'string' || !value) return null;
+      // A Slack message can be long; anything beyond this is not a message.
+      if (value.length > (n === 'text' ? 12_000 : 300)) return null;
+      out[n] = value;
+    }
+    return JSON.stringify(out);
+  };
+
+/**
+ * `slack.upload` carries FILE BYTES, so it cannot use {@link slackWriteBody}:
+ * that caps every field but `text` at 300 characters, and base64 of even a
+ * small screenshot is hundreds of kilobytes. A separate rule rather than a
+ * looser shared one — the cap is what stops this shape being a way to push an
+ * arbitrary megabyte payload at the Mac, and widening it for everything to
+ * admit one field would have given that up for `ref` and `filename` too.
+ *
+ * The ceiling is the ROUTE'S OWN (`content: z.string().max(13981016)`), so the
+ * relay refuses what the route would refuse rather than forwarding a body that
+ * is going to 400 at the far end.
+ */
+const slackUploadBody = (raw: string | undefined, ctx: BodyContext): string | null => {
+  let v: Record<string, unknown>;
+  try {
+    v = JSON.parse(raw ?? '{}') as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  const pane = v.pane;
+  const key = v.key;
+  if (typeof pane !== 'string' || !ID.test(pane) || !ctx.paneIsOurs(pane)) return null;
+  if (typeof key !== 'string' || !/^[A-Za-z0-9_.:-]{1,256}$/.test(key)) return null;
+  const str = (x: unknown, max: number): string | null =>
+    typeof x === 'string' && x.length > 0 && x.length <= max ? x : null;
+  const ref = str(v.ref, 300);
+  const filename = str(v.filename, 200);
+  // Base64 and nothing else. The route hands this straight to the broker,
+  // which decodes it: a charset test here means a body that is not base64
+  // never travels at all.
+  const content =
+    typeof v.content === 'string' &&
+    v.content.length > 0 &&
+    v.content.length <= 13_981_016 &&
+    /^[A-Za-z0-9+/]+={0,2}$/.test(v.content)
+      ? v.content
+      : null;
+  if (!ref || !filename || !content) return null;
+  const out: Record<string, unknown> = { pane, key, ref, filename, content };
+  // AN EMPTY CAPTION IS A CAPTION. The CLI sends `text: ""` whenever `--text`
+  // is omitted, and both the route and the broker accept it — but `str()`
+  // requires a non-empty string, so every captionless upload from a host was
+  // refused here and answered 404. That is the common case: `muxpad slack
+  // upload #room shot.png`.
+  if (typeof v.text === 'string') {
+    if (v.text.length > 35_000) return null;
+    out.text = v.text;
+  } else if (v.text !== undefined) return null;
+  if (v.thread_ts !== undefined) {
+    const ts = str(v.thread_ts, 300);
+    if (!ts) return null;
+    out.thread_ts = ts;
+  }
+  return JSON.stringify(out);
+};
+
 const ALLOWED: Allowed[] = [
   // ── which install am I talking to ───────────────────────────────────────
   //
@@ -160,6 +290,120 @@ const ALLOWED: Allowed[] = [
   // an approval it asked for. Every one of them still goes through the
   // broker and the host policy, and the pane in the query must be its own.
   // On a TEAM host they simply 404 — the personal routes are not mounted.
+  // ── THE TWO WRITES THAT MAKE SLACK USABLE AT ALL ────────────────────
+  //
+  // "READS AND THE APPROVAL POLL ONLY" was the right rule when the relay had
+  // no body rebuild to hand and six verbs would have been added untested in
+  // one go. It is the wrong rule as a permanent state: the policy puts Slack
+  // ON the VM, so a machine that can read every channel and send nothing is
+  // a machine that cannot use Slack. Reported from exactly there, after
+  // `muxpad slack post @dana` resolved the user and then died:
+  // `/api/slack/dm (HTTP 404)`.
+  //
+  // Only `post` and `dm` — the two the owner actually hit. `unpost`, `edit`,
+  // `react` and `upload` stay out until something needs them, for the reason
+  // the original comment gives.
+  //
+  // THE AUTHORISATION IS UNCHANGED AND IS NOT HERE. Every one of these still
+  // reaches the broker, still meets the connector policy, and still needs a
+  // passkey approval or a live grant. This gate only decides what may be
+  // CARRIED, and it carries a rebuilt body naming one field at a time.
+  {
+    method: 'POST',
+    pattern: /^\/api\/slack\/post$/,
+    parts: [],
+    rebuild: () => '/api/slack/post',
+    rebuildBody: slackWriteBody(['ref', 'text', 'thread_ts']),
+  },
+  {
+    method: 'POST',
+    pattern: /^\/api\/slack\/dm$/,
+    parts: [],
+    rebuild: () => '/api/slack/dm',
+    rebuildBody: slackWriteBody(['user']),
+  },
+  // ── AND THE FOUR THAT WERE STILL OUT ────────────────────────────────
+  //
+  // "`unpost`, `edit`, `react` and `upload` stay out until something needs
+  // them" — something did. Asked to send an image to a test channel, a VM
+  // chat ran `muxpad slack upload` twice and got
+  // `curl: (56) Recv failure: Connection reset by peer`, read the channel
+  // after each attempt to check, and concluded the upload route was broken.
+  // It was not: the route was simply not carried, and a shape this gate does
+  // not name never reaches the Mac at all.
+  //
+  // All four now, rather than one more at a time. The original caution was
+  // about adding six untested bodies in one go; each of these has a body rule
+  // naming one field at a time and a test for what it refuses.
+  {
+    method: 'POST',
+    pattern: /^\/api\/slack\/upload$/,
+    parts: [],
+    rebuild: () => '/api/slack/upload',
+    // Its own rule: see slackUploadBody. The shared one caps at 300 bytes.
+    rebuildBody: slackUploadBody,
+  },
+  {
+    method: 'POST',
+    pattern: /^\/api\/slack\/react$/,
+    parts: [],
+    rebuild: () => '/api/slack/react',
+    rebuildBody: slackWriteBody(['ref', 'ts', 'name', 'operation']),
+  },
+  {
+    method: 'POST',
+    pattern: /^\/api\/slack\/edit$/,
+    parts: [],
+    rebuild: () => '/api/slack/edit',
+    rebuildBody: slackWriteBody(['ref', 'ts', 'text']),
+  },
+  {
+    // `channel`, not `ref` — this one route names it that way, and a rebuild
+    // that guessed `ref` would forward a body with the field missing.
+    method: 'POST',
+    pattern: /^\/api\/slack\/unpost$/,
+    parts: [],
+    rebuild: () => '/api/slack/unpost',
+    rebuildBody: slackWriteBody(['channel', 'ts']),
+  },
+  // ── THE REST OF THE READS ───────────────────────────────────────────
+  //
+  // `channels` alone was never enough to use Slack from the machine Slack is
+  // scoped to: finding a person needs `users`, and reading a channel needs
+  // `read`. Without them a VM chat could list rooms and post into them, and
+  // nothing else — which is how an agent ended up asking its owner to paste
+  // a colleague's member ID by hand.
+  //
+  // Still READS ONLY. A write has a body to rebuild and is a separate
+  // decision; that rule is unchanged.
+  {
+    method: 'GET',
+    pattern: /^\/api\/slack\/read$/,
+    parts: [],
+    rebuild: () => '/api/slack/read',
+    rebuildQuery: callerQueryWith(['ref', 'limit', 'oldest']),
+  },
+  {
+    method: 'GET',
+    pattern: /^\/api\/slack\/users$/,
+    parts: [],
+    rebuild: () => '/api/slack/users',
+    rebuildQuery: callerQueryWith(['name']),
+  },
+  {
+    method: 'GET',
+    pattern: /^\/api\/slack\/search$/,
+    parts: [],
+    rebuild: () => '/api/slack/search',
+    rebuildQuery: callerQueryWith(['q', 'limit']),
+  },
+  {
+    method: 'GET',
+    pattern: /^\/api\/slack\/thread$/,
+    parts: [],
+    rebuild: () => '/api/slack/thread',
+    rebuildQuery: callerQueryWith(['ref', 'ts', 'limit', 'cursor']),
+  },
   {
     method: 'GET',
     pattern: /^\/api\/slack\/channels$/,
@@ -227,6 +471,38 @@ const ALLOWED: Allowed[] = [
     pattern: /^\/api\/agent-sessions\/([^/]+)\/send$/,
     parts: ['pane'],
     rebuild: ([p]) => `/api/agent-sessions/${p}/send`,
+    /**
+     * ── `from_pane` IS PROVENANCE, SO IT IS CHECKED LIKE ONE ──────────────
+     *
+     * This shape had no rebuild at all: the target pane was checked by
+     * `parts`, and the BODY travelled whole. `from_pane` says who is sending,
+     * the route records it in `inbound_messages`, and `directingOrigin` reads
+     * that to decide whose privilege a chat is acting under — so a host could
+     * name a LOCAL pane and launder itself into local privilege. Reported by
+     * an adversarial review with a reproduction: one forged send flipped
+     * `mayPaneUse('slack', vmPane)` from refused to allowed.
+     *
+     * A host may say a message came from one of ITS OWN panes, which is the
+     * true case (one VM chat messaging another). It may not say it came from
+     * this machine's.
+     */
+    rebuildBody: (raw, ctx) => {
+      let v: Record<string, unknown>;
+      try {
+        v = JSON.parse(raw ?? '{}') as Record<string, unknown>;
+      } catch {
+        return null;
+      }
+      const text = v.text;
+      if (typeof text !== 'string' || !text || text.length > 100_000) return null;
+      const out: Record<string, unknown> = { text };
+      if (v.from_pane !== undefined) {
+        const from = v.from_pane;
+        if (typeof from !== 'string' || !ID.test(from) || !ctx.paneIsOurs(from)) return null;
+        out.from_pane = from;
+      }
+      return JSON.stringify(out);
+    },
   },
   // ── muxpad agent new ────────────────────────────────────────────────────
   //
@@ -292,6 +568,159 @@ const ALLOWED: Allowed[] = [
       if (v.reuse_named === true) out.reuse_named = true;
       if (v.force === true) out.force = true;
       return JSON.stringify(out);
+    },
+  },
+  // ── muxpad cron ─────────────────────────────────────────────────────────
+  //
+  // "Make sure that chats on the VM can use cron, because that is very
+  // limiting right now." They could not: `/api/crons` had no shape here, so
+  // every `muxpad cron` from a VM chat died the same way Slack did — a flat
+  // 404 from a route that exists and was simply not carried.
+  //
+  // ── WHAT A HOST MAY SCHEDULE, AND WHAT IT MAY NOT ───────────────────────
+  //
+  // A cron is a PROMPT THAT RUNS LATER, unattended, on a machine. So the gate
+  // is ownership of the thing it fires into:
+  //
+  //  · `target_kind: 'pane'` ONLY, with `target_pane` a pane of this host's.
+  //    A chat scheduling itself is the case asked for and the one that can be
+  //    checked exactly.
+  //  · `new-tab` is REFUSED. The fired tab's machine is decided by the
+  //    workspace, not by the asker, so a VM cron would quietly spawn a pane on
+  //    the Mac at 7am with a prompt nobody re-read. That is a different
+  //    decision with a different gate, and it is not this one.
+  //  · `result_tab` is dropped rather than forwarded: it names where the
+  //    ANSWER goes, and a host naming a chat it does not own would post into
+  //    it. A host's cron reports into the pane it ran in.
+  //
+  // The LIST is filtered to this host's own crons on the way back. Without
+  // that, `muxpad cron list` on the VM would read every prompt the owner has
+  // scheduled on the Mac — the prompts are the content, and that is a leak in
+  // the direction that matters.
+  {
+    method: 'POST',
+    pattern: /^\/api\/crons$/,
+    parts: [],
+    rebuild: () => '/api/crons',
+    rebuildBody: (raw, ctx) => {
+      let v: Record<string, unknown>;
+      try {
+        v = JSON.parse(raw ?? '{}') as Record<string, unknown>;
+      } catch {
+        return null;
+      }
+      const pane = v.target_pane;
+      if (v.target_kind !== 'pane') return null;
+      if (typeof pane !== 'string' || !ID.test(pane) || !ctx.paneIsOurs(pane)) return null;
+      const str = (x: unknown, re: RegExp): string | undefined =>
+        typeof x === 'string' && re.test(x) ? x : undefined;
+      const out: Record<string, unknown> = { target_kind: 'pane', target_pane: pane };
+      const name = str(v.name, /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/);
+      const schedule =
+        typeof v.schedule === 'string' && v.schedule.length <= 200 ? v.schedule : undefined;
+      const prompt =
+        typeof v.prompt === 'string' && v.prompt.length > 0 && v.prompt.length <= 8000
+          ? v.prompt
+          : undefined;
+      if (!name || !schedule || !prompt) return null;
+      out.name = name;
+      out.schedule = schedule;
+      out.prompt = prompt;
+      // IANA zone names only — it is handed to a date library, not a shell.
+      const tz = str(v.tz, /^[A-Za-z][A-Za-z0-9_+\-/]{0,63}$/);
+      if (tz) out.tz = tz;
+      for (const [key, allowed] of [
+        ['catchup', ['once', 'skip', 'all']],
+        ['overlap', ['skip', 'queue']],
+        ['on_context', ['fire', 'compact-first', 'rotate', 'skip']],
+      ] as const)
+        if (typeof v[key] === 'string' && (allowed as readonly string[]).includes(v[key] as string))
+          out[key] = v[key];
+      if (
+        typeof v.quiet_mins === 'number' &&
+        Number.isInteger(v.quiet_mins) &&
+        v.quiet_mins >= 0 &&
+        v.quiet_mins <= 1440
+      )
+        out.quiet_mins = v.quiet_mins;
+      if (typeof v.once === 'boolean') out.once = v.once;
+      return JSON.stringify(out);
+    },
+  },
+  {
+    method: 'GET',
+    pattern: /^\/api\/crons$/,
+    parts: [],
+    rebuild: () => '/api/crons',
+    /**
+     * FAILS CLOSED, and that is the whole point of writing it this way.
+     *
+     * The first version looked for `{crons: [...]}` and returned the body
+     * UNCHANGED when it did not find it. The route answers with a bare array
+     * (`c.json(s.list())`), so the filter matched nothing and forwarded every
+     * cron the owner has — caught by running `muxpad cron list` on the VM and
+     * reading the Mac's own jobs back.
+     *
+     * A filter that does not understand a body must not hand that body on. An
+     * unexpected shape now yields an empty list: the cost of being wrong is a
+     * host that sees nothing, instead of a host that sees everything.
+     */
+    filterResponse: (body, ctx) => {
+      const mine = (rows: unknown): unknown[] =>
+        Array.isArray(rows)
+          ? rows.filter(
+              (c) =>
+                !!c &&
+                typeof (c as { target_pane?: unknown }).target_pane === 'string' &&
+                ctx.paneIsOurs((c as { target_pane: string }).target_pane),
+            )
+          : [];
+      try {
+        const v = JSON.parse(body) as unknown;
+        if (Array.isArray(v)) return JSON.stringify(mine(v));
+        const wrapped = (v as { crons?: unknown })?.crons;
+        if (Array.isArray(wrapped))
+          return JSON.stringify({ ...(v as object), crons: mine(wrapped) });
+        return '[]';
+      } catch {
+        return '[]';
+      }
+    },
+  },
+  {
+    method: 'GET',
+    pattern: /^\/api\/crons\/([^/]+)$/,
+    parts: ['cron'],
+    rebuild: ([id]) => `/api/crons/${id}`,
+  },
+  {
+    method: 'POST',
+    pattern: /^\/api\/crons\/([^/]+)\/run$/,
+    parts: ['cron'],
+    rebuild: ([id]) => `/api/crons/${id}/run`,
+    rebuildBody: () => '{}',
+  },
+  {
+    method: 'DELETE',
+    pattern: /^\/api\/crons\/([^/]+)$/,
+    parts: ['cron'],
+    rebuild: ([id]) => `/api/crons/${id}`,
+  },
+  {
+    // Pause and resume, and nothing else: a PATCH that could rewrite the
+    // prompt or the target is a different decision from toggling a job you
+    // already own.
+    method: 'PATCH',
+    pattern: /^\/api\/crons\/([^/]+)$/,
+    parts: ['cron'],
+    rebuild: ([id]) => `/api/crons/${id}`,
+    rebuildBody: (raw) => {
+      try {
+        const v = JSON.parse(raw ?? '{}') as Record<string, unknown>;
+        return typeof v.enabled === 'boolean' ? JSON.stringify({ enabled: v.enabled }) : null;
+      } catch {
+        return null;
+      }
     },
   },
   // ── muxpad publish: the CLI's pre-flight ────────────────────────────────
@@ -360,7 +789,19 @@ const ALLOWED: Allowed[] = [
     filterResponse: (body, ctx) => {
       try {
         const v = JSON.parse(body) as { panes?: unknown };
-        if (!Array.isArray(v.panes)) return body;
+        // FAILS CLOSED. This returned the body UNCHANGED for a shape it did
+        // not recognise — the same default that, in the cron filter next
+        // door, handed a host every job on this machine. A filter that cannot
+        // read a response must not pass that response on, and "I did not
+        // expect this shape" is the moment to be most careful, not least.
+        // FAILS CLOSED, and carries NOTHING from the answer it could not
+        // read. The first attempt at this spread the unknown object and set
+        // `panes: []` on top — which keeps every other field, including the
+        // ones that made it worth failing closed about. Same body as the
+        // parse failure below: this function did not understand the answer,
+        // so it hands none of it on.
+        if (!Array.isArray(v.panes))
+          return JSON.stringify({ error: { code: 'not_found', message: 'not found' } });
         const mine = (v.panes as Array<{ id?: unknown }>).filter(
           (p) => typeof p.id === 'string' && ctx.paneIsOurs(p.id),
         );
@@ -459,7 +900,17 @@ export class HostApi {
       // A query the shape does not name is a refusal, not something to strip:
       // stripping would silently change the meaning of the call.
       if (!a.rebuildQuery && query !== null && query !== a.query) return NOT_FOUND;
-      const captures = m.slice(1).map((s) => decodeURIComponent(s));
+      // A MALFORMED ESCAPE IS A REFUSAL, NOT A CRASH. `decodeURIComponent`
+      // throws on `%E0%A4%A`, and the throw became a 500 — which is a
+      // distinguishable answer, and this gate's whole discipline is that
+      // every rejected shape gets the SAME 404 so a host learns nothing from
+      // being refused.
+      let captures: string[];
+      try {
+        captures = m.slice(1).map((s) => decodeURIComponent(s));
+      } catch {
+        return NOT_FOUND;
+      }
       if (!this.capturesOk(nodeId, a.parts, captures)) return NOT_FOUND;
       let out = body;
       if (a.rebuildBody) {
@@ -620,8 +1071,33 @@ export class HostApi {
       if (!ID.test(value)) return false;
       if (part === 'pane' && !this.paneIsOn(nodeId, value)) return false;
       if (part === 'tab' && !this.tabIsOn(nodeId, value)) return false;
+      if (part === 'cron' && !this.cronIsOn(nodeId, value)) return false;
     }
     return true;
+  }
+
+  /**
+   * A cron belongs to a host when the pane it FIRES INTO does.
+   *
+   * Addressed by id only, never by name: `muxpad cron pause pr-sweep` takes a
+   * name, and a name is a handle the owner chose — two machines can hold the
+   * same one, and a host that could name its way to a cron could name its way
+   * to somebody else's. The CLI resolves a name against the list it is allowed
+   * to see, which is already filtered to this host.
+   */
+  private cronIsOn(nodeId: string, cronId: string): boolean {
+    try {
+      const row = this.deps.db
+        .prepare('SELECT target_pane AS p FROM crons WHERE id = ?')
+        .get(cronId) as { p: string | null } | undefined;
+      // No row, or a cron that fires into a NEW TAB rather than a pane: not
+      // this host's. A new-tab cron has no pane to be owned by, and deciding
+      // which machine such a fire lands on is a separate question from this
+      // one — see the note on the create route below.
+      return !!row?.p && this.paneIsOn(nodeId, row.p);
+    } catch {
+      return false;
+    }
   }
 
   private paneIsOn(nodeId: string, paneId: string): boolean {

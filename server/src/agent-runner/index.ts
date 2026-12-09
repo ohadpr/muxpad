@@ -361,6 +361,15 @@ function connect(): void {
       if (next) b.setMode(next);
     } else if (frame.t === 'answer') {
       b.answer(frame.qid, frame.answers);
+    } else if (frame.t === 'task-output') {
+      if (typeof frame.taskId !== 'string' || !frame.taskId) return;
+      if (b.taskOutput) b.taskOutput(frame.taskId);
+      else
+        sendFrame({
+          t: 'task-output',
+          taskId: frame.taskId,
+          error: `the ${b.id} backend cannot read background command output`,
+        });
     } else if (frame.t === 'notify-result') {
       // Optional on the backend: only one that offers the `notify` tool can
       // have sent the frame this answers.

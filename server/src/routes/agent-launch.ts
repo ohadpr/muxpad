@@ -133,7 +133,7 @@ export function agentLaunchRoutes(deps: { db: Database.Database }): Hono {
   app.get('/options', (c) => {
     const catalog = readModelCatalog(deps.db);
     const models: Record<string, CatalogModel[]> = {};
-    for (const b of ['claude', 'codex', 'cursor', 'antigravity']) {
+    for (const b of ['claude', 'codex', 'codex-app', 'cursor', 'antigravity']) {
       const list = catalog[b];
       if (list && list.length > 0) models[b] = list;
     }
@@ -145,7 +145,13 @@ export function agentLaunchRoutes(deps: { db: Database.Database }): Hono {
     // readable file. It also went stale, which is how a newly released model
     // was present on disk and unpickable in the UI on release day.
     const codexLive = readCodexModels();
-    if (codexLive.length > 0) models.codex = codexLive;
+    // ONE catalog for both Codex backends. `codex-app` is the same binary and
+    // the same entitlements held open as a session, so a model it could not
+    // offer here would be a picker lying about the harness, not about Codex.
+    if (codexLive.length > 0) {
+      models.codex = codexLive;
+      models['codex-app'] = codexLive;
+    }
     const mayRead = sessionAccessFilter(deps.db, principalOf(c));
     return c.json({
       folders: recentFolders(deps.db, MAX_FOLDERS, mayRead),

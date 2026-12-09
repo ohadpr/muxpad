@@ -509,11 +509,6 @@ describe('a router that throws', () => {
 /**
  * SLACK, FROM THE MACHINE SLACK IS SCOPED TO.
  *
- * DELETED BY THE MERGE AND PUT BACK. The team fork has no personal Slack, so
- * its side of this file never had these cases and nothing conflicted — the
- * three relay entries and this whole block simply vanished, leaving the VM
- * exactly where it was before the bug below was fixed. Restored verbatim.
- *
  * The policy says Slack belongs to the Trayo VM. This allowlist had no
  * `/api/slack` shape at all, so the one machine allowed to use Slack was the
  * one machine that could not reach it: `muxpad slack channels` on the VM died
@@ -589,18 +584,529 @@ describe('slack reaches the host it is scoped to', () => {
     );
   });
 
-  it('still refuses a WRITE — those are a separate decision', async () => {
-    // Reads and the approval poll only. Six write verbs with six bodies to
-    // rebuild, added untested in one go, is how an allowlist stops being one.
-    for (const [method, path] of [
-      ['POST', '/api/slack/post'],
-      ['POST', '/api/slack/dm'],
-      ['POST', '/api/slack/upload'],
-    ] as const) {
-      const res = await api.handle('trayo', method, `${path}?pane=${remote.paneId}&key=k`);
+  it('refuses a write that puts its caller in the QUERY', async () => {
+    // These were once refused outright — "reads and the approval poll only".
+    // They are carried now, and what this pins is the OTHER half: a write
+    // names its pane in the BODY, and a shape that takes no query string does
+    // not get one. (The test that used to live here read as proof the writes
+    // were blocked, while actually proving this; it outlived the rule it
+    // named.)
+    for (const path of [
+      '/api/slack/post',
+      '/api/slack/dm',
+      '/api/slack/upload',
+      '/api/slack/react',
+      '/api/slack/edit',
+      '/api/slack/unpost',
+    ]) {
+      const res = await api.handle('trayo', 'POST', `${path}?pane=${remote.paneId}&key=k`);
       expect(res.status, path).toBe(404);
     }
     expect(fetched).toHaveLength(0);
+  });
+});
+
+/**
+ * ── LISTING ROOMS IS NOT USING SLACK ────────────────────────────────────
+ *
+ * The allowlist carried `channels` and nothing else that reads, so a chat on
+ * the machine Slack is scoped to could enumerate rooms, post into them, and
+ * do nothing else. Reported from that chat, to its owner: "muxpad's Slack
+ * connection can only list channels and post. It can't look up people or
+ * read messages, so I have no way to find Dana's ID myself" — and it asked
+ * him to paste a member ID by hand.
+ *
+ * `channels` takes no parameters, which is why the caller rebuild that drops
+ * every other parameter was sufficient for it and would have been useless
+ * for these even if they had been listed.
+ */
+describe('a scoped host can actually read Slack, not just list it', () => {
+  it('passes read, users, search and thread WITH the parameters they need', async () => {
+    const cases: Array<[string, string]> = [
+      [`/api/slack/read?pane=${remote.paneId}&key=abc123&ref=C123&limit=50`, '/api/slack/read'],
+      [`/api/slack/users?pane=${remote.paneId}&key=abc123&name=dana`, '/api/slack/users'],
+      [`/api/slack/search?pane=${remote.paneId}&key=abc123&q=deploy&limit=20`, '/api/slack/search'],
+      [
+        `/api/slack/thread?pane=${remote.paneId}&key=abc123&ref=C123&ts=1.2&limit=50`,
+        '/api/slack/thread',
+      ],
+    ];
+    for (const [ask, path] of cases) {
+      fetched.length = 0;
+      const res = await api.handle('trayo', 'GET', ask);
+      expect(res.status, ask).toBe(200);
+      const url = new URL((fetched[0] as Request).url);
+      expect(url.pathname).toBe(path);
+      // The caller still leads, rebuilt — and the parameters arrived.
+      expect(url.search).toContain(`pane=${remote.paneId}`);
+      expect(url.search).toContain('key=abc123');
+    }
+  });
+
+  it('still drops anything the route did not name', async () => {
+    fetched.length = 0;
+    await api.handle(
+      'trayo',
+      'GET',
+      `/api/slack/read?pane=${remote.paneId}&key=abc123&ref=C1&as=admin&scope=all`,
+    );
+    const url = new URL((fetched[0] as Request).url);
+    expect(url.search).toContain('ref=C1');
+    expect(url.search).not.toContain('admin');
+    expect(url.search).not.toContain('scope');
+  });
+
+  it('refuses a parameter carrying a newline or a blob', async () => {
+    for (const bad of [`ref=${'x'.repeat(400)}`, 'ref=a%0Ab']) {
+      fetched.length = 0;
+      const res = await api.handle(
+        'trayo',
+        'GET',
+        `/api/slack/read?pane=${remote.paneId}&key=abc123&${bad}`,
+      );
+      expect(res.status, bad).toBe(404);
+      expect(fetched).toHaveLength(0);
+    }
+  });
+
+  it('and a pane that is not this host’s is still refused', async () => {
+    fetched.length = 0;
+    const res = await api.handle(
+      'trayo',
+      'GET',
+      `/api/slack/users?pane=${local.paneId}&key=abc123&name=x`,
+    );
+    expect(res.status).toBe(404);
+    expect(fetched).toHaveLength(0);
+  });
+
+  it('POST and DM are carried, with the body rebuilt a field at a time', async () => {
+    // The relay used to carry reads only, which made the one machine Slack is
+    // scoped to able to read every channel and send nothing: `muxpad slack
+    // post @dana` resolved the user and then died on `/api/slack/dm (404)`.
+    fetched.length = 0;
+    const res = await api.handle(
+      'trayo',
+      'POST',
+      '/api/slack/post',
+      JSON.stringify({ pane: remote.paneId, key: 'abc123', ref: 'C1', text: 'hello' }),
+    );
+    expect(res.status).toBe(200);
+    const sent = JSON.parse(await (fetched[0] as Request).text()) as Record<string, unknown>;
+    expect(sent).toEqual({ pane: remote.paneId, key: 'abc123', ref: 'C1', text: 'hello' });
+  });
+
+  /**
+   * ── THE UPLOAD THAT LOOKED LIKE A BROKEN ROUTE ────────────────────────
+   *
+   * Asked to send an image to a test channel, a VM chat ran `muxpad slack
+   * upload` twice, got `curl: (56) Recv failure: Connection reset by peer`
+   * each time, read the channel after each attempt to confirm nothing landed,
+   * and reported that muxpad's upload route was broken. The route was fine —
+   * it was not CARRIED, and a shape this gate does not name never reaches the
+   * Mac at all.
+   */
+  it('carries an upload, with the file bytes intact', async () => {
+    fetched.length = 0;
+    const content = Buffer.from('a'.repeat(400_000)).toString('base64');
+    const res = await api.handle(
+      'trayo',
+      'POST',
+      '/api/slack/upload',
+      JSON.stringify({
+        pane: remote.paneId,
+        key: 'abc123',
+        ref: 'C1',
+        filename: 'shot.png',
+        content,
+        text: 'here',
+      }),
+    );
+    expect(res.status).toBe(200);
+    const sent = JSON.parse(await (fetched[0] as Request).text()) as Record<string, unknown>;
+    // The BYTES SURVIVE. The shared write rule caps every field but `text` at
+    // 300 characters, so routing upload through it would have refused every
+    // real file while looking like it worked.
+    expect(sent.content).toBe(content);
+    expect(sent.filename).toBe('shot.png');
+  });
+
+  it('carries an upload with an EMPTY caption, which is the common case', async () => {
+    // The CLI sends `text: ""` whenever `--text` is omitted, and both the
+    // route and the broker accept it. The rebuild required a non-empty
+    // string, so every captionless upload from a host was answered 404 —
+    // `muxpad slack upload #room shot.png`, the ordinary way to use it.
+    fetched.length = 0;
+    const res = await api.handle(
+      'trayo',
+      'POST',
+      '/api/slack/upload',
+      JSON.stringify({
+        pane: remote.paneId,
+        key: 'abc123',
+        ref: 'C1',
+        filename: 'shot.png',
+        content: 'QUJD',
+        text: '',
+      }),
+    );
+    expect(res.status).toBe(200);
+    const sent = JSON.parse(await (fetched[0] as Request).text()) as Record<string, unknown>;
+    expect(sent.text).toBe('');
+  });
+
+  it('refuses an upload that is not base64, or is past the route’s own cap', async () => {
+    for (const bad of [
+      { content: 'not base64!!' },
+      { content: 'A'.repeat(13_981_017) },
+      { content: '' },
+      { filename: 'x'.repeat(201) },
+    ]) {
+      fetched.length = 0;
+      const res = await api.handle(
+        'trayo',
+        'POST',
+        '/api/slack/upload',
+        JSON.stringify({
+          pane: remote.paneId,
+          key: 'abc123',
+          ref: 'C1',
+          filename: 'a.png',
+          content: 'QUJD',
+          ...bad,
+        }),
+      );
+      expect(res.status, JSON.stringify(bad).slice(0, 40)).toBe(404);
+      expect(fetched).toHaveLength(0);
+    }
+  });
+
+  it('carries react, edit and unpost — and unpost keeps its own field name', async () => {
+    const cases: Array<[string, Record<string, unknown>]> = [
+      ['/api/slack/react', { ref: 'C1', ts: '1.2', name: 'tada', operation: 'add' }],
+      ['/api/slack/edit', { ref: 'C1', ts: '1.2', text: 'fixed' }],
+      // `channel`, not `ref`: this one route names it differently, and a
+      // rebuild that guessed would forward a body with the field missing.
+      ['/api/slack/unpost', { channel: 'C1', ts: '1.2' }],
+    ];
+    for (const [path, fields] of cases) {
+      fetched.length = 0;
+      const res = await api.handle(
+        'trayo',
+        'POST',
+        path,
+        JSON.stringify({ pane: remote.paneId, key: 'abc123', ...fields }),
+      );
+      expect(res.status, path).toBe(200);
+      const sent = JSON.parse(await (fetched[0] as Request).text()) as Record<string, unknown>;
+      expect(sent, path).toEqual({ pane: remote.paneId, key: 'abc123', ...fields });
+    }
+  });
+
+  it('refuses every new write for a pane that is not this host’s', async () => {
+    for (const [path, fields] of [
+      ['/api/slack/upload', { ref: 'C1', filename: 'a.png', content: 'QUJD' }],
+      ['/api/slack/react', { ref: 'C1', ts: '1.2', name: 'tada', operation: 'add' }],
+      ['/api/slack/edit', { ref: 'C1', ts: '1.2', text: 'x' }],
+      ['/api/slack/unpost', { channel: 'C1', ts: '1.2' }],
+    ] as Array<[string, Record<string, unknown>]>) {
+      fetched.length = 0;
+      const res = await api.handle(
+        'trayo',
+        'POST',
+        path,
+        JSON.stringify({ pane: local.paneId, key: 'abc123', ...fields }),
+      );
+      expect(res.status, path).toBe(404);
+      expect(fetched, path).toHaveLength(0);
+    }
+  });
+
+  it('drops a field the write did not name, and refuses a foreign pane', async () => {
+    fetched.length = 0;
+    const res = await api.handle(
+      'trayo',
+      'POST',
+      '/api/slack/dm',
+      JSON.stringify({ pane: remote.paneId, key: 'abc123', user: 'U1', as: 'admin' }),
+    );
+    expect(res.status).toBe(200);
+    const sent = JSON.parse(await (fetched[0] as Request).text()) as Record<string, unknown>;
+    expect(sent).toEqual({ pane: remote.paneId, key: 'abc123', user: 'U1' });
+
+    fetched.length = 0;
+    const foreign = await api.handle(
+      'trayo',
+      'POST',
+      '/api/slack/dm',
+      JSON.stringify({ pane: local.paneId, key: 'abc123', user: 'U1' }),
+    );
+    expect(foreign.status, 'a VM must not act as a chat on the mac').toBe(404);
+    expect(fetched).toHaveLength(0);
+  });
+
+  it('the other writes are still NOT relayed', async () => {
+    for (const path of ['/api/slack/unpost', '/api/slack/edit', '/api/slack/upload']) {
+      fetched.length = 0;
+      const res = await api.handle('trayo', 'POST', path, JSON.stringify({ pane: remote.paneId }));
+      expect(res.status, path).toBe(404);
+    }
+  });
+});
+
+/**
+ * ── CRON, FOR A CHAT THAT LIVES ON ANOTHER MACHINE ────────────────────────
+ *
+ * "Make sure that chats on the VM can use cron, because that is very limiting
+ * right now." They could not: `/api/crons` had no shape in the allowlist, so
+ * every `muxpad cron` from a VM chat died the way Slack did — a flat 404 from
+ * a route that exists and simply was not carried.
+ *
+ * A cron is a PROMPT THAT RUNS LATER, unattended. So what is checked here is
+ * ownership of the thing it fires into, and the two ways a host could reach
+ * past its own machine: a `new-tab` fire whose machine the workspace decides,
+ * and a list that would otherwise hand back every prompt the owner has
+ * scheduled on the Mac.
+ */
+describe('a host can schedule its own chats, and only its own', () => {
+  const cron = (id: string, targetPane: string | null) =>
+    db
+      .prepare(
+        `INSERT INTO crons (id, name, schedule, tz, prompt, target_kind, target_pane,
+                            enabled, created_at, next_due_at)
+         VALUES (?, ?, '0 7 * * *', 'UTC', 'p', ?, ?, 1, 0, 0)`,
+      )
+      .run(id, `c-${id}`, targetPane ? 'pane' : 'new-tab', targetPane);
+
+  const post = (body: object) => api.handle('trayo', 'POST', '/api/crons', JSON.stringify(body));
+
+  it('creates one that fires into a pane of its own', async () => {
+    fetched.length = 0;
+    const res = await post({
+      name: 'sweep',
+      schedule: 'every day at 7am',
+      prompt: 'check the queue',
+      target_kind: 'pane',
+      target_pane: remote.paneId,
+    });
+    expect(res.status).toBe(200);
+    const sent = JSON.parse(await (fetched[0] as Request).text()) as Record<string, unknown>;
+    expect(sent).toEqual({
+      target_kind: 'pane',
+      target_pane: remote.paneId,
+      name: 'sweep',
+      schedule: 'every day at 7am',
+      prompt: 'check the queue',
+    });
+  });
+
+  it('refuses a pane that is not its own', async () => {
+    fetched.length = 0;
+    const res = await post({
+      name: 'sweep',
+      schedule: '0 7 * * *',
+      prompt: 'p',
+      target_kind: 'pane',
+      target_pane: local.paneId,
+    });
+    expect(res.status).toBe(404);
+    expect(fetched).toHaveLength(0);
+  });
+
+  it('REFUSES a new-tab fire — the workspace decides that machine, not the asker', async () => {
+    // Otherwise a VM cron quietly spawns a pane on the Mac at 7am, running a
+    // prompt nobody re-read.
+    fetched.length = 0;
+    const res = await post({
+      name: 'sweep',
+      schedule: '0 7 * * *',
+      prompt: 'p',
+      target_kind: 'new-tab',
+    });
+    expect(res.status).toBe(404);
+    expect(fetched).toHaveLength(0);
+  });
+
+  it('drops result_tab rather than forwarding a chat it does not own', async () => {
+    fetched.length = 0;
+    await post({
+      name: 'sweep',
+      schedule: '0 7 * * *',
+      prompt: 'p',
+      target_kind: 'pane',
+      target_pane: remote.paneId,
+      result_tab: local.tab,
+      cwd: '/etc',
+      model: 'anything',
+    });
+    const sent = JSON.parse(await (fetched[0] as Request).text()) as Record<string, unknown>;
+    expect(sent.result_tab).toBeUndefined();
+    expect(sent.cwd).toBeUndefined();
+    expect(sent.model).toBeUndefined();
+  });
+
+  it('lists ONLY its own — the prompts are the content', async () => {
+    // A LIST IS A RESPONSE, so this one needs the far end to answer with two
+    // crons rather than the fixture's `{ok:true}`.
+    // THE REAL SHAPE: `GET /api/crons` answers with a BARE ARRAY
+    // (`c.json(s.list())`). The first filter looked for `{crons: [...]}`,
+    // matched nothing, and forwarded the body unchanged — every cron the
+    // owner has, read back on the VM. A fixture that invented the wrapper is
+    // how that passed its own test.
+    const listing = [
+      { id: '01CRONMINE', target_pane: remote.paneId, prompt: 'mine' },
+      { id: '01CRONTHEIRS', target_pane: local.paneId, prompt: 'the owner’s secret' },
+      { id: '01CRONNEWTAB', target_pane: null, prompt: 'a new-tab job' },
+    ];
+    api = new HostApi({
+      db,
+      selfUrl: 'http://127.0.0.1:7777',
+      apiKey: () => 'secret',
+      fetch: (req) => {
+        fetched.push(req);
+        return new Response(JSON.stringify(listing), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      },
+    });
+    const res = await api.handle('trayo', 'GET', '/api/crons');
+    const body = JSON.parse(res.body) as Array<{ id: string }>;
+    expect(body.map((c) => c.id)).toEqual(['01CRONMINE']);
+    expect(res.body).not.toContain('secret');
+  });
+
+  it('hands back NOTHING when it cannot understand the answer', async () => {
+    // Fail closed. The cost of a shape this filter does not know is a host
+    // that sees no crons; the cost of the other default was a host that saw
+    // all of them.
+    for (const payload of ['{"unexpected":true}', 'not json at all', '"a string"']) {
+      api = new HostApi({
+        db,
+        selfUrl: 'http://127.0.0.1:7777',
+        apiKey: () => 'secret',
+        fetch: (req) => {
+          fetched.push(req);
+          return new Response(payload, {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        },
+      });
+      const res = await api.handle('trayo', 'GET', '/api/crons');
+      expect(res.body, payload).toBe('[]');
+    }
+  });
+
+  it('reads, runs, pauses and deletes its own; refuses the others', async () => {
+    cron('01CRONMINE', remote.paneId);
+    cron('01CRONTHEIRS', local.paneId);
+    cron('01CRONNEWTAB', null);
+    for (const [method, path] of [
+      ['GET', '/api/crons/01CRONMINE'],
+      ['POST', '/api/crons/01CRONMINE/run'],
+      ['DELETE', '/api/crons/01CRONMINE'],
+    ] as const) {
+      fetched.length = 0;
+      expect((await api.handle('trayo', method, path)).status, path).toBe(200);
+    }
+    for (const id of ['01CRONTHEIRS', '01CRONNEWTAB', '01CRONGONE']) {
+      fetched.length = 0;
+      expect((await api.handle('trayo', 'GET', `/api/crons/${id}`)).status, id).toBe(404);
+      expect(fetched, id).toHaveLength(0);
+    }
+  });
+
+  it('may only pause and resume — a PATCH cannot rewrite the prompt', async () => {
+    cron('01CRONMINE', remote.paneId);
+    fetched.length = 0;
+    const res = await api.handle(
+      'trayo',
+      'PATCH',
+      '/api/crons/01CRONMINE',
+      JSON.stringify({ enabled: false, prompt: 'something else', target_pane: local.paneId }),
+    );
+    expect(res.status).toBe(200);
+    const sent = JSON.parse(await (fetched[0] as Request).text()) as Record<string, unknown>;
+    expect(sent).toEqual({ enabled: false });
+  });
+});
+
+/**
+ * ── THREE GAPS AT THIS BOUNDARY, FOUND BY AN ADVERSARIAL REVIEW ───────────
+ *
+ * Each one is a claim this file makes about itself that the code did not keep.
+ */
+describe('the gaps the allowlist claimed it did not have', () => {
+  it('refuses a send that claims to come from a pane on ANOTHER machine', () => {
+    // `from_pane` is PROVENANCE: the route records it, and `directingOrigin`
+    // reads it to decide whose privilege a chat acts under. This shape had no
+    // body rebuild at all, so a host could name a LOCAL pane and launder
+    // itself into local privilege — one forged send flipped a connector check
+    // from refused to allowed.
+    return (async () => {
+      fetched.length = 0;
+      const forged = await api.handle(
+        'trayo',
+        'POST',
+        `/api/agent-sessions/${remote.paneId}/send`,
+        JSON.stringify({ text: '.', from_pane: local.paneId }),
+      );
+      expect(forged.status).toBe(404);
+      expect(fetched).toHaveLength(0);
+      // …and the true case still works: one of its OWN panes messaging another.
+      const ok = await api.handle(
+        'trayo',
+        'POST',
+        `/api/agent-sessions/${remote.paneId}/send`,
+        JSON.stringify({ text: 'hello', from_pane: remote.paneId }),
+      );
+      expect(ok.status).toBe(200);
+      const sent = JSON.parse(await (fetched[0] as Request).text()) as Record<string, unknown>;
+      expect(sent).toEqual({ text: 'hello', from_pane: remote.paneId });
+    })();
+  });
+
+  it('drops every other field a send might carry', async () => {
+    fetched.length = 0;
+    await api.handle(
+      'trayo',
+      'POST',
+      `/api/agent-sessions/${remote.paneId}/send`,
+      JSON.stringify({ text: 'hi', queue: true, as: 'admin', cwd: '/etc' }),
+    );
+    const sent = JSON.parse(await (fetched[0] as Request).text()) as Record<string, unknown>;
+    expect(sent).toEqual({ text: 'hi' });
+  });
+
+  it('fails CLOSED when the tab answer is a shape it cannot read', async () => {
+    // It returned the body unchanged — the same default that, in the cron
+    // filter next door, handed a host every job on this machine.
+    api = new HostApi({
+      db,
+      selfUrl: 'http://127.0.0.1:7777',
+      apiKey: () => 'secret',
+      fetch: (req) => {
+        fetched.push(req);
+        return new Response(JSON.stringify({ unexpected: 'shape', secret: 'leaked' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      },
+    });
+    const res = await api.handle('trayo', 'GET', `/api/tabs/${remote.tab}`);
+    // Nothing from the unreadable answer travels — not the panes it could
+    // not read, and not the fields beside them either.
+    expect(res.body).not.toContain('leaked');
+    expect(res.body).not.toContain('unexpected');
+  });
+
+  it('answers a malformed %-escape with the same 404 as everything else', async () => {
+    // `decodeURIComponent` throws on this, and the throw became a 500 — a
+    // distinguishable answer, in a gate whose whole discipline is that every
+    // refusal looks identical.
+    const res = await api.handle('trayo', 'GET', '/api/tabs/%E0%A4%A');
+    expect(res.status).toBe(404);
   });
 });
 

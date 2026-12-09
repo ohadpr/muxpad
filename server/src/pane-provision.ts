@@ -73,6 +73,7 @@
 // `settled`, the whole ladder, which nobody on the request path awaits. The
 // retries happen entirely after the user is already looking at their new chat.
 import type Database from 'better-sqlite3';
+import { capabilitiesFor, loadPolicy } from './connectors/scope.js';
 import type { EventBus } from './events.js';
 import type { PaneOps } from './node-link/PaneRouter.js';
 import { withPaneKey } from './pane-key.js';
@@ -80,7 +81,6 @@ import { clearProvisionError, setProvisionError } from './pane-provision-state.j
 import { type PtydCache, decoratePane } from './ptyd-cache.js';
 import type { PtydClient } from './ptyd-client/PtydClient.js';
 import type { PaneRuntimeSpec } from './runtime/PaneRuntime.js';
-import { capabilitiesFor, loadPolicy } from './connectors/scope.js';
 import { LOCAL_NODE_ID } from './store/NodeStore.js';
 import { PaneStore } from './store/PaneStore.js';
 

@@ -56,30 +56,50 @@ export interface BackendOptions {
  * and they have been re-derived by reading three files every time somebody
  * asked. This is that reading, written down once.
  *
- *                        claude            codex             cursor
- *  how it runs           persistent SDK    `codex exec       `cursor-agent`,
- *                        in-process        --json`, one      one spawn per
- *                                          spawn per turn    turn
- *  resumed by            session id, and   thread_id         session_id — and
- *                        only if the                         a vanished cloud
- *                        transcript is                       session silently
- *                        still on disk                       starts fresh
- *  rules arrive          ONCE, at launch   EVERY TURN, via   every turn, same
- *                        (`systemPrompt`,  `turnPreamble`    as codex
+ *                        claude            codex             codex-app         cursor
+ *  how it runs           persistent SDK    `codex exec       ONE `codex        `cursor-agent`,
+ *                        in-process        --json`, one      app-server`       one spawn per
+ *                                          spawn per turn    held open; a      turn
+ *                                                            turn is a
+ *                                                            JSON-RPC request
+ *  resumed by            session id, and   thread_id         thread_id — the   session_id — and
+ *                        only if the                         SAME thread the   a vanished cloud
+ *                        transcript is                       exec backend      session silently
+ *                        still on disk                       reads             starts fresh
+ *  rules arrive          ONCE, at launch   EVERY TURN, via   per turn, in the  every turn, same
+ *                        (`systemPrompt`,  `turnPreamble`    turn input        as codex
  *                        fixed at
  *                        `query()`)
- *  Chat mode             yes               no                no
- *  mode switch live      a one-time note   —                 —
+ *  Chat mode             yes               no                no                no
+ *  mode switch live      a one-time note   —                 —                 —
  *                        on the next
  *                        message
- *  sub-agents            yes               no                no
- *  ask_user questions    yes               no                no
- *  notify tool           yes               no                no
- *  names its own chat    yes (`title`)     no                no
- *  /compact, /clear      yes               no                no
- *  stop mid-turn         yes               yes               yes
- *  streams deltas        yes               yes               yes
- *  model switching       yes               yes               yes
+ *  sub-agents            yes               no                not wired yet     no
+ *  ask_user questions    yes               no                no                no
+ *  notify tool           yes               no                no                no
+ *  names its own chat    yes (`title`)     no                no                no
+ *  /compact, /clear      yes               no                /compact only     no
+ *  stop mid-turn         yes               yes               yes (interrupt,   yes
+ *                                                            not a kill)
+ *  streams deltas        yes               yes               yes, TOKEN-level  yes
+ *  context meter         yes               no                yes               no
+ *  tool approvals        yes               no                asked, auto-      no
+ *                                                            denied for now
+ *  model switching       yes               yes               yes               yes
+ *
+ * ── THE TWO CODEX ROWS ARE THE SAME PROVIDER ─────────────────────────────
+ *
+ * `codex` and `codex-app` run the same binary against the same thread store;
+ * `codex exec resume <id>` and app-server's `thread/resume` read the same
+ * thread. What differs is the SHAPE of a turn. Measured on codex-cli 0.174.0,
+ * one 26-turn thread, same prompt, medians of three: 3.1–4.3 s per turn and
+ * 2.7–3.9 s to the first visible token on `exec`, against 1.07 s and 0.97 s
+ * on app-server, after a one-time 1.64 s to open the session.
+ *
+ * Everything `codex`'s column says it cannot do — token deltas, a context
+ * meter, interactive approvals, subagents — is a limit of `exec`, not of
+ * Codex. app-server streams `item/agentMessage/delta`, reports
+ * `modelContextWindow`, and ASKS `execCommandApproval` as a real request.
  *
  * ── THE ROW THAT CATCHES PEOPLE OUT ──────────────────────────────────────
  *
@@ -159,6 +179,13 @@ export interface AgentBackend {
    * nothing to implement. The harness calls it with `?.`.
    */
   notifyResult?(nid: string, status: NotifyStatus): void;
+  /**
+   * Read the tail of a background command's output and answer with a
+   * `task-output` frame. OPTIONAL for the same reason as `notifyResult`: only a
+   * backend whose harness backgrounds shell commands (claude) has anything to
+   * read. The harness answers for the others, so a chat never waits on silence.
+   */
+  taskOutput?(taskId: string): void;
   /** ws (re)connected: re-deliver anything the server lost (pending questions,
    *  last status) so chat clients recover after a blip. */
   onConnected(): void;

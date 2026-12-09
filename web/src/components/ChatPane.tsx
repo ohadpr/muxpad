@@ -14,11 +14,10 @@ import {
   type ToolResultEvent,
   type ToolUseEvent,
   attachmentExtForMime,
-  composeReviewMessage,
   imageExtForMime,
   isAgentLaunchTool,
+  isMachineMessage,
   parseCronMarker,
-  stripMentionContext,
   subagentLabel,
   summarizeToolInput,
   withMentionContext,
@@ -56,6 +55,11 @@ import {
   composeOutgoingMessage,
   splitMessageAttachments,
 } from '../lib/attachments';
+import {
+  type EndedCommand,
+  type LiveCommand,
+  backgroundCommandRows,
+} from '../lib/background-commands';
 import { browserOpenIntent, injectBrowserMoments } from '../lib/browser-card';
 import { useBrowserFontSize } from '../lib/browser-font';
 import { ACTIONS_POLL_MS, injectActionCards, useChatActions } from '../lib/chat-actions';
@@ -130,7 +134,6 @@ import {
 import { showFolderChip } from '../lib/nav-row-affordances';
 import { type WorkspaceTabs, paneIndex } from '../lib/nav-search';
 import { type SendGuard, freshGuard, isDoubleFire } from '../lib/one-send';
-import { useReview } from '../lib/review/use-review';
 import {
   type HighlightRun,
   highlightRuns,
@@ -172,7 +175,7 @@ import { BrowserCard } from './BrowserCard';
 import { useBrowsers } from './BrowserCards';
 import { ChatCards } from './ChatCards';
 import { ChatDraft, type ChatDraftHandle } from './ChatDraft';
-import { ChatDrawer, SvgWorkDrawer } from './ChatDrawer';
+import { ChatDrawer, SvgWorkDrawer, type TaskOutput } from './ChatDrawer';
 import { HighlightedText, Markdown } from './ChatMarkdown';
 import { ChatMentionCard, ChatMentionPicker, ChatMentionPill } from './ChatMentionPicker';
 import {
@@ -212,7 +215,6 @@ import { CopyablePre } from './CopyablePre';
 import { FromAgentMessage } from './FromAgentMessage';
 import { LinkSheet } from './LinkSheet';
 import { SvgAgentGlyph, SvgGlobe, SvgTerminalGlyph } from './PaneWebSwitch';
-import { ReviewButton, ReviewPanel, sendableNotes } from './ReviewControl';
 import { VoiceBar, VoiceControl, isLive as voiceIsLive } from './VoiceControl';
 
 /** Open a media item in the lightbox (image or video). */
@@ -228,7 +230,7 @@ import {
 } from '../lib/chat-scroll';
 import { ChatScrollController, FOLLOW_THRESHOLD_PX } from '../lib/chat-scroll-controller';
 import { ANCHOR_ATTR, domScrollSurface } from '../lib/chat-scroll-dom';
-import { shouldPageOlder, topPageZone } from '../lib/chat-scroll-intent';
+import { shouldPageOlder } from '../lib/chat-scroll-intent';
 import { companionTextForImagePaste, splitClipboard } from '../lib/clipboard-detect';
 import { trackKeyboardInset } from '../lib/keyboard-inset';
 import { useChatLive } from '../lib/live-gate';
@@ -332,18 +334,8 @@ function SvgPlus() {
   );
 }
 
-/** Screen glyph — the sheet's "Review a screen" row. Smaller than the button
- *  glyphs above: in a menu it sits beside 14px text, not alone in a circle. */
-function SvgScreen() {
-  return (
-    <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true" fill="none">
-      <rect x="2.5" y="4" width="19" height="13" rx="2" stroke="currentColor" strokeWidth="1.7" />
-      <path d="M8.5 20.5h7" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
-    </svg>
-  );
-}
-
-/** Mic glyph — the sheet's "Dictate" row. Same size argument as SvgScreen. */
+/** Mic glyph — the sheet's "Dictate" row. Smaller than the button glyphs
+ *  above: in a menu it sits beside 14px text, not alone in a circle. */
 function SvgMic() {
   return (
     <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true" fill="none">
@@ -473,7 +465,9 @@ type ServerMsg =
       /** Background SHELL COMMANDS running right now — see the `background`
        *  frame below. Absent means none. */
       background?: number;
-      backgroundCommands?: { taskId: string; toolUseId?: string }[];
+      backgroundCommands?: LiveCommand[];
+      /** How this pane's recent background commands ended (history only). */
+      backgroundEnded?: EndedCommand[];
       status?: AgentStatus;
       /** The pane's working dir + whether it has project context (git/rules/MCP). */
       cwd?: string;
@@ -490,7 +484,20 @@ type ServerMsg =
    * code. The status line says so in those words, because the only thing
    * worse than not showing this is showing it as something it is not.
    */
-  | { t: 'background'; live: number; commands?: { taskId: string; toolUseId?: string }[] }
+  | { t: 'background'; live: number; commands?: LiveCommand[] }
+  /** A background command ended, and how — the drawer's history, never
+   *  membership (that is the `background` level frame above, alone). */
+  | { t: 'background-done'; command: EndedCommand }
+  /** The tail of one background command's output, answering a `task-output`
+   *  ask (the SDK's own read: at most the last 8 KiB). */
+  | {
+      t: 'task-output';
+      taskId: string;
+      output?: string;
+      totalBytes?: number;
+      truncated?: boolean;
+      error?: string;
+    }
   | { t: 'events'; phase: 'history' | 'live' | 'older'; events: ChatEvent[] }
   | { t: 'older-done'; hasMore: boolean }
   | { t: 'send-ack' }
@@ -688,17 +695,96 @@ export function streamingPreview(
  * Both sides are therefore normalised the same way before comparing — the
  * decoration the renderer removes is removed here too, rather than this
  * function growing a list of prefixes and suffixes to forgive.
+ *
+ * ── AND A THIRD TIME, FOR AN ATTACHMENT ON A REMOTE CHAT ──────────────────
+ * Reported as "I keep seeing double inputted messages after sending them in. A
+ * refresh resolves this" — with a screenshot of one message drawn twice, the
+ * agent's `Read` of the attached image sitting between the copies.
+ *
+ * A message names its attachments by the SERVER's path. On a REMOTE host that
+ * path does not exist, so the runner fetches the bytes and rewrites the text
+ * to its own copy before the backend sees it (`localizeAttachments`) — so
+ * `/Users/you/.muxpad/attachments/0c0c056a.png` is stored in the transcript
+ * as `/home/you/.muxpad/attachments/0c0c056a.png`. The echo holds what was
+ * SENT and the transcript holds what was RUN, and neither `===` nor `endsWith`
+ * can bridge a difference in the MIDDLE of the string. The bubble therefore
+ * stayed for the length of the turn, on remote chats only, and a reload cleared
+ * it because a reload has no echo to keep.
+ *
+ * The attachment is the same attachment — same bare filename, which is the
+ * content hash — so both sides are reduced to it. Using the shared
+ * `attachmentPathRe` rather than a local path-ish regex is the same rule the
+ * rest of this surface follows: the runner rewrites with that pattern, and a
+ * second opinion about what an attachment path looks like is how the two ends
+ * come to disagree.
  */
-export function optimisticEchoLanded(events: readonly ChatEvent[], optimistic: string): boolean {
-  const want = stripMentionContext(optimistic).trimEnd();
-  if (!want) return false;
+/**
+ * The newest user event of the SAME KIND as the echo, or null.
+ *
+ * "Kind" is one bit: is this a message a person typed, or one muxpad delivered
+ * (a cron fire, a batch of sub-chat reports, a task marker — see
+ * `isMachineMessage`). Both are user-role events in the transcript, and the
+ * echo has to be retired by its own kind: a cron firing while you have a send
+ * in flight must not take your bubble off the screen, and a drained cron fire
+ * — which gets an echo of its own — must not wait for a line you never typed.
+ *
+ * Named `…EventId` because this component already has a `newestUserId` for an
+ * unrelated thing (the newest chat in the sidebar).
+ */
+export function newestUserEventId(events: readonly ChatEvent[], machine: boolean): string | null {
   for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i];
     if (e?.kind !== 'user') continue;
-    const have = stripMentionContext(e.text).trimEnd();
-    return have === want || have.endsWith(want);
+    if (isMachineMessage(e.text) === machine) return e.id;
   }
-  return false;
+  return null;
+}
+
+/**
+ * Has the echo's real transcript line landed — asked by IDENTITY, not by text.
+ *
+ * `anchor` is the newest user event of the echo's own kind at the moment the
+ * echo was set. The line has landed when a newer one of that kind exists.
+ * What it SAYS does not come into it.
+ *
+ * ── WHY THIS STOPPED BEING A TEXT COMPARISON ─────────────────────────────
+ *
+ * It was one, and the comparison lost five times. Each loss was a decoration
+ * on one side the other did not have, and each fix taught it to forgive one
+ * more: the `<muxpad-mode>` note on the first send after a mode switch; the
+ * `<muxpad-context>` block an @mention appends; the attachment path a remote
+ * runner rewrites to its own machine. The function's own comment argued for
+ * normalising "rather than growing a list of prefixes and suffixes to
+ * forgive", and then grew one.
+ *
+ * An audit found the two it could never have forgiven, which settled it:
+ *
+ *  · A FALSE POSITIVE that no normalising fixes. Send "continue" when the
+ *    previous turn's line was also "continue", and the newest user event —
+ *    still the OLD one, yours has not landed — matches exactly. The echo
+ *    retires early, leaving a gap, and `inFlightUser` flips false so the next
+ *    turn's live preview is compared against the previous turn's text and
+ *    wiped. ("Only the newest counts" fixed the case where the duplicate is
+ *    OLDER; it could not fix the case where the duplicate IS the newest.)
+ *  · A drained CRON FIRE or SPAWN DELIVERY, where the echo holds the raw
+ *    `<muxpad-cron …>` wrapper and the transcript renders it stripped, so it
+ *    never matched — and somebody else's scheduled fire was drawn as the
+ *    reader's own right-aligned message for the length of the turn.
+ *
+ * Identity has neither, and the kind bit is what keeps it honest in the one
+ * place pure identity would have been worse than the text: a cron firing
+ * mid-send is a newer user event, and without the bit it would retire a
+ * bubble whose line has not arrived.
+ */
+export function optimisticEchoLanded(
+  events: readonly ChatEvent[],
+  anchor: string | null,
+  machine: boolean,
+): boolean {
+  const newest = newestUserEventId(events, machine);
+  // No event of this kind at all cannot be "a newer one than the anchor".
+  if (newest === null) return false;
+  return newest !== anchor;
 }
 
 /**
@@ -987,18 +1073,32 @@ export const ChatPane = memo(function ChatPane({
    * why the rows and not just the container.
    */
   const rowWatcher = useRef<ResizeObserver | null>(null);
+  const observedRows = useRef(new WeakSet<Element>());
   const watchRows = useCallback(() => {
     const ro = rowWatcher.current;
     const el = scrollRef.current;
     if (!ro || !el) return;
-    ro.observe(el);
+    if (!observedRows.current.has(el)) {
+      observedRows.current.add(el);
+      ro.observe(el);
+    }
     const list = el.querySelector('.chat-list');
     if (!list) return;
     // BORDER-BOX on the list: the composer's clearance is a sibling row at the
     // end of it, and a content-box observer would not see that resize.
-    ro.observe(list, { box: 'border-box' });
+    if (!observedRows.current.has(list)) {
+      observedRows.current.add(list);
+      ro.observe(list, { box: 'border-box' });
+    }
     for (const row of list.children) {
-      if (row instanceof HTMLElement && row.hasAttribute(ANCHOR_ATTR)) ro.observe(row);
+      if (
+        row instanceof HTMLElement &&
+        row.hasAttribute(ANCHOR_ATTR) &&
+        !observedRows.current.has(row)
+      ) {
+        observedRows.current.add(row);
+        ro.observe(row);
+      }
     }
   }, []);
 
@@ -1007,7 +1107,12 @@ export const ChatPane = memo(function ChatPane({
   const syncScrollDownArrow = useCallback(() => {
     const el = scrollRef.current;
     if (!el || el.clientHeight < 40) return;
-    setShowScrollDown(el.scrollHeight - el.scrollTop - el.clientHeight > 120);
+    const clampedTop = Math.min(
+      Math.max(0, el.scrollTop),
+      Math.max(0, el.scrollHeight - el.clientHeight),
+    );
+    const held = Math.min(0, scroll.current?.contentOffset() ?? 0);
+    setShowScrollDown(el.scrollHeight + held - clampedTop - el.clientHeight > 120);
   }, []);
 
   // ── HOLD A READER PARKED IN PAGED-IN HISTORY ─────────────────────────────
@@ -1040,9 +1145,9 @@ export const ChatPane = memo(function ChatPane({
     const rec = c.record(renderedSid.current);
     if (rec) rememberChatScroll(paneId, rec);
     setParkedInPaged(
-      c.phase(hasMoreOlderRef.current) === 'ANCHORED' &&
-        !!rec?.anchorId &&
-        pagedIds.current.has(rec.anchorId),
+      !!rec?.anchorId &&
+        pagedIds.current.has(rec.anchorId) &&
+        c.phase(hasMoreOlderRef.current) === 'ANCHORED',
     );
   }, [paneId]);
 
@@ -1255,7 +1360,7 @@ export const ChatPane = memo(function ChatPane({
   // Browsers muxpad owns. The machinery lives in the hook; the CARDS are placed
   // in the log below, at the moment each thing happened.
   const {
-    moments: browserMoments,
+    moments: liveBrowserMoments,
     open: openBrowser,
     answer: answerBrowser,
     modal: browserModal,
@@ -1283,7 +1388,7 @@ export const ChatPane = memo(function ChatPane({
   // whatever integrations come next. Same shape as the browsers above: the
   // machinery is a poll in the lib, the CARDS are placed in the log at the
   // moment each act happened.
-  const chatActions = useChatActions(paneId, ACTIONS_POLL_MS, active);
+  const liveChatActions = useChatActions(paneId, ACTIONS_POLL_MS, active);
   // ── THE WORK DRAWER ───────────────────────────────────────────────────
   // What this conversation set in motion, on its right-hand side. Closed by
   // default and remembered per pane for as long as the pane is mounted —
@@ -1312,7 +1417,41 @@ export const ChatPane = memo(function ChatPane({
     parent: '',
     rounds: NO_ROUNDS,
   });
-  const spawnRounds = roundsHeld.parent === spawnParent ? roundsHeld.rounds : NO_ROUNDS;
+  const liveSpawnRounds = roundsHeld.parent === spawnParent ? roundsHeld.rounds : NO_ROUNDS;
+  // Hold in-transcript async card/round updates (`spawnRounds`, `browserMoments`,
+  // `chatActions`) steady while a touch/momentum fling is in flight, just like
+  // `deferredOlder`, then flush once motion settles.
+  const [, flushDeferredCards] = useState(0);
+  const deferredCardsPending = useRef(false);
+  const renderedAsyncCards = useRef<{
+    paneId: string;
+    spawnRounds: SpawnRoundsByChild;
+    browserMoments: typeof liveBrowserMoments;
+    chatActions: typeof liveChatActions;
+  } | null>(null);
+  if (
+    !renderedAsyncCards.current ||
+    renderedAsyncCards.current.paneId !== paneId ||
+    events.length === 0 ||
+    !scroll.current?.readerIsMoving()
+  ) {
+    renderedAsyncCards.current = {
+      paneId,
+      spawnRounds: liveSpawnRounds,
+      browserMoments: liveBrowserMoments,
+      chatActions: liveChatActions,
+    };
+    deferredCardsPending.current = false;
+  } else if (
+    renderedAsyncCards.current.spawnRounds !== liveSpawnRounds ||
+    renderedAsyncCards.current.browserMoments !== liveBrowserMoments ||
+    renderedAsyncCards.current.chatActions !== liveChatActions
+  ) {
+    deferredCardsPending.current = true;
+  }
+  const spawnRounds = renderedAsyncCards.current.spawnRounds;
+  const browserMoments = renderedAsyncCards.current.browserMoments;
+  const chatActions = renderedAsyncCards.current.chatActions;
   // ONLY A CHANGE TO ONE OF THIS CHAT'S OWN CHILDREN TRIGGERS A READ. This
   // effect used to run on every corpus change, and the corpus changes whenever
   // ANY agent on the install changes state: measured on the live server, one
@@ -1384,7 +1523,23 @@ export const ChatPane = memo(function ChatPane({
     () => subChatsOf(spawnCorpus, spawnParent ?? ''),
     [spawnCorpus, spawnParent],
   );
-  const runningSubs = subChats.filter(subChatIsOpen).length;
+  // ── "RUNNING" MEANS WORK YOU ARE WAITING ON ─────────────────────────────
+  //
+  // A STANDING worker is excluded. The badge in the corner spins while a child
+  // chat runs, and a triage agent that has been going since Tuesday kept it
+  // spinning around the clock — so the one signal that says "something is
+  // happening" said it permanently, about something nobody was waiting for.
+  // In the owner's words, the spinner is "for actions that I sent it off to
+  // do", not for the thing that just lives there.
+  //
+  // The discriminator is the one that already exists: a worker launched with
+  // `--deliver=none` reports to nobody, which IS the statement that no one is
+  // waiting for it. Nothing new to configure, and the chat that spawns a
+  // worker is the one that decides — which is where the decision belongs.
+  //
+  // They are still in the drawer, still live, still openable. What they no
+  // longer do is claim the parent's attention.
+  const runningSubs = subChats.filter((s) => subChatIsOpen(s) && !s.chat.standing).length;
   /**
    * A CHILD CHAT IS ON SCREEN, IN THE DRAWER.
    *
@@ -2015,6 +2170,11 @@ export const ChatPane = memo(function ChatPane({
   const hasMoreOlderRef = useRef(true);
   hasMoreOlderRef.current = hasMoreOlder;
   const [loadingOlder, setLoadingOlder] = useState(false);
+  /** Older history already received from the server but waiting for touch/glide
+   *  motion to settle before prepending into the DOM. Kept outside `body`'s
+   *  memo (just like `loadingOlder`) so toggling the out-of-flow spinner never
+   *  rebuilds the transcript. */
+  const [hasDeferredOlder, setHasDeferredOlder] = useState(false);
   // How many times the reader has asked to go back further than the automatic
   // budget — see lib/history-budget. Each ask grants another whole budget.
   const [olderGrants, setOlderGrants] = useState(0);
@@ -2090,6 +2250,13 @@ export const ChatPane = memo(function ChatPane({
   // The message you just sent, shown immediately as a user bubble until the
   // real one lands from the transcript tail (then deduped away).
   const [optimisticUser, setOptimisticUser] = useState<string | null>(null);
+  /** The echo currently on screen, and the newest user event when it began.
+   *  Together they are "has a user line landed SINCE this echo appeared". */
+  const echoedText = useRef<string | null>(null);
+  const echoAnchor = useRef<string | null>(null);
+  /** Whether that echo is a machine message (a cron fire, a delivery) — it is
+   *  retired by its own kind, not by whatever user event happens to be next. */
+  const echoIsMachine = useRef(false);
   // Live mirror for the WS handler's closures, which capture state at
   // subscription time. Its one reader is `landedThisTurn`: an echo on screen
   // means the running turn's user line is NOT in `ordered` yet, so nothing has
@@ -2107,9 +2274,31 @@ export const ChatPane = memo(function ChatPane({
   /** The live set itself, so the chip can LIST what is running. A command is
    *  known by its task id; `toolUseId` names the Bash call that launched it,
    *  when the SDK told us — the only thing tying it to the transcript. */
-  const [backgroundCommands, setBackgroundCommands] = useState<
-    { taskId: string; toolUseId?: string }[]
-  >([]);
+  const [backgroundCommands, setBackgroundCommands] = useState<LiveCommand[]>([]);
+  /** How recent commands ended, from the server (bounded there). */
+  const [backgroundEnded, setBackgroundEnded] = useState<EndedCommand[]>([]);
+  /** The last output tail read per task id, for the drawer's command view. */
+  const [taskOutputs, setTaskOutputs] = useState<Record<string, TaskOutput>>({});
+  // The drawer's command rows: the level set (running), joined to this chat's
+  // own Bash tool_uses (what each one IS) and the end records (how it ended).
+  const commandRows = useMemo(
+    () => backgroundCommandRows(events, backgroundCommands, backgroundEnded),
+    [events, backgroundCommands, backgroundEnded],
+  );
+  /** Ask the agent for one command's output tail. Stable, because the drawer
+   *  polls with it from an effect. A closed socket just skips a beat — the
+   *  next poll (or the next open) asks again. */
+  const drawerTitle =
+    backgroundLive > 0
+      ? `This chat’s work — ${backgroundLive} background command${
+          backgroundLive === 1 ? '' : 's'
+        } running${runningSubs > 0 ? `, ${runningSubs} sub-chat${runningSubs === 1 ? '' : 's'}` : ''}`
+      : 'This chat’s work — sub-chats and artifacts';
+  const readTaskOutput = useCallback((taskId: string) => {
+    const sock = wsRef.current;
+    if (sock && sock.readyState === WebSocket.OPEN)
+      sock.send(JSON.stringify({ t: 'task-output', taskId }));
+  }, []);
   // Last progress-frame arrival per task — the staleness horizon for the
   // running-subagents indicator (a background task that's gone silent past
   // it reads as done, not running; its tool_result may never stream here).
@@ -2140,40 +2329,30 @@ export const ChatPane = memo(function ChatPane({
   // sub-chat is work this chat delegated: it reports back into its parent's
   // log and retires itself underneath you when done. A fork is the opposite —
   // a chat YOU intend to sit in alongside the original while the original
-  // keeps running untouched. `at` cuts the copy at the end of the turn holding
-  // that message (Claude only).
+  // keeps running untouched. A fork always carries the whole conversation.
   const [forking, setForking] = useState(false);
-  const fork = useCallback(
-    async (at?: string) => {
-      if (forking) return;
-      setForking(true);
-      try {
-        const groups = cachedAllTabs() ?? (await loadAllTabs());
-        const group = groups.find((g) => g.tabs.some((t) => t.id === tabId));
-        if (!group) return;
-        const made = await api.forkChat(paneId, at ? { at } : {});
-        insertTabRow(group.id, made);
-        void navigate({
-          to: '/w/$wsSlug/t/$tabSlug',
-          params: { wsSlug: group.slug, tabSlug: made.slug },
-        });
-      } catch (e) {
-        setNotice({
-          text: e instanceof Error ? `Could not fork: ${e.message}` : 'Could not fork.',
-          tone: 'danger',
-        });
-      } finally {
-        setForking(false);
-      }
-    },
-    [forking, tabId, paneId, navigate],
-  );
-  // ChatRow is memoised: hand it ONE stable function for the life of the pane,
-  // reading the latest `fork` through a ref, so offering "Fork from here" on
-  // every assistant message never re-renders the transcript.
-  const forkRef = useRef(fork);
-  forkRef.current = fork;
-  const forkAt = useCallback((eventId: string) => void forkRef.current(eventId), []);
+  const fork = useCallback(async () => {
+    if (forking) return;
+    setForking(true);
+    try {
+      const groups = cachedAllTabs() ?? (await loadAllTabs());
+      const group = groups.find((g) => g.tabs.some((t) => t.id === tabId));
+      if (!group) return;
+      const made = await api.forkChat(paneId);
+      insertTabRow(group.id, made);
+      void navigate({
+        to: '/w/$wsSlug/t/$tabSlug',
+        params: { wsSlug: group.slug, tabSlug: made.slug },
+      });
+    } catch (e) {
+      setNotice({
+        text: e instanceof Error ? `Could not fork: ${e.message}` : 'Could not fork.',
+        tone: 'danger',
+      });
+    } finally {
+      setForking(false);
+    }
+  }, [forking, tabId, paneId, navigate]);
   // Authoritative emptiness, from the server (see the session frame). Starts
   // TRUE — "assume there is history until told otherwise" — so a slow first
   // frame can never flash the alternatives over someone's conversation.
@@ -2206,18 +2385,15 @@ export const ChatPane = memo(function ChatPane({
   // Start button, not a field that would queue into nothing.
   const agentStarting = agentNative && !session?.current_sid && !stale && !provisionError;
   const composerOpen = Boolean(session?.current_sid) || agentStarting;
-  // Fork needs a copyable transcript on disk: Claude (whole + per-message) and
-  // Codex (whole chat, best effort). Unsupported backends (Cursor, Antigravity)
-  // and empty/remote chats degrade honestly — never silently opening an empty
-  // chat. `forkFromMessage` stays stable per capability so memoised ChatRows
-  // never re-render when unrelated composer state changes.
+  // Fork needs a copyable transcript on disk: Claude, and Codex (best effort).
+  // Unsupported backends (Cursor, Antigravity) and empty/remote chats degrade
+  // honestly — never silently opening an empty chat.
   const forkCap = forkCapability({
     assistant: session?.assistant,
     currentSid: session?.current_sid,
     hasMessages,
     remoteHost,
   });
-  const forkFromMessage = forkCap.canForkMessage ? forkAt : undefined;
   const onForkWhole = useCallback(() => {
     if (!forkCap.canFork) {
       setNotice({
@@ -2266,6 +2442,10 @@ export const ChatPane = memo(function ChatPane({
   useEffect(() => {
     byId.current = new Set();
     ordered.current = [];
+    deferredOlder.current = [];
+    setHasDeferredOlder(false);
+    pagedIds.current.clear();
+    setParkedInPaged(false);
     setEvents([]);
     setSession(undefined);
     setSending(false);
@@ -2320,6 +2500,10 @@ export const ChatPane = memo(function ChatPane({
         if (newSid && renderedSid.current && renderedSid.current !== newSid) {
           byId.current = new Set();
           ordered.current = [];
+          deferredOlder.current = [];
+          setHasDeferredOlder(false);
+          pagedIds.current.clear();
+          setParkedInPaged(false);
           setEvents([]);
           streamBuffer.current = '';
           setStreamingText('');
@@ -2407,6 +2591,7 @@ export const ChatPane = memo(function ChatPane({
         // unconditionally is what lets the last command clear on a resync.
         setBackgroundLive(msg.background ?? 0);
         setBackgroundCommands(Array.isArray(msg.backgroundCommands) ? msg.backgroundCommands : []);
+        setBackgroundEnded(Array.isArray(msg.backgroundEnded) ? msg.backgroundEnded : []);
       } else if (msg.t === 'events') {
         const fresh = msg.events.filter((e) => !byId.current.has(e.id));
         // A subagent's FINISH notice (matched by tool-use-id) ends it — prune
@@ -2438,13 +2623,21 @@ export const ChatPane = memo(function ChatPane({
           ordered.current = merged.events;
           byId.current = new Set(merged.events.map((e) => e.id));
           if (merged.reset) {
-            // Everything the reader had paged in is gone with the old list, so
-            // the paging cursor has to go back to "there may be more" and any
-            // paged-history hold lifts immediately.
+            // Everything the reader had paged in (including any buffered older
+            // page waiting on a touch glide) belongs to the pre-reset list, so
+            // drop it and reset the paging cursor cleanly.
+            deferredOlder.current = [];
+            setHasDeferredOlder(false);
             pagedIds.current.clear();
             setParkedInPaged(false);
             setHasMoreOlder(true);
             hasMoreOlderRef.current = true;
+          } else if (deferredOlder.current.length > 0) {
+            // Keep any still-deferred older events deduped against the new
+            // snapshot and registered in `byId` so a post-reconnect `load-older`
+            // cannot emit duplicates with colliding `data-eid`s.
+            deferredOlder.current = deferredOlder.current.filter((e) => !byId.current.has(e.id));
+            for (const e of deferredOlder.current) byId.current.add(e.id);
           }
           // The transcript moved, so re-derive the preview from the untouched
           // buffer. A reconnect's history replay is the case that matters: the
@@ -2484,6 +2677,7 @@ export const ChatPane = memo(function ChatPane({
             // document as it is AFTER the prepend.
             if (scroll.current?.readerIsMoving()) {
               deferredOlder.current = [...fresh, ...deferredOlder.current];
+              setHasDeferredOlder(true);
               return;
             }
             ordered.current = [...fresh, ...ordered.current];
@@ -2642,6 +2836,16 @@ export const ChatPane = memo(function ChatPane({
       } else if (msg.t === 'background') {
         setBackgroundLive(msg.live);
         setBackgroundCommands(Array.isArray(msg.commands) ? msg.commands : []);
+      } else if (msg.t === 'background-done') {
+        const c = msg.command;
+        if (c && typeof c.taskId === 'string')
+          setBackgroundEnded((prev) =>
+            [...prev.filter((e) => e.taskId !== c.taskId), c].slice(-20),
+          );
+      } else if (msg.t === 'task-output') {
+        const { t: _t, taskId, ...rest } = msg;
+        if (typeof taskId === 'string')
+          setTaskOutputs((prev) => ({ ...prev, [taskId]: { ...rest, at: Date.now() } }));
       } else if (msg.t === 'subagent') {
         const { toolUseId, done } = msg.progress;
         if (done) {
@@ -2999,10 +3203,8 @@ export const ChatPane = memo(function ChatPane({
   /**
    * Put a composed message on the wire — the socket rules, in ONE place.
    *
-   * Two callers: the composer, and a finished screen review (which composes a
-   * numbered list of instructions with their frames and hands it over the same
-   * way a typed message goes). Returns false when nothing was sent, so the
-   * caller can keep whatever it was holding.
+   * Returns false when nothing was sent, so the caller can keep whatever it
+   * was holding.
    */
   const deliver = (outgoing: string): boolean => {
     const ws = wsRef.current;
@@ -3373,6 +3575,32 @@ export const ChatPane = memo(function ChatPane({
     })();
   };
 
+  // ── RE-ENTRY (DECLARED BEFORE THE COMMIT PLACEMENT EFFECT) ────────────────
+  // Becoming visible is an INPUT, and it MUST run before the general commit
+  // placement effect below: otherwise an `active` false -> true transition,
+  // `showEpoch` iOS resume, or `paneId` switch runs `place()` and
+  // `syncScrollDownArrow()` against the OLD pane's intent or a zeroed
+  // `scrollTop` before `mounted`/`shown` has restored the reader's position.
+  //
+  // biome-ignore lint/correctness/useExhaustiveDependencies: showEpoch is a re-run trigger — becoming visible again must re-place.
+  useLayoutEffect(() => {
+    const c = scroll.current;
+    if (!c) return;
+    if (enteredPane.current !== paneId) {
+      enteredPane.current = paneId;
+      c.dispatch({ t: 'mounted' });
+    }
+    if (!active) {
+      c.dispatch({ t: 'hidden' });
+      return;
+    }
+    const mem = recallChatScroll(paneId);
+    c.dispatch({
+      t: 'shown',
+      mem: mem && scrollMemorySidMatches(mem.sid, renderedSid.current) ? mem : null,
+    });
+  }, [active, paneId, showEpoch]);
+
   // ── THE DOCUMENT CHANGED: SATISFY THE INTENT ──────────────────────────────
   // One of two subscriptions. This one is "React committed, so the document may
   // have changed"; the ResizeObserver below is "something changed outside a
@@ -3394,13 +3622,23 @@ export const ChatPane = memo(function ChatPane({
   // to keep it without the poll is to subscribe to the commit itself rather than
   // to a guess about which state matters.
   //
-  // The cost is one `place()` per commit: two rect reads, and a write only when
-  // the intent is not already satisfied.
+  // `strandedRestore` runs HERE — before paint and before `shouldPageOlder`'s
+  // passive effect — so an opening tail missing an old remembered anchor lands
+  // at the newest message on the very first paint without flashing `scrollTop=0`
+  // or firing a bogus `load-older` request.
   useLayoutEffect(() => {
     if (!active) return;
     // New rows are new things that can change height under the reader.
     watchRows();
-    scroll.current?.place();
+    const c = scroll.current;
+    if (c?.strandedRestore(hasMoreOlderRef.current)) {
+      if (events.length > 0) {
+        c.dispatch({ t: 'jump-to-latest' });
+        saveScroll();
+      }
+    } else if (c?.place()) {
+      saveScroll();
+    }
     // …and the arrow follows the placement. It used to be derived ONLY inside
     // `onScroll`, so a pane that opened somewhere other than the bottom without
     // producing a scroll event — a restore that lands exactly where the document
@@ -3602,56 +3840,9 @@ export const ChatPane = memo(function ChatPane({
     return () => window.removeEventListener('keydown', onKey);
   }, [foreground]);
 
-  // ── RE-ENTRY ──────────────────────────────────────────────────────────────
-  // Becoming visible is an INPUT, and the placement is one call. What was here
-  // before was a 120-line animation-frame loop with a 2500ms fuse, extended
-  // 1500ms per history page, capped at 15s, killed early by a sticky flag — all
-  // of it polling for "has the document finished settling?" while the
-  // ResizeObserver twenty lines down was already being told.
-  //
-  // `showEpoch` is a re-run trigger for the visibility transitions that never
-  // touch `active`: a browser-tab switch, an iOS app backgrounding, a bfcache
-  // restore. Those hide the pane as thoroughly as display:none does.
-  //
-  // Sid matching is soft: memory may be saved before the hello binds
-  // `renderedSid` (or a remount starts with sid null). Requiring equality skipped
-  // every restore for the whole window. Only a REAL mismatch — both set,
-  // different — is a different conversation, and that is treated as no memory at
-  // all rather than as a position to distrust, because "restore nothing but also
-  // do not follow" was the worst of both.
-  // ONE effect, because the ORDER of these two dispatches is load-bearing and a
-  // second effect is a place to get it wrong. It was wrong: `mounted` was
-  // declared after `shown`, React runs layout effects in declaration order, and
-  // so every fresh mount read the memory, set the intent from it, and then
-  // immediately reset that intent to "we do not know". The pane then opened at
-  // the top of the conversation, paged its entire history because nothing said a
-  // reader was following, and stored nothing — three headline failures from one
-  // reordering, none of which a module test could see.
-  //
-  // Keyed on `paneId` for the reset, not on mount: the seek budget has to
-  // survive every visibility flip of one visit (it used to be a local of the
-  // restore effect, so three tab switches spent 24 `load-older` round trips
-  // hunting the same unreachable message) and must not survive a different
-  // conversation.
-  //
-  // biome-ignore lint/correctness/useExhaustiveDependencies: showEpoch is a re-run trigger — becoming visible again must re-place.
-  useLayoutEffect(() => {
-    const c = scroll.current;
-    if (!c) return;
-    if (enteredPane.current !== paneId) {
-      enteredPane.current = paneId;
-      c.dispatch({ t: 'mounted' });
-    }
-    if (!active) {
-      c.dispatch({ t: 'hidden' });
-      return;
-    }
-    const mem = recallChatScroll(paneId);
-    c.dispatch({
-      t: 'shown',
-      mem: mem && scrollMemorySidMatches(mem.sid, renderedSid.current) ? mem : null,
-    });
-  }, [active, paneId, showEpoch]);
+  // Re-entry (`mounted` / `hidden` / `shown`) moved directly above the general
+  // commit placement `useLayoutEffect` so it always runs first on visibility
+  // transitions and `paneId` changes.
 
   /*
    * ── NO PREPEND COMPENSATION ───────────────────────────────────────────────
@@ -3725,7 +3916,10 @@ export const ChatPane = memo(function ChatPane({
       phase: c.phase(hasMoreOlder),
       placed: c.hasPlaced(),
       geo: {
-        scrollTop: el.scrollTop,
+        scrollTop: Math.min(
+          Math.max(0, el.scrollTop),
+          Math.max(0, el.scrollHeight - el.clientHeight),
+        ),
         scrollHeight: el.scrollHeight,
         clientHeight: el.clientHeight,
       },
@@ -3734,6 +3928,7 @@ export const ChatPane = memo(function ChatPane({
       loadingOlder,
       haveEvents: events.length > 0,
       sessionBound: !!session?.current_sid,
+      contentOffset: c.contentOffset(),
     });
     // THE SAME BUDGET AS `onScroll`, AND FOR THE SAME REASON. This effect pages
     // for two causes: content that does not overflow (so no scroll event will
@@ -3784,15 +3979,6 @@ export const ChatPane = memo(function ChatPane({
     if (!active || loadingOlder) return;
     const c = scroll.current;
     if (!c) return;
-    // A RESTORE THAT CANNOT LAND OPENS AT THE NEWEST MESSAGE. Without this the
-    // intent is merely unsatisfied and therefore silent — `place` computes no
-    // target, writes no scrollTop, and a fresh list leaves the reader at the
-    // TOP of whatever loaded rather than in the conversation. Checked on every
-    // commit, not once at mount, because the anchor may yet arrive in the tail.
-    if (c.strandedRestore(hasMoreOlder)) {
-      c.dispatch({ t: 'jump-to-latest' });
-      return;
-    }
     if (deferredOlder.current.length > 0) return;
     if (!c.wantsOlder(hasMoreOlder)) return;
     if (requestOlder()) c.dispatch({ t: 'sought' });
@@ -4249,10 +4435,12 @@ export const ChatPane = memo(function ChatPane({
     if (!el || !active) return;
     const ro = new ResizeObserver(() => scroll.current?.place());
     rowWatcher.current = ro;
+    observedRows.current = new WeakSet();
     watchRows();
     return () => {
       ro.disconnect();
       rowWatcher.current = null;
+      observedRows.current = new WeakSet();
     };
   }, [active, pendingPick]);
 
@@ -4268,30 +4456,43 @@ export const ChatPane = memo(function ChatPane({
    */
   const onScroll = () => {
     const el = scrollRef.current;
-    if (!el) return;
-    if (scroll.current?.onScroll()) saveScroll();
+    const c = scroll.current;
+    if (!el || !c) return;
+    if (c.onScroll()) saveScroll();
     // Hysteresis: only reveal the arrow once meaningfully scrolled up, so it
     // doesn't flicker on tiny nudges near the bottom. Derived from current
     // geometry and self-correcting, so it is deliberately outside the
     // reader-or-layout question.
     syncScrollDownArrow();
-    // Near the top → page in earlier messages. A reader at the bottom is not
-    // paging history, and a pane that has not been placed yet has not had its
-    // layout read (the old version needed a 250ms window here, because a
-    // just-shown pane reports scrollTop 0 while it settles and paging on that
-    // prepended a batch of history on every tab visit).
+    // Near the top → page in earlier messages. Uses the exact same pure
+    // `shouldPageOlder` decision as the post-commit effect, so an unplaced iOS
+    // resume scroll-to-0 or collapsed pane can never fire a bogus `load-older`.
+    const why = shouldPageOlder({
+      phase: c.phase(hasMoreOlderRef.current),
+      placed: c.hasPlaced(),
+      geo: {
+        scrollTop: Math.min(
+          Math.max(0, el.scrollTop),
+          Math.max(0, el.scrollHeight - el.clientHeight),
+        ),
+        scrollHeight: el.scrollHeight,
+        clientHeight: el.clientHeight,
+      },
+      measurable: el.clientHeight >= 40,
+      hasMoreOlder: hasMoreOlderRef.current,
+      loadingOlder: loadingOlderRef.current,
+      haveEvents: events.length > 0,
+      sessionBound: !!(renderedSid.current || session?.current_sid),
+      contentOffset: c.contentOffset(),
+    });
     if (
-      el.scrollTop < topPageZone(el.clientHeight) &&
-      events.length > 0 &&
+      why === 'top-zone' &&
       // Back-pressure: a page already waiting on the reader's gesture is a
       // page we have, so asking for another buys nothing and costs a flush.
       deferredOlder.current.length === 0 &&
-      // THE BUDGET. This path is the one that ran away: it pages whenever the
-      // reader is near the top, and its only limit was reaching the start of
-      // the transcript. Measured at 1,775 rows / 202,971 px and still climbing.
-      // Past the budget the reader gets a button instead — see `showLoadEarlier`.
-      canAutoPageHistory({ loaded: events.length, grants: olderGrants }) &&
-      scroll.current?.phase(hasMoreOlderRef.current) !== 'FOLLOWING'
+      // THE BUDGET. Past the budget the reader gets a button instead — see
+      // `showLoadEarlier`.
+      canAutoPageHistory({ loaded: events.length, grants: olderGrants })
     ) {
       requestOlder();
     }
@@ -4304,24 +4505,42 @@ export const ChatPane = memo(function ChatPane({
   const deferredOlder = useRef<ChatEvent[]>([]);
 
   /**
-   * Land the buffered history once the gesture is over.
+   * Land the buffered history once the gesture is over — or immediately on a
+   * fresh touch at the top ceiling so repeated upward flicks against `scrollTop
+   * === 0` never starve the buffer forever.
    *
-   * Polled rather than driven by an event, because the thing being waited for
-   * is the ABSENCE of one: `scrollend` is not on every engine, so motion ends
-   * on a quiet timer, and nothing fires when a timer expires. A 60ms tick is
-   * two or three frames of latency on a buffer that is usually empty.
+   * Event-driven via `onMotionSettled` / `onTopWallTouch` on the controller's
+   * surface instead of a permanent 60ms `setInterval` poll.
    */
   useEffect(() => {
     if (!active) return;
-    const id = window.setInterval(() => {
-      if (deferredOlder.current.length === 0) return;
-      if (scroll.current?.readerIsMoving()) return;
-      const held = deferredOlder.current;
-      deferredOlder.current = [];
-      ordered.current = [...held, ...ordered.current];
-      setEvents(ordered.current);
-    }, 60);
-    return () => window.clearInterval(id);
+    const c = scroll.current;
+    if (!c) return;
+    const flush = (allowTopWallTouch = false) => {
+      if (!allowTopWallTouch) {
+        // Fold any mid-gesture layout-space hold back into `scrollTop` in one
+        // write before any deferred history page or async card lands on top.
+        c.releaseHeld();
+      }
+      if (deferredOlder.current.length > 0 && (allowTopWallTouch || !c.readerIsMoving())) {
+        const held = deferredOlder.current;
+        deferredOlder.current = [];
+        setHasDeferredOlder(false);
+        ordered.current = [...held, ...ordered.current];
+        setEvents(ordered.current);
+      }
+      if (deferredCardsPending.current && !c.readerIsMoving()) {
+        deferredCardsPending.current = false;
+        flushDeferredCards((n) => n + 1);
+      }
+    };
+    flush(false);
+    const unsubSettled = c.onMotionSettled(() => flush(false));
+    const unsubTopTouch = c.onTopWallTouch(() => flush(true));
+    return () => {
+      unsubSettled();
+      unsubTopTouch();
+    };
   }, [active]);
 
   const scrollToBottom = () => {
@@ -4363,7 +4582,18 @@ export const ChatPane = memo(function ChatPane({
   // that a pinned reader gets re-pinned through in both directions, at the
   // exact moment they are looking at the bottom of the chat.
   useLayoutEffect(() => {
-    if (optimisticUser && optimisticEchoLanded(events, optimisticUser)) {
+    // THE ANCHOR IS TAKEN THE MOMENT THE ECHO APPEARS, in this same effect, so
+    // there is one place that knows when an echo begins — rather than every
+    // `setOptimisticUser` call site having to remember to stamp one.
+    if (optimisticUser !== echoedText.current) {
+      echoedText.current = optimisticUser;
+      echoIsMachine.current = optimisticUser ? isMachineMessage(optimisticUser) : false;
+      echoAnchor.current = optimisticUser ? newestUserEventId(events, echoIsMachine.current) : null;
+      // A fresh echo cannot already have landed: the line it is standing in
+      // for has not been written yet.
+      if (optimisticUser) return;
+    }
+    if (optimisticUser && optimisticEchoLanded(events, echoAnchor.current, echoIsMachine.current)) {
       setOptimisticUser(null);
     }
   }, [events, optimisticUser]);
@@ -4404,21 +4634,8 @@ export const ChatPane = memo(function ChatPane({
   // connection; evicting the chat while talking would hang up the call.
   useKeepAliveHold('voice', voiceIsLive(voice.state));
 
-  // ── SCREEN REVIEW ──────────────────────────────────────────────────────────
-  //
-  // Both modes, unlike voice: the thing you most often want to review is a web
-  // app being built by the agent in THIS pane, and Agent mode is where that
-  // agent usually lives. Nothing is sent without the press below — the note
-  // list is the review-before-send affordance, and it is the only defence
-  // against a mishearing or a bad split, both of which read plausibly.
-  const review = useReview(paneId);
-  // Screen review holds a display+mic capture while recording and unsent
-  // transcribed notes in memory only — evicting would kill capture and drop
-  // every recorded note.
-  useKeepAliveHold('review', review.state.phase !== 'idle' || review.state.items.length > 0);
-
   // ── THE LEFT CLUSTER IS ONE BUTTON, ON EVERY LAYOUT ───────────────────────
-  // It was three permanent targets (attach, review a screen, dictate) and then,
+  // It was several permanent targets (attach, dictate, …) and then,
   // for one revision, three on desktop and one on touch — on the argument that
   // a mouse has room and hover where a thumb has neither.
   //
@@ -4432,7 +4649,7 @@ export const ChatPane = memo(function ChatPane({
   // progress is not an action waiting to be taken, it is the thing you are
   // doing. Its elapsed time and its stop cannot live behind a `+`, so a live
   // control leaves the sheet and sits back in the row until it is finished.
-  const toolsIdle = review.state.phase === 'idle' && !voiceIsLive(voice.state);
+  const toolsIdle = !voiceIsLive(voice.state);
   // …and WHERE the idle controls go is a layout question, because the two
   // layouts have different amounts of room and different pointers:
   //   · a phone gets one `+` and a sheet, the shape every composer on that
@@ -4456,15 +4673,6 @@ export const ChatPane = memo(function ChatPane({
   useEffect(() => {
     if (!collapsedTools) setToolsOpen(false);
   }, [collapsedTools]);
-  const sendReview = () => {
-    const outgoing = composeReviewMessage(sendableNotes(review.state.items));
-    if (!outgoing) return;
-    // The SAME path a typed message takes, queueing behind a busy agent like
-    // any other. The frames are already uploaded attachments, so what goes out
-    // is text with their paths in it — see shared/src/review.ts.
-    if (!deliver(outgoing)) return;
-    review.reset();
-  };
 
   // ONE tool-resolution index for everything below (and one place for the
   // "a tool_use is resolved when a tool_result shares its toolUseId" rule).
@@ -5025,14 +5233,7 @@ export const ChatPane = memo(function ChatPane({
       if (e.kind === 'tool_result')
         return <ToolRow key={e.id} result={e} anchorId={anchorId} onOpen={setOpenTool} />;
       return (
-        <ChatRow
-          key={e.id}
-          event={e}
-          anchorId={anchorId}
-          onOpenImage={setOpenImage}
-          hl={hl}
-          onFork={forkFromMessage}
-        />
+        <ChatRow key={e.id} event={e} anchorId={anchorId} onOpenImage={setOpenImage} hl={hl} />
       );
     };
 
@@ -5131,11 +5332,6 @@ export const ChatPane = memo(function ChatPane({
 
     return (
       <>
-        {loadingOlder ? (
-          <div className="chat-load-earlier-spinner" aria-hidden="true">
-            <div className="chat-empty-spinner" />
-          </div>
-        ) : null}
         {/* The spawn cards, dropped in WHERE THE SPAWN HAPPENED — the child's
             `created_at` against the entries' own times. Everything that makes
             them what they are is in that one call: they scroll with the
@@ -5374,7 +5570,6 @@ export const ChatPane = memo(function ChatPane({
   }, [
     showTranscript,
     voiced,
-    loadingOlder,
     // Read by the spawn-card interleave below, to decide whether a card older
     // than the loaded window can be placed yet. It was missing, so a card
     // could sit at the wrong edge until some other dependency changed.
@@ -5383,7 +5578,6 @@ export const ChatPane = memo(function ChatPane({
     jumpTargetId,
     jumpTerms,
     toolIndex,
-    forkFromMessage,
     // The cards live in the transcript now, so the transcript re-renders when a
     // child is spawned or finishes. That is one memo recompute per `tab.updated`
     // for this chat's children — the rows themselves are memoized, which is what
@@ -5594,7 +5788,9 @@ export const ChatPane = memo(function ChatPane({
   // See live-status.ts for why the number must equal the rows.
   const rosterChats = rosterAgents.filter((a) => a.chat).length;
   const liveLabel = liveStatusLabel({
-    chats: rosterChats,
+    // Child chats are NOT passed: the work-drawer button already spins for
+    // them. See live-status.ts — this cell now carries only the population
+    // that has no row anywhere else.
     subagents: rosterAgents.length - rosterChats,
     turnActive: sending,
   });
@@ -5710,8 +5906,6 @@ export const ChatPane = memo(function ChatPane({
       {...(session?.assistant ? { assistant: session.assistant } : {})}
       liveLabel={liveLabel}
       agents={rosterAgents}
-      background={backgroundLive}
-      backgroundCommands={backgroundCommands}
       onOpenChat={openChat}
       mode={mode}
       stale={staleRunner}
@@ -5742,7 +5936,7 @@ export const ChatPane = memo(function ChatPane({
    *
    * Three states, and only the first two are about layout:
    *  · collapsed  — one `+` and a sheet (touch, everything idle)
-   *  · labelled   — Attach / Review a screen, named (desktop, everything idle)
+   *  · labelled   — Attach / Fork, named (desktop, everything idle)
    *  · expanded   — the real controls, whenever one of them is LIVE. A
    *    recording is not an action waiting to be taken, it is the thing you are
    *    doing, and its elapsed time and its stop cannot sit behind a `+`.
@@ -5774,20 +5968,6 @@ export const ChatPane = memo(function ChatPane({
             <SvgScreenlessAttach />
             Attach a file
           </button>
-          {review.available ? (
-            <button
-              type="button"
-              role="menuitem"
-              className="chat-tools-item"
-              onClick={() => {
-                setToolsOpen(false);
-                void review.start();
-              }}
-            >
-              <SvgScreen />
-              Review a screen
-            </button>
-          ) : null}
           {voiceMic && voice.supported ? (
             <button
               type="button"
@@ -5841,17 +6021,6 @@ export const ChatPane = memo(function ChatPane({
         <SvgScreenlessAttach />
         Attach
       </button>
-      {review.available ? (
-        <button
-          type="button"
-          className="chat-tool-btn"
-          onClick={() => void review.start()}
-          title="Review a screen — talk while you point"
-        >
-          <SvgScreen />
-          Review a screen
-        </button>
-      ) : null}
       {/* NO DICTATE BUTTON. The mic is the composer's own right-hand button
           while the field is empty (mic → send → queue, as drawn): dictation
           REPLACES typing, where everything else here adds something to a
@@ -5861,8 +6030,7 @@ export const ChatPane = memo(function ChatPane({
           carries this chat's real history (copied on disk by the server),
           rather than an empty chat told to read a 200-line tail. Backends that
           cannot be forked (Cursor, Antigravity) stay visible as muted and say
-          honestly why on hover or click — never silently opening an empty chat.
-          Per-message "Fork from here" lives on the assistant messages. */}
+          honestly why on hover or click — never silently opening an empty chat. */}
       <button
         type="button"
         className={`chat-tool-btn${!forkCap.canFork ? ' -unavailable' : ''}`}
@@ -5889,13 +6057,6 @@ export const ChatPane = memo(function ChatPane({
       >
         <SvgAttach />
       </button>
-      <ReviewButton
-        state={review.state}
-        available={review.available}
-        unconfigured={review.unconfigured}
-        onStart={() => void review.start()}
-        onStop={() => void review.stop()}
-      />
       {voiceMic ? (
         <VoiceControl
           state={voice.state}
@@ -5964,11 +6125,18 @@ export const ChatPane = memo(function ChatPane({
             <button
               type="button"
               className="chat-drawer-open"
-              data-running={runningSubs > 0 ? 'true' : undefined}
+              data-running={runningSubs > 0 || backgroundLive > 0 ? 'true' : undefined}
+              data-testid="chat-drawer-open"
               aria-expanded={drawerOpen}
-              aria-label="This chat’s work — sub-chats and artifacts"
-              title="This chat’s work — sub-chats and artifacts"
-              onClick={() => setDrawerOpen((o) => !o)}
+              aria-label={drawerTitle}
+              title={drawerTitle}
+              onClick={() => {
+                // Opened while a command runs, it opens ONTO the commands —
+                // unless the reader left a sub-chat open in there.
+                if (!drawerOpen && backgroundLive > 0)
+                  setDrawer((d) => (d.paneId ? d : { tab: 'subchats', paneId: null }));
+                setDrawerOpen((o) => !o);
+              }}
             >
               <SvgWorkDrawer />
               {/* ── THE BADGE IS A SPINNER WHILE ANYTHING RUNS ──────────
@@ -5983,15 +6151,18 @@ export const ChatPane = memo(function ChatPane({
                   own job, one tap away, and it is almost always one; whether
                   work is happening at all is the thing a closed drawer has
                   to be able to say. */}
-              {runningSubs > 0 ? (
+              {runningSubs > 0 || backgroundLive > 0 ? (
                 <span
                   className="chat-drawer-open__count -spinning"
-                  aria-label={`${runningSubs} running`}
+                  aria-label={`${runningSubs + backgroundLive} running`}
                 />
               ) : null}
             </button>
             {drawerOpen ? (
               <ChatDrawer
+                commands={commandRows}
+                outputs={taskOutputs}
+                onReadOutput={readTaskOutput}
                 tabId={spawnParent ?? tabId}
                 corpus={spawnCorpus}
                 actions={chatActions}
@@ -6077,6 +6248,15 @@ export const ChatPane = memo(function ChatPane({
           aria-label="Conversation"
         >
           <div className="chat-list">
+            {/* Out-of-flow top spinner: kept outside `body`'s useMemo so
+              toggling `loadingOlder` mid-scroll never rebuilds the transcript
+              tree on a phone. Still a direct child of `.chat-list` (position:
+              relative) so it rides with the log at 0px flow height. */}
+            {showTranscript && (loadingOlder || hasDeferredOlder) ? (
+              <div className="chat-load-earlier-spinner" aria-hidden="true">
+                <div className="chat-empty-spinner" />
+              </div>
+            ) : null}
             {/* ── THE END OF THE AUTOMATIC BUDGET ────────────────────────────
               Not an error and not a spinner: the history is all still there,
               muxpad has simply stopped dragging it in on its own. One click
@@ -6491,18 +6671,6 @@ export const ChatPane = memo(function ChatPane({
                 onDismiss={() => voice.stop('user')}
               />
             ) : null}
-            {/* A review in progress, or a list waiting to be sent. Renders
-              nothing at rest — this strip costs the same space the last
-              message occupies. */}
-            <ReviewPanel
-              state={review.state}
-              elapsedMs={review.elapsedMs}
-              onStop={() => void review.stop()}
-              onScrap={review.scrap}
-              onSend={sendReview}
-              onDiscard={review.reset}
-              log={review.log}
-            />
             {/* Absolutely positioned (see ChatMentionPicker.css): the composer
               wrap's measured height is what reserves room at the foot of the
               transcript, so a picker in its flow would scroll the conversation
@@ -6908,7 +7076,7 @@ export const ChatPane = memo(function ChatPane({
               ) : null}
               {/* ── THE TOOL ROW — DESKTOP ONLY ─────────────────────────
                   Everything that is about this chat rather than about the
-                  words in the box: Attach, Review a screen and Fork on the
+                  words in the box: Attach and Fork on the
                   left, the model chip at the far end.
 
                   A PHONE GETS NO ROW. "I don't want that stuff to take up

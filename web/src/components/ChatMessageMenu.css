@@ -1,0 +1,49 @@
+/* ── A message's long-press menu (touch) ─────────────────────────────────
+   On touch the assistant message is not selectable: the platform's own
+   selection would race the hold, and the menu's "Copy" takes the whole
+   message. ChatMessageMenu.tsx has the why. */
+@media (hover: none) {
+  .chat-turn-assistant > .chat-msg {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  .chat-turn-assistant[data-pressing="true"] > .chat-msg {
+    opacity: 0.7;
+    transition: opacity 400ms var(--ease, ease);
+  }
+}
+
+/* ── The menu itself ───────────────────────────────────────────────── */
+.chat-msg-menu {
+  position: fixed;
+  z-index: 1200;
+  min-width: 200px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-elev);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--shadow-lg);
+  font-family: var(--ui-font, inherit);
+  font-size: 0.9375rem;
+}
+.chat-msg-menu-item {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  text-align: left;
+  background: transparent;
+  border: none;
+  border-radius: 7px;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.chat-msg-menu-item:active,
+.chat-msg-menu-item:hover {
+  background: var(--bg-hover);
+}

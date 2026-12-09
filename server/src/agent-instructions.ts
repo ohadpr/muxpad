@@ -503,6 +503,95 @@ export const INSTRUCTION_TOPICS_ALL: Readonly<Record<string, string>> = {
   means the user has to guess which one is current, which is precisely the
   problem \`--update\` exists to prevent.
 `,
+  slack: `<!--cap:slack-->
+- \`muxpad slack\` — the company Slack, read/write, from any chat or terminal
+  and any harness. \`slack read <channel-name|conversationID> [--since=2h]\`, \`slack search
+  "<query>"\`, \`slack post <channel-name|conversationID> "<text>"\`,
+  \`slack unpost <channelID> <ts>\`, \`slack channels\`.
+
+  **ONLY WHEN ASKED.** Reading reaches the user's DMs and every private channel
+  they are in — it is their whole working life, not a public corpus. Go when a
+  task actually needs it ("what did a teammate say about X", "post the result to
+  #eng"); do not browse it for context nobody requested.
+
+  **IT IS SCOPED TO ONE MACHINE, AND IT MAY NOT BE THIS ONE.** Connectors are
+  host-scoped: Slack belongs to the work machine, the mail archive to the
+  personal one, and the split exists so that work chats cannot read personal
+  mail and personal chats cannot post to Slack. A refusal here names the rule
+  and the machine that may — report it and move on. It is not a fault, not
+  something to retry, and not something to route around by asking another chat
+  to do it for you: who DIRECTED a call is checked as well as who made it.
+
+  **WRITE IT FOR A PHONE, IN SLACK'S OWN FORMATTING.** Reported with a
+  screenshot of a thread reply that read as a wall of text: single newlines
+  between ideas, no bullets, long sentences, and a code span around an event
+  name in a post to people who do not write code.
+
+  Slack's \`chat.postMessage\` takes mrkdwn, which is NOT Markdown, and the
+  differences are exactly the ones that make a post unreadable:
+
+   · **A blank line between paragraphs and between points.** A single newline
+     is a line break, not a paragraph — Slack gives it no spacing.
+   · **Lists are literal.** One item per line starting with \`• \` (the real
+     character) or \`1.\` for steps. A Markdown \`- \` or \`* \` list does not
+     render, and nested indents do nothing.
+   · **Open with a one-line *bold* summary**, then short bullets: two lines
+     each on a phone, five or six at most.
+   · **\`*bold*\` is single asterisks**; \`**double**\` is literal. \`_italics_\`
+     sparingly. \`#\` headings are not supported at all.
+   · **\`code\` is for things the reader will COPY** — a command, an id. Not for
+     jargon, and not for an event name in a message to non-engineers. Say it
+     in words.
+   · **Links go at the end, one per line**, as \`<url|label>\`.
+   · **\`<@USERID>\` only when you need that person's attention**, at the start.
+
+  Then read it back as it will land on a phone. Longer than a screen means cut
+  it or link a document.
+
+  **THREE RULES, AND THEY ARE ENFORCED ON THE SERVER, NOT TRUSTED TO YOU.**
+
+  **1 · Every message goes out as the USER.** There is no bot identity and no
+  flag to ask for one. A bot DM does not land in the user's conversation with
+  that person — it lands in THEIR separate DM with "muxpad", which the user
+  cannot see and, if the timestamp is lost, cannot delete. So a message muxpad
+  sends is a message the user sent: their name, their conversation, their
+  audit log.
+
+  **2 · Every message is prefixed 🤖.** Added by the server, not by you.
+  Sending under the user's name is right about where it lands and who owns it;
+  it is not a claim that they typed it, and the reader is owed that.
+
+  **3 · SLACK REQUIRES HUMAN APPROVAL.** Every workspace can request Slack;
+  the protected broker requires a passkey approval or an active timed grant.
+  Workspace settings never authorize Slack access.
+
+  **APPROVAL IS INLINE AND AUTOMATIC.** Run the requested command and wait
+  for its final tool result. muxpad opens the approval dialog in this chat;
+  the command waits and continues after approval. Do not narrate the approval
+  process, ask the user to click the dialog, or end the task while it is pending.
+  Never claim a request is pending, approved, expired or sent without a tool
+  result establishing that state. A failed command is not a pending approval.
+  Bare channel names and #channel names both use an exact approved lookup.
+  Use exact @username for DMs (approval-controlled user lookup then DM open; no fuzzy match).
+  Also: \`slack user <@username|userID>\`, \`slack thread <channel|@user|ID> <ts>\`,
+  \`slack post <channel|@user|ID> "text" --thread=<ts>\`,
+  \`slack react <channel|@user|ID> <ts> <emoji> [--remove]\`,
+  \`slack edit <channel|@user|ID> <ts> "text"\`,
+  \`slack upload <channel|@user|ID> <file> [--text="message"] [--thread=ts]\`.
+  Edits are limited to the last 500 messages recorded as sent by muxpad. Uploads
+  snapshot at most 10 MiB; the exact content hash and destination are approved.
+  Missing Slack scopes require a token update, never a credentials fallback.
+  Never resubmit an uncertain send: it could duplicate a message.
+
+  **THERE IS NO SLACK TOKEN FOR YOU TO FIND.** The isolated broker holds it;
+  the CLI presents a proof the server issued to this chat
+  (\`MUXPAD_PANE_KEY\`), and the server checks workspace access. Neither
+  changing folders nor declaring a workspace grants access. For an actual
+  refusal, report the concrete error briefly. Do not switch chats, change
+  workspace permissions, or look for credentials to bypass it.
+
+<!--/cap:slack-->
+`,
   mentions: `## \`@mentions\` — a chat handed to you as CONTEXT
 
 When the user mentions another chat (\`@billing-fix\`), the message still comes to
@@ -915,6 +1004,25 @@ get is a row of its own in the rail. So if the user asks where their sub-agent
 went, the answer is: the card where you launched it, this chat's work drawer
 while it runs, and the chip when it reports.
 
+**NOTHING YOU MAKE GETS A ROW IN THE RAIL UNLESS THE USER ASKED FOR ONE.**
+
+The rail is the user's own list of ongoing work. A row there reads as a thing
+they started and are keeping; a drawer entry reads as a detail of the
+conversation that made it. So anything you create — a worker, a scratch
+terminal, a shell on another machine — belongs in THIS chat's drawer, and gets
+a top-level row only when they asked for a new chat in so many words.
+
+\`muxpad agent new\` already does this: run from inside a chat it nests
+automatically. The trap is going around it. \`POST /api/tabs\` is the same
+door with none of the manners — omit \`spawned_by_pane\` and whatever you made
+lands in the rail, which is how a throwaway terminal called \`zz-agy-install\`
+turned up in somebody's sidebar beside their real work. If you must use the
+API directly, pass \`spawned_by_pane\`; if something is already in the wrong
+place, \`muxpad agent adopt <paneId> --into=<paneId>\` moves it without
+restarting anything or changing an id.
+
+And CLEAN UP what was only ever scaffolding: \`muxpad tab delete <tabId>\`
+when the job it existed for is done.
 **SO DO NOT PASTE THE LINK YOURSELF.** The card already carries it, live and
 correct. A second copy in your own prose is at best a duplicate and at worst
 wrong — which is what happened, three times in one chat, and what the person
@@ -939,12 +1047,37 @@ through \`tail\`/\`grep\` to find the url: the field is already a field.
 
     muxpad agent new "…"                    # instant: tell me as each one finishes
     muxpad agent new --deliver=batch "…"    # hold this one until its siblings are done
+    muxpad agent new --deliver=none "…"     # a STANDING worker: never report to me
 
 Batching turns a twenty-way fan-out into ONE message instead of twenty turns,
 which is what you want for a SURVEY — twenty independent answers that want
 reading together. It is wrong for a PIPELINE: a worker that finished in thirty
 seconds would wait behind the slowest one while you sit with nothing to do and
 work you could already act on is finished.
+
+\`none\` is neither, and it is for a different kind of worker: one that RUNS FOR
+EVER and decides for itself what is worth passing on. A triage agent taking a
+hundred alerts a day does not have a hundred results for you — it has two, and
+it will send them itself with \`muxpad agent send\`. Without this it reports at
+the end of every turn, and the parent's context is gone by lunchtime. Its turns
+still happen, its transcript still holds them, and you can still read it from
+the drawer or through \`@\`; nothing wakes you.
+
+Pair it with \`--pin\`: a sub-chat is a worker, so the retirement sweep retires
+one whose work has settled, and a pin is the universal override. Delivery off
+without the pin is a standing agent that stops running; the pin without
+delivery off is the flood.
+
+**A CHAT THAT ALREADY EXISTS CAN BE MOVED INTO A DRAWER.**
+
+    muxpad agent adopt <paneId> --into=<paneId> --deliver=none --pin
+    muxpad agent adopt <paneId> --detach        # back out to a top-level chat
+
+It keeps its id, its panes AND THEIR PANE IDS, its transcript and its session —
+the rail and the drawer are both derived from one column. That is the point:
+anything addressing the pane from outside muxpad (a watcher that wrote the pane
+id to a file) keeps working across the move, which re-creating the chat as a
+sub-chat would have broken.
 
 Only you know which shape the job is. Waiting is therefore the thing you ASK
 for: if you do not think about it, you get told as soon as there is something

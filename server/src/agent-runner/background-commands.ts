@@ -62,11 +62,50 @@ export interface BackgroundCommand {
    * invisible" failure this replaces.
    */
   toolUseId?: string;
+  /**
+   * The SDK's own one-line name for it — the Bash call's `description`, or the
+   * command itself when the model gave none. Carried by the LEVEL message, so
+   * a command can be named even when its launching tool_use is outside the
+   * part of the transcript the chat has loaded.
+   */
+  description?: string;
 }
+
+/**
+ * How a background command ENDED, from the SDK's `task_notification`.
+ *
+ * HISTORY, NOT MEMBERSHIP. Nothing here decides whether a command is running —
+ * the level set alone does that, and a record here never puts anything back
+ * in it. It exists because the end is the one fact the chat cannot read off
+ * its own transcript: Claude writes the completion notice as an `attachment`
+ * line, which the transcript normalizer does not surface, so without this a
+ * finished command could say only "not running" and never "exit code 1".
+ */
+export interface FinishedCommand {
+  taskId: string;
+  toolUseId?: string;
+  description?: string;
+  status: string;
+  /** The SDK's own one-liner, e.g. `Background command "…" completed (exit code 0)`. */
+  summary?: string;
+  durationMs?: number;
+  endedAt: number;
+}
+
+/** How many command ids are remembered as "a command", to recognise its end. */
+const KNOWN_CAP = 256;
 
 export class BackgroundCommands {
   /** taskId → entry. Replaced wholesale by every level message. */
   private live = new Map<string, BackgroundCommand>();
+  /**
+   * Every command id the level has EVER called a command (bounded, oldest
+   * evicted), so a `task_notification` arriving after the level already
+   * dropped it can still be recognised as a command's end rather than some
+   * other task type's. Read only by `finish`; never consulted for membership.
+   */
+  private known = new Map<string, BackgroundCommand>();
+  private ended: FinishedCommand[] = [];
 
   /**
    * The authoritative LEVEL signal: the complete set of live background tasks.
@@ -77,12 +116,19 @@ export class BackgroundCommands {
    * declared shape, and dropping an unknown-typed live task would under-report
    * running work, which is the failure direction that loses results.
    */
-  reconcile(tasks: readonly { task_id: string; task_type?: string }[]): void {
+  reconcile(tasks: readonly { task_id: string; task_type?: string; description?: string }[]): void {
     const next = new Map<string, BackgroundCommand>();
     for (const t of tasks) {
       if (t.task_type !== undefined && t.task_type !== LOCAL_BASH) continue;
-      const prev = this.live.get(t.task_id);
-      next.set(t.task_id, prev ?? { taskId: t.task_id });
+      const entry = this.live.get(t.task_id) ?? { taskId: t.task_id };
+      if (typeof t.description === 'string' && t.description) entry.description = t.description;
+      next.set(t.task_id, entry);
+      this.known.delete(t.task_id);
+      this.known.set(t.task_id, entry);
+      if (this.known.size > KNOWN_CAP) {
+        const oldest = this.known.keys().next().value;
+        if (oldest !== undefined) this.known.delete(oldest);
+      }
     }
     this.live = next;
   }
@@ -112,6 +158,46 @@ export class BackgroundCommands {
     this.live.delete(taskId);
   }
 
+  /**
+   * A `task_notification` for `taskId`: how did it end? Returns the record
+   * for a task this class has known as a COMMAND, and null for anything else
+   * (an agent, a Monitor, an id from before this runner) — so the caller
+   * reports ends of commands and nothing it would have to guess about.
+   *
+   * Removes it from the live set too, exactly like `done`: an edge, not the
+   * truth, with the level message still the authority.
+   */
+  finish(
+    taskId: string,
+    end: { status: string; summary?: string; toolUseId?: string; durationMs?: number },
+    now = Date.now(),
+  ): FinishedCommand | null {
+    const entry = this.live.get(taskId) ?? this.known.get(taskId);
+    this.live.delete(taskId);
+    if (!entry) return null;
+    const toolUseId = end.toolUseId ?? entry.toolUseId;
+    const record: FinishedCommand = {
+      taskId,
+      ...(toolUseId ? { toolUseId } : {}),
+      ...(entry.description ? { description: entry.description } : {}),
+      status: end.status,
+      ...(end.summary ? { summary: end.summary } : {}),
+      ...(typeof end.durationMs === 'number' ? { durationMs: end.durationMs } : {}),
+      endedAt: now,
+    };
+    this.known.delete(taskId);
+    this.ended.push(record);
+    return record;
+  }
+
+  /** Ends recorded since the last call, oldest first — the session loop
+   *  reports each once. */
+  takeEnded(): FinishedCommand[] {
+    const out = this.ended;
+    this.ended = [];
+    return out;
+  }
+
   /** How many commands are running. The whole public question. */
   get size(): number {
     return this.live.size;
@@ -131,5 +217,7 @@ export class BackgroundCommands {
    *  a new session's level signal describes a different process's work. */
   clear(): void {
     this.live.clear();
+    this.known.clear();
+    this.ended = [];
   }
 }

@@ -143,3 +143,69 @@ describe('the rules membership follows', () => {
     expect(c.size).toBe(0);
   });
 });
+
+describe('how a command ENDED — history, never membership', () => {
+  const bash = (task_id: string, description?: string) => ({
+    task_id,
+    task_type: 'local_bash',
+    ...(description ? { description } : {}),
+  });
+
+  it('carries the SDK description from the level message', () => {
+    const c = new BackgroundCommands();
+    c.reconcile([bash('x', 'Run the server suite')]);
+    expect(c.list()[0]?.description).toBe('Run the server suite');
+  });
+
+  it('records the end of a command the level has ALREADY dropped', () => {
+    // The level and the notification race. A notification that arrives after
+    // the level forgot the task must still be recognised as a command's end,
+    // or the chat could never say how it finished.
+    const roster = new SubagentRoster(() => {});
+    const c = new BackgroundCommands();
+    applyTaskLifecycle(
+      roster,
+      { subtype: 'background_tasks_changed', tasks: [bash('x', 'sleep')] },
+      c,
+    );
+    applyTaskLifecycle(roster, { subtype: 'background_tasks_changed', tasks: [] }, c);
+    applyTaskLifecycle(
+      roster,
+      {
+        subtype: 'task_notification',
+        task_id: 'x',
+        tool_use_id: 'toolu_1',
+        status: 'completed',
+        summary: 'Background command "sleep" completed (exit code 0)',
+      },
+      c,
+    );
+    const [ended] = c.takeEnded();
+    expect(ended).toMatchObject({
+      taskId: 'x',
+      toolUseId: 'toolu_1',
+      description: 'sleep',
+      status: 'completed',
+    });
+    expect(c.takeEnded()).toEqual([]);
+    expect(c.size).toBe(0);
+  });
+
+  it('reports nothing for a task it never knew as a command', () => {
+    // An agent's notification, or one from before this runner: no guessing.
+    const c = new BackgroundCommands();
+    expect(c.finish('agent-1', { status: 'completed' })).toBeNull();
+    expect(c.takeEnded()).toEqual([]);
+  });
+
+  it('cannot put anything back in the live set', () => {
+    const c = new BackgroundCommands();
+    c.reconcile([bash('x')]);
+    c.reconcile([]);
+    c.finish('x', { status: 'failed' });
+    expect(c.size).toBe(0);
+    // …and a late start edge still cannot resurrect it.
+    c.bind('x', 'toolu_2');
+    expect(c.size).toBe(0);
+  });
+});

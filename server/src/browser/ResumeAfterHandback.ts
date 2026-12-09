@@ -111,25 +111,33 @@ export function handbackMessage(
 }
 
 /**
- * The pane a browser's conversation is currently running in.
+ * The pane carrying a chat's agent — THE one definition of it. Cron results,
+ * browser handbacks, the awaiting-a-person dot and the cards page all ask this.
  *
- * Resolved at the moment of the handback rather than remembered from the
- * summons, because a pane is not durable: a conversation survives its pane being
- * respawned, and a pane id captured when the card went up can easily be dead by
- * the time somebody gets to their phone. The TAB is the conversation, and the
- * pane is only ever the current address of it.
+ * A chat is the newest pane in the tab with an `agent_sessions` row. Not
+ * `panes.kind`: no production pane has ever been written with kind `agent` —
+ * a chat is a `shell` pane running `muxpad agent`, and the session row is what
+ * makes it a chat rather than a terminal. This used to select
+ * `kind = 'agent'`, answered "no agent" for every chat that ever existed, and
+ * passed its tests because they inserted `kind='agent'` rows by hand.
+ *
+ * Resolved at the moment of delivery rather than remembered, because a pane is
+ * not durable: a conversation survives its pane being respawned, and a pane id
+ * captured when a card went up can easily be dead by the time somebody gets
+ * to their phone. The TAB is the conversation, and the pane is only ever the
+ * current address of it.
  */
 export function agentPaneForTab(db: Database.Database, tabId: string): string | null {
   try {
     const row = db
       .prepare(
-        `SELECT id FROM panes WHERE tab_id = ? AND kind = 'agent'
-          ORDER BY created_at DESC LIMIT 1`,
+        `SELECT p.id FROM panes p JOIN agent_sessions s ON s.pane_id = p.id
+          WHERE p.tab_id = ? ORDER BY p.created_at DESC LIMIT 1`,
       )
       .get(tabId) as { id: string } | undefined;
     return row?.id ?? null;
   } catch {
-    // A schema that predates agent panes. Nobody to tell.
+    // A schema without panes or agent sessions. Nobody to tell.
     return null;
   }
 }

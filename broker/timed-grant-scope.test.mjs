@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { Broker } from './core.mjs';
@@ -117,6 +118,10 @@ test('under timedGrants:read the grant covers the five read verbs and no others'
   const r = await ask(f, 'slack.read', 'local');
   await approveFor(f, r, '1h', session, 'slack-team-read-v1');
   const grant = f.broker.listGrants()[0];
+  // `slack.dm` is NOT here. It notifies nobody, which is why it was briefly
+  // added — but a `D…` handle is unreachable any other way under a read
+  // grant, so including it made `users` → `dm` → `read` an unattended path to
+  // the owner's private one-to-one history. See capabilities.mjs.
   assert.deepEqual([...grant.actions].sort(), [
     'slack.channels',
     'slack.read',
@@ -247,4 +252,104 @@ test('an unnamed origin is treated as unverifiable, not as local', async () => {
     approveFor(f, r, '1h', session, 'slack-team-all-v2'),
     /can only be approved once from "unknown"/,
   );
+});
+
+/**
+ * ── THE QUEUE A NEW GRANT CLEARS, AND THE ONE IT MUST NOT ─────────────────
+ *
+ * A grant used to be consulted exactly once per request, as it was minted. An
+ * agent that fired several Slack calls in one turn therefore produced several
+ * pending requests before any grant existed, and approving one left the rest
+ * each demanding their own dialog — reported as "why does it keep asking me?"
+ * with a permission on screen that said all agents could do this until
+ * revoked.
+ *
+ * Sweeping them is what the grant already means: every one of them would have
+ * dispatched without a dialog had it arrived a second later. What must NOT
+ * widen is who the grant speaks for — so the sweep asks `grantCovers`, the
+ * same predicate the mint path uses, and applies the same origin rule.
+ */
+test('a new grant dispatches the requests that were already waiting', async () => {
+  const f = fixture();
+  const session = f.pair();
+  const queued = await ask(f, 'slack.read', 'local');
+  const asked = await ask(f, 'slack.post', 'local');
+  assert.equal(f.broker.get(queued.id).state, 'pending');
+  assert.equal((await approveFor(f, asked, '1h', session, 'slack-team-all-v2')).state, 'complete');
+  assert.equal(f.broker.get(queued.id).state, 'complete');
+});
+
+test('…but NOT one from a DIFFERENT machine: the scope binds the origin', async () => {
+  // A grant's scope is {teamID, origin, permissionScope}, so a request from
+  // another machine is not covered and the sweep cannot reach it. Stated as
+  // what it is: this passes on scope equality, NOT on the origin-proof check
+  // inside the sweep — removing that line leaves this test green, which is
+  // how it was found to be claiming more than it proved. The proof check is
+  // pinned by its own source test below, following the convention in
+  // passkey-approval.test.mjs for exactly this reason.
+  const f = fixture();
+  const session = f.pair();
+  const elsewhere = await ask(f, 'slack.read', 'trayo');
+  const asked = await ask(f, 'slack.post', 'local');
+  assert.equal((await approveFor(f, asked, '1h', session, 'slack-team-all-v2')).state, 'complete');
+  assert.equal(f.broker.get(elsewhere.id).state, 'pending');
+});
+
+test('the sweep hands timedOriginTrusted the PROOF, not just the label', async () => {
+  // A behavioural test cannot reach this: `originVerified` is stamped
+  // non-configurable at creation, so a fixture cannot forge a verified remote
+  // request. What CAN be pinned is the shape of the call, which is where this
+  // family of bug has landed twice — `timedOriginTrusted(origin, proven)`
+  // returns `proven === true` for anything non-local, so passing ONE argument
+  // answers false for every remote host forever, and passing the label alone
+  // would answer TRUE for a machine that merely claims a name.
+  const src = await readFile(new URL('./core.mjs', import.meta.url), 'utf8');
+  const sweep = src.slice(src.indexOf('async sweepPending('));
+  const body = sweep.slice(0, sweep.indexOf('\n  }'));
+  const calls = [...body.matchAll(/timedOriginTrusted\(([^)]*)\)/g)].map((m) => m[1].trim());
+  assert.deepEqual(calls, ['r.origin, r.originVerified']);
+});
+
+test('a queued WRITE is NEVER swept, at any setting — the payload was never seen', async () => {
+  // THE FINDING THAT NARROWED THIS. The default install does not set
+  // `timedGrants: 'read'`, so the timed scope is the FULL scope and the sweep
+  // covered writes: a `slack.post` the owner had seen and deliberately left to
+  // expire was dispatched the moment they approved `slack.channels` in another
+  // chat. What you consent to for a write is the PAYLOAD, and a grant issued
+  // before the payload existed cannot have covered it.
+  const f = fixture();
+  const session = f.pair();
+  const queuedWrite = await ask(f, 'slack.post', 'local');
+  const read = await ask(f, 'slack.channels', 'local');
+  assert.equal((await approveFor(f, read, '1h', session, 'slack-team-all-v2')).state, 'complete');
+  assert.equal(f.broker.get(queuedWrite.id).state, 'pending');
+});
+
+test('…and opening a DM is not a read either, so it cannot be swept', async () => {
+  // `slack.dm` was briefly in `readActions`, on the grounds that it notifies
+  // nobody. A `D…` handle is not reachable any other way under a read grant,
+  // so that turned `slack.users` → `slack.dm` → `slack.read` into an
+  // unattended path to the owner's private one-to-one history.
+  const f = fixture();
+  const session = f.pair();
+  const dm = await f.broker.create({
+    origin: 'local',
+    action: 'slack.dm',
+    payload: { user: 'U01ABCDEF' },
+  });
+  const read = await ask(f, 'slack.read', 'local');
+  assert.equal((await approveFor(f, read, '1h', session, 'slack-team-all-v2')).state, 'complete');
+  assert.equal(f.broker.get(dm.id).state, 'pending');
+});
+
+test('under timedGrants:read a queued WRITE is not swept in by a read grant', async () => {
+  // The read grant covers the read set and nothing else, at mint time and in
+  // the sweep alike: a write dispatched off a permission somebody approved
+  // for reading is the silent failure the whole scope split exists to stop.
+  const f = fixture({ timedGrants: 'read' });
+  const session = f.pair();
+  const write = await ask(f, 'slack.post', 'local');
+  const read = await ask(f, 'slack.read', 'local');
+  assert.equal((await approveFor(f, read, '1h', session, 'slack-team-read-v1')).state, 'complete');
+  assert.equal(f.broker.get(write.id).state, 'pending');
 });

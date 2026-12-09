@@ -74,8 +74,17 @@ const SLACK: Record<string, VerbRule> = {
   'slack.channels': { kind: 'read', timed: true },
   'slack.users': { kind: 'read', timed: true },
   'slack.thread': { kind: 'read', timed: true },
+  // A LOOKUP, NOT A SEND. `conversations.open` turns a person into the `D…`
+  // conversation id a post has to be addressed to; the recipient is not
+  // notified and nothing appears anywhere. Classed as an untimed write that
+  // notifies others, it demanded its own single-use approval before every DM
+  // — so a standing grant that covered the message did not cover addressing
+  // it, and "approve forever" kept asking on the next DM.
+  //
+  // `timed: true` with the reads: it may ride a grant, and the thing it can
+  // leak is the same thing `slack.users` can — that a person exists.
+  'slack.dm': { kind: 'read', timed: true, notifiesOthers: false },
   'slack.post': { kind: 'write', timed: false, notifiesOthers: true },
-  'slack.dm': { kind: 'write', timed: false, notifiesOthers: true },
   'slack.react': { kind: 'write', timed: false, notifiesOthers: true },
   'slack.edit': { kind: 'write', timed: false, notifiesOthers: true },
   'slack.unpost': { kind: 'write', timed: false, notifiesOthers: true },

@@ -78,11 +78,27 @@ export function slackPasskeyRoutes(deps: {
     if (c.req.param('operation') === 'decision') deps.track(result);
     return c.json(result);
   });
-  app.onError((e, c) =>
-    c.json(
-      { error: 'Passkey relay unavailable; no automatic retry' },
-      e instanceof HTTPException && e.status === 413 ? 413 : 502,
-    ),
-  );
+  // ── KEEP THE BROKER'S OWN SENTENCE, HERE TOO ──────────────────────────
+  //
+  // slack-broker.ts goes to some trouble to preserve what the broker
+  // actually said — "a 4xx is a DECISION and its reason is safe to repeat" —
+  // and then this handler threw it away, so every refusal arrived as
+  // "Passkey relay unavailable". The owner hit it and could not get past it:
+  // "it asks for permission and then the dialog says unable something and
+  // remains there". The broker was explaining itself the whole time into a
+  // handler that was not listening. That is the same lesson slack-broker.ts
+  // already records, learned twice.
+  //
+  // A 5xx stays generic — a fault is not a decision and its internals are
+  // not the user's business.
+  app.onError((e, c) => {
+    if (e instanceof HTTPException && e.status === 413)
+      return c.json({ error: 'Passkey relay unavailable; no automatic retry' }, 413);
+    const err = e as { status?: unknown; brokerReason?: unknown };
+    const status = typeof err?.status === 'number' ? err.status : 0;
+    const reason = typeof err?.brokerReason === 'string' ? err.brokerReason : null;
+    if (status >= 400 && status < 500 && reason) return c.json({ error: reason }, status as 400);
+    return c.json({ error: 'Passkey relay unavailable; no automatic retry' }, 502);
+  });
   return app;
 }

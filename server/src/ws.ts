@@ -73,6 +73,7 @@ import {
   RESPAWN_PROBATION_MS,
   RESPAWN_STARTUP_GRACE_MS,
   RESPAWN_SWEEP_MS,
+  STUCK_TURN_PROBE_MS,
 } from './respawn-policy.js';
 import { runnerIsStale } from './runner-build.js';
 import { safeCwd } from './safe-cwd.js';
@@ -694,6 +695,15 @@ export function attachWsServer(deps: {
     streamBufs.set(paneId, next.length > STREAM_BUF_MAX ? next.slice(-STREAM_BUF_MAX) : next);
   };
   // Fan a frame out to every open chat view of a pane.
+  /**
+   * How each pane's recent background commands ENDED — the drawer's history
+   * (see background-commands.ts, FinishedCommand). Per pane and in the server
+   * rather than on the runner connection, so a runner reconnecting does not
+   * erase what a reader was about to look at. Bounded; never membership.
+   */
+  type EndedCommand = Extract<RunnerFrame, { t: 'background-done' }>['command'];
+  const BACKGROUND_ENDED_CAP = 20;
+  const backgroundEnded = new Map<string, EndedCommand[]>();
   const bcastToPane = (paneId: string, obj: unknown) => {
     for (const fn of chatClients.get(paneId) ?? []) fn(obj);
   };
@@ -936,7 +946,7 @@ export function attachWsServer(deps: {
     backgroundLive: number;
     /** The live set itself, so a (re)connecting client can LIST what is
      *  running rather than only count it. Empty whenever the count is 0. */
-    backgroundCommands: { taskId: string; toolUseId?: string }[];
+    backgroundCommands: { taskId: string; toolUseId?: string; description?: string }[];
     /**
      * When each roster entry's payload last CHANGED, by toolUseId. Not when a
      * frame last arrived — the 5s keepalive re-sends ghosts unchanged, so
@@ -1523,12 +1533,64 @@ export function attachWsServer(deps: {
             } catch {
               // already gone
             }
-          } else {
-            if (waiting > 0 && registered.turnActive) {
+          } else if (waiting > 0 && registered.turnActive) {
+            // ── A REGISTRATION IS NOT A HEARTBEAT ──────────────────────────
+            //
+            // This warned and continued, which for a LOCAL runner is right:
+            // the socket closing is what tells us it died, and until then a
+            // long turn is just a long turn.
+            //
+            // A REMOTE pane has no such guarantee. Its runner's websocket is
+            // proxied through the host link, so when the process on the other
+            // machine dies no FIN reaches this side — the registration
+            // survives with `readyState === OPEN` and `turnActive` stuck true.
+            // The branch above only catches a socket that is NOT open, so the
+            // zombie fell through here and was skipped every twenty seconds,
+            // for ever. Measured: 146 identical warnings for one chat, each
+            // reading `a turn that has been active since
+            // 1970-01-01T00:00:00.000Z` — the epoch being the second tell,
+            // since `lastSendAt` is 0 when no send of ours started that turn.
+            // The reader's message sat queued the whole time and the chat
+            // looked idle. "What's with Funnel analysis, it's stuck."
+            //
+            // So past a threshold we stop believing the registration and go
+            // and LOOK. It is not a turn timeout — turns here legitimately run
+            // for an hour — it is the point at which a pty probe is cheaper
+            // than being wrong, and the probe is what decides, never the clock.
+            const since = registered.lastSendAt || 0;
+            if (Date.now() - since < STUCK_TURN_PROBE_MS) {
               console.warn(
-                `[agent] pane ${pane.id}: ${waiting} message(s) queued behind a turn that has been active since ${new Date(registered.lastSendAt || 0).toISOString()}`,
+                `[agent] pane ${pane.id}: ${waiting} message(s) queued behind a turn that has been active since ${new Date(since).toISOString()}`,
               );
+              continue;
             }
+            let runnerGone: boolean;
+            try {
+              const livePty = await lifecycle().hasPane(pane.id);
+              const fg = livePty ? await lifecycle().getForegroundCommand(pane.id) : null;
+              // No pty, or a pty whose foreground is no longer the runner.
+              runnerGone = !livePty || !fg?.includes('agent-runner');
+            } catch {
+              // Liveness UNKNOWN (ptyd unreachable) is not death — the same
+              // distinction the dead-runner path below is careful about.
+              continue;
+            }
+            if (!runnerGone) {
+              console.warn(
+                `[agent] pane ${pane.id}: ${waiting} message(s) queued behind a turn that has been active since ${new Date(since).toISOString()}`,
+              );
+              continue;
+            }
+            console.warn(
+              `[agent] pane ${pane.id}: runner is gone but its registration is still OPEN (${waiting} message(s) queued) — dropping it and respawning`,
+            );
+            registered.teardown();
+            try {
+              registered.ws.terminate();
+            } catch {
+              // already gone
+            }
+          } else {
             continue;
           }
         }
@@ -3319,6 +3381,27 @@ export function attachWsServer(deps: {
               // generator still covers this worker.
               console.error('[report] stating failed', err);
             }
+          } else if (frame.t === 'background-done') {
+            const c = frame.command;
+            if (!c || typeof c.taskId !== 'string' || typeof c.status !== 'string') return;
+            const list = (backgroundEnded.get(paneId) ?? []).filter((e) => e.taskId !== c.taskId);
+            list.push(c);
+            backgroundEnded.set(paneId, list.slice(-BACKGROUND_ENDED_CAP));
+            bcastToPane(paneId, { t: 'background-done', command: c });
+          } else if (frame.t === 'task-output') {
+            // A background command's output tail, answering a chat's ask. To
+            // every open view of the pane rather than the one that asked: the
+            // runner frame does not say who, the payload is capped at 8 KiB by
+            // the SDK, and it is only ever produced while somebody is looking.
+            if (typeof frame.taskId !== 'string') return;
+            bcastToPane(paneId, {
+              t: 'task-output',
+              taskId: frame.taskId,
+              ...(typeof frame.output === 'string' ? { output: frame.output } : {}),
+              ...(typeof frame.totalBytes === 'number' ? { totalBytes: frame.totalBytes } : {}),
+              ...(frame.truncated === true ? { truncated: true } : {}),
+              ...(typeof frame.error === 'string' ? { error: frame.error } : {}),
+            });
           } else if (frame.t === 'background') {
             // THE DRAIN IS THE EDGE THAT MATTERS. A worker whose turn ended
             // with a command still running was left un-settled on purpose (see
@@ -3800,6 +3883,9 @@ export function attachWsServer(deps: {
                       : {}),
                   }
                 : {}),
+              ...(backgroundEnded.get(chatPaneId)?.length
+                ? { backgroundEnded: backgroundEnded.get(chatPaneId) }
+                : {}),
               // ── THIS PANE IS RUNNING CODE THE SERVER NO LONGER RUNS ─────
               // Only when true, so a healthy frame is the same bytes it has
               // always been. See runner-build.ts: this is NOT "the runner is
@@ -4007,6 +4093,8 @@ export function attachWsServer(deps: {
             /** `/compact` instructions — what the summary must keep. */
             args?: string;
             answers?: Array<{ question: string; answers: string[] }>;
+            /** `task-output`: the background command to peek at. */
+            taskId?: string;
           }>(data);
           if (!msg) return;
           // App-level heartbeat: the client pings on an interval and treats a
@@ -4068,6 +4156,17 @@ export function attachWsServer(deps: {
           // client's error handler treats errors as a rejected SEND and
           // resets sending/optimistic state — wrong for a menu action that
           // failed while a turn may be streaming.
+          if (msg.t === 'task-output') {
+            // Read-only, no turn, no queue: a peek at what a background
+            // command has printed. The id is bounded and shaped because it is
+            // handed to the SDK verbatim.
+            const taskId = typeof msg.taskId === 'string' ? msg.taskId : '';
+            if (!/^[\w-]{1,64}$/.test(taskId)) return;
+            if (!sendToRunner(chatPaneId, { t: 'task-output', taskId })) {
+              send({ t: 'task-output', taskId, error: 'the agent is not connected right now' });
+            }
+            return;
+          }
           if (msg.t === 'set-model') {
             if (typeof msg.model === 'string' && msg.model.length <= 128) {
               if (!sendToRunner(chatPaneId, { t: 'set-model', model: msg.model })) {

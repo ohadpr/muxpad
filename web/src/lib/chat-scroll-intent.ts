@@ -403,7 +403,12 @@ export function restoreUnreachable(
   opts: { rowLoaded: boolean; hasMoreOlder: boolean },
 ): boolean {
   if (opts.rowLoaded) return false;
-  if (state.intent.at !== 'row') return false;
+  // A live reading position is NOT a restore. When a reader is scrolled up at
+  // the top of the loaded window and an older batch merges a leading ActionGroup
+  // head or consumes an orphan tool_result, their live anchor id vanishes — that
+  // is a boundary merge to recover from in place, never an invitation to
+  // teleport them to the bottom of the chat.
+  if (state.intent.at !== 'row' || state.intent.live) return false;
   return !canSeek(state, opts);
 }
 
@@ -567,8 +572,7 @@ export function scrollEventIsTheReader(opts: {
   was: Anchor | null;
   /** `ScrollState.placed` — have we had a chance to place anyone yet? */
   placed: boolean;
-  /**
-   * Has the document moved UNDER the reader since the last settle — anything
+  /** Has the document moved UNDER the reader since the last settle — anything
    * inserted or resized above them?
    *
    * Without this, a row whose viewport offset changed read as a gesture, and
@@ -583,6 +587,12 @@ export function scrollEventIsTheReader(opts: {
   documentShifted: boolean;
   /** Did the reader's own INPUT say they moved? Settles it outright. */
   inputMoved: boolean;
+  /**
+   * Did `scrollTop` move while the reader's own touch/momentum motion was
+   * active on a still document? Covers sub-pixel 120Hz ProMotion glide frames
+   * whose step falls under the 1px anchor-offset rounding floor.
+   */
+  movedDuringMotion?: boolean;
 }): boolean {
   // Nothing has been placed since this pane became visible, so there is no "where
   // we put them" for the reader to have moved away FROM. An iOS resume resets
@@ -607,6 +617,9 @@ export function scrollEventIsTheReader(opts: {
   // rows look like now is the engine's doing, in whole or in part, and a
   // position derived from it is layout drift rather than an intent.
   if (opts.documentShifted) return false;
+  // A live touch/momentum glide on a still document that actually moved
+  // `scrollTop` is the reader, even when a single 120Hz frame moved <1px.
+  if (opts.movedDuringMotion) return true;
   // The document moved under a stationary reader.
   if (
     opts.was &&
@@ -724,23 +737,33 @@ export function shouldPageOlder(opts: {
   haveEvents: boolean;
   /** The server's history baseline is bound (we know which transcript). */
   sessionBound: boolean;
+  /** Active layout-space hold (`contentOffset`, <= 0 when growth above is held). */
+  contentOffset?: number;
 }): PageOlderReason {
   if (!opts.hasMoreOlder || opts.loadingOlder || !opts.sessionBound) return 'no';
   // A box we cannot measure tells us nothing about where the reader is, and
   // paging on it prepends a batch of history for nobody.
   if (!opts.measurable) return 'no';
+  // An empty list (the gap between `session` binding and the opening `history`
+  // frame arriving over the network) trivially has `scrollHeight <= clientHeight`.
+  // Paging before the initial tail arrives fires a premature `load-older` that
+  // collides with initial load and blocks stranded-restore handling.
+  if (!opts.haveEvents) return 'no';
   // ── Not enough content to scroll ──────────────────────────────────────────
   // The initial window is a BYTE tail, and a few huge records (a base64 image
   // paste runs to hundreds of KB on one line) can eat all of it and render less
   // than a screenful. With no overflow there are no scroll events, so the
   // scroll-up pager could never fire and the rest of the conversation would be
   // unreachable. This is the one case that pages without a reader asking.
-  if (opts.geo.scrollHeight <= opts.geo.clientHeight + 1) return 'fill-viewport';
-  if (!opts.haveEvents) return 'no';
+  const held = opts.contentOffset ?? 0;
+  if (opts.geo.scrollHeight - Math.min(0, held) <= opts.geo.clientHeight + 1) {
+    return 'fill-viewport';
+  }
   // Nobody has read the layout yet, so `scrollTop` 0 is not evidence the reader
   // is at the top — it is evidence that nothing has happened.
   if (!opts.placed) return 'no';
   // A reader at the end is not paging history.
   if (opts.phase === 'FOLLOWING') return 'no';
-  return opts.geo.scrollTop < topPageZone(opts.geo.clientHeight) ? 'top-zone' : 'no';
+  const visualScrollTop = opts.geo.scrollTop - held;
+  return visualScrollTop < topPageZone(opts.geo.clientHeight) ? 'top-zone' : 'no';
 }

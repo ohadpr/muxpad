@@ -692,12 +692,28 @@ test('policy and assertion schemas reject duplicate keys, case aliases, trailing
   );
 });
 
-test('explicit peer timed grant delegates across agents/actions without consuming existing queued requests', async () => {
+test('explicit peer timed grant delegates across agents/actions, and a queued WRITE stays queued', async () => {
+  // ── THE QUEUED REQUEST IS NOW DISPATCHED, NOT LEFT WAITING ────────────
+  //
+  // This asserted the opposite, and the behaviour it pinned was the bug:
+  // the grant was consulted once, as each request was minted, and nothing
+  // looked at it again. An agent firing several Slack calls in one turn
+  // minted several requests before any grant existed, so approving one left
+  // the rest each demanding their own dialog — "why does it keep asking me?"
+  // with the grant already on screen saying all agents could do this until
+  // revoked.
+  //
+  // What the test still guarantees is the delegation either way: one
+  // approval covers a DIFFERENT action afterwards, and now also the ones
+  // that were already waiting when it arrived.
   const f = fixture();
   const { session } = f.issue();
   const queued = await pending(f);
   const listing = await f.broker.create({ origin: 'local', action: 'slack.channels', payload: {} });
   assert.equal((await approve(f, listing, session)).state, 'complete');
+  // `queued` is a slack.post. Delegation across ACTIONS is what this test is
+  // for, and it still holds below — but the sweep is reads-only, so a write
+  // sitting in the queue is not dispatched by a read's grant.
   assert.equal(f.broker.view(queued.id).state, 'pending');
   assert.equal(f.calls.length, 1);
   const delegated = await f.broker.create({
@@ -735,8 +751,17 @@ test('browser logout preserves sibling jar sessions/grants and only explicit coo
   const a = f.issue();
   const b = f.issue();
   const requestA = await pending(f);
-  const requestB = await pending(f);
   const ar = await approve(f, requestA, a.session);
+  // ── B'S REQUEST IS MADE AFTER A'S GRANT IS GONE ───────────────────────
+  // It used to be minted alongside A's and left pending while A was
+  // approved. A grant now sweeps the requests already waiting that it covers
+  // (see Broker.sweepPending), and a grant is scoped to team+origin rather
+  // than to the browser session that earned it — so B's request would be
+  // DISPATCHED by A's grant and never reach its own approval. Revoking first
+  // is what makes two grants reachable at all, and two grants is the thing
+  // this test is about.
+  f.broker.revokeGrants(ar.grantID);
+  const requestB = await pending(f);
   const br = await approve(f, requestB, b.session);
   assert.ok(ar.grantID);
   assert.ok(br.grantID);

@@ -61,7 +61,6 @@ vi.mock('../pages/TabView', () => ({
     useKeepAliveHold('question', hasHold(tabSlug, 'question'));
     useKeepAliveHold('history', hasHold(tabSlug, 'history'));
     useKeepAliveHold('voice', hasHold(tabSlug, 'voice'));
-    useKeepAliveHold('review', hasHold(tabSlug, 'review'));
     useKeepAliveHold('browser', hasHold(tabSlug, 'browser'));
     return <div data-tab={tabSlug} />;
   },
@@ -182,26 +181,26 @@ describe('WorkspaceShell keep-alive', () => {
     expect(mounted(container).sort()).toEqual(['c0', 'w2-0', 'w2-1']);
   });
 
-  it('never evicts active, terminal, draft, question, history, voice, review, or browser holds', () => {
+  it('never evicts active, terminal, draft, question, history, voice, or browser holds', () => {
     setHold('c1', 'terminal', true);
     setHold('c2', 'draft', true);
     setHold('c3', 'voice', true);
-    setHold('c4', 'review', true);
-    setHold('c5', 'history', true);
-    setHold('c6', 'question', true);
-    setHold('c7', 'browser', true);
+    setHold('c4', 'history', true);
+    setHold('c5', 'question', true);
+    setHold('c6', 'browser', true);
     localStorage.setItem('muxpad.keepAliveChats', '2');
     pathname = '/w/ws/t/c0';
     const { container, rerender } = render(<WorkspaceShell wsSlug="ws" isActive />);
     for (let i = 1; i <= 10; i++) visit(rerender, `c${i}`);
     const m = mounted(container);
-    // Unheld c0 and c8 are evicted; the 2 most recent unheld (c9, c10) + all 7 holds survive.
+    // Unheld c0, c7 and c8 are evicted; the 2 most recent unheld (c9, c10) + all 6 holds survive.
     expect(m).not.toContain('c0');
+    expect(m).not.toContain('c7');
     expect(m).not.toContain('c8');
     expect(m).toContain('c9');
     expect(m).toContain('c10');
-    for (const held of ['c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7']) expect(m).toContain(held);
-    expect(m).toHaveLength(2 + 7);
+    for (const held of ['c1', 'c2', 'c3', 'c4', 'c5', 'c6']) expect(m).toContain(held);
+    expect(m).toHaveLength(2 + 6);
   });
 
   it('holds a chat whose status is blocked and evicts it once cleared', () => {

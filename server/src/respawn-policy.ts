@@ -31,6 +31,18 @@
 export const RESPAWN_SWEEP_MS = 20_000;
 /** Minimum gap between two respawn attempts on the SAME pane. */
 export const RESPAWN_COOLDOWN_MS = 45_000;
+/**
+ * How long a turn may be "active" with work queued behind it before the sweep
+ * stops believing the registration and goes and LOOKS.
+ *
+ * It is not a turn timeout — turns here legitimately run for an hour (one
+ * measured at 3,446s). It is the point at which a cheap pty probe is worth
+ * spending to tell a working agent from a dead registration, which is a
+ * question the socket cannot answer for a remote pane: the runner's websocket
+ * is proxied through the host link, so when the far-end process dies no FIN
+ * reaches this side and `readyState` stays OPEN for ever.
+ */
+export const STUCK_TURN_PROBE_MS = 10 * 60_000;
 /** Attempts before a pane is declared broken and left alone. */
 export const RESPAWN_MAX_ATTEMPTS = 3;
 /** How long a revived pane must stay up before its record is forgiven. */

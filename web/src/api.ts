@@ -318,7 +318,7 @@ export const api = {
       cwd?: string;
       // Which agent backend an 'agent' bootstrap runs. 'pick' creates it pending
       // (harness chosen in the chat page); default claude.
-      backend?: 'claude' | 'codex' | 'cursor' | 'antigravity' | 'pick';
+      backend?: 'claude' | 'codex' | 'codex-app' | 'cursor' | 'antigravity' | 'pick';
       /** Agent mode for an 'agent' bootstrap. Omitted → the server's
        *  DEFAULT_AGENT_MODE, which is 'chat'. */
       mode?: AgentMode;
@@ -427,7 +427,7 @@ export const api = {
    *  optionally, the folder and model it starts with) and respawns the runner. */
   setAgentBackend: (
     paneId: string,
-    backend: 'claude' | 'codex' | 'cursor' | 'antigravity',
+    backend: 'claude' | 'codex' | 'codex-app' | 'cursor' | 'antigravity',
     /** Omit to keep the pane's current mode; pass 'agent' for Agent mode —
      *  the harness exactly as it ships, no house contract on top. */
     mode?: AgentMode,
@@ -436,7 +436,7 @@ export const api = {
     start?: { cwd?: string | undefined; model?: string | undefined },
   ) =>
     req<{
-      backend: 'claude' | 'codex' | 'cursor' | 'antigravity';
+      backend: 'claude' | 'codex' | 'codex-app' | 'cursor' | 'antigravity';
       mode: AgentMode;
       /** The folder the session ACTUALLY got. The server snaps the request to
        *  the project root, so echoing our own input can name a different
@@ -584,11 +584,10 @@ export const api = {
     ),
 
   /**
-   * Fork a chat into a new peer tab resuming a server-side copy of its
-   * transcript. `at` cuts Claude history at the end of the turn holding that
-   * message; omitted forks the whole chat (Claude and Codex).
+   * Fork a chat into a new peer tab resuming a server-side copy of its whole
+   * transcript (Claude and Codex).
    */
-  forkChat: (paneId: string, body: { at?: string; name?: string } = {}) =>
+  forkChat: (paneId: string) =>
     req<
       Tab & {
         panes?: TabWithPanes['panes'];
@@ -596,7 +595,7 @@ export const api = {
       }
     >(`/api/agent-sessions/${paneId}/fork`, {
       method: 'POST',
-      body: JSON.stringify(body),
+      body: '{}',
     }),
 
   /**

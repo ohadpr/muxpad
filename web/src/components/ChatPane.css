@@ -1509,8 +1509,8 @@
    off the top of the pane in the first place. */
 
 /* ── THE COLLAPSED LEFT CLUSTER ───────────────────────────────────────────
-   One `+` standing for attach / review a screen / dictate, on touch layouts
-   only, and only while all three are idle. The wrapper is the anchor the sheet
+   One `+` standing for attach / dictate / fork, on touch layouts only, and
+   only while nothing in it is live. The wrapper is the anchor the sheet
    hangs from; it takes no width of its own beyond the button inside it. */
 .chat-tools {
   position: relative;
@@ -2361,13 +2361,16 @@
 .chat-img-thumb:hover {
   border-color: var(--chat-accent);
 }
-/* A single video shares the image-thumb frame; cap it the same way. */
+/* A single video shares the image-thumb frame; cap it the same way, and hold a
+   16:9 placeholder box before metadata loads so scrolling past videos does not
+   jump 240px on decode (`auto` lets the video's true ratio win once known). */
 .chat-img-thumb video {
   display: block;
   width: auto;
   height: auto;
   max-width: 240px;
   max-height: 240px;
+  aspect-ratio: auto 16 / 9;
 }
 /* Play glyph overlaid on video thumbnails (single or gallery tile). */
 .chat-img-thumb.-video,
@@ -3218,48 +3221,19 @@
    signal. Amber while there is room to decide, danger once the next long turn
    could hit the ceiling — and never a bar on the strip itself, because the
    bar lives in the panel this opens, next to the button that acts on it. */
-/* ── BACKGROUND SHELL COMMANDS ───────────────────────────────────────────────
-   A Bash call the agent left running after its turn. Quiet: this is a fact
-   about the session, not a warning and not a call to action — the context
-   cell below is the one allowed to be loud, and it earns that by being about
-   something the user has to act on.
+/* ── NO BACKGROUND-COMMAND CELL ───────────────────────────────────────────
+   `2 bg commands` lived here and lost every argument it was in: a number
+   with nothing behind it, fighting the cells beside it for ~320px. Background
+   commands are rows in the work drawer now, beside the sub-chats, where each
+   one opens onto its command and live output.
 
-   NO ANIMATION. The rail's "only `working` moves" invariant is about the rail,
-   but the reasoning travels: a composer strip that pulses while a build runs
-   puts motion at the bottom of the screen for minutes at a time, next to the
-   thing you are typing in.
-
-   `min-width: max-content` for the same reason the context cell has it — this
-   cell is two short words and must not be the one the line clips to `1 sh…`. */
-/* ── WHAT GIVES WAY FIRST ON A FULL BAR ────────────────────────────────────
-   This strip shares the composer row with Attach, Review a screen and the
-   commands menu, so it is routinely handed ~320px for four cells. Something
-   has to lose, and the order was backwards: `1 bg command` held 180px at
-   `flex-shrink: 0` while the two cells beside it were squeezed to 26 and
-   31px — `Chat` rendered as `(` and `rebase` as `r(`, which is a control
-   nobody can read or aim at.
-
-   A COUNT CAN ELLIPSIZE; AN ACTION CANNOT. This one is a fact you read in
-   passing, and its icon still says what it is when the words go. */
-.chat-status-seg.-bg {
-  flex: 0 1 auto;
-  min-width: 0;
-  gap: 5px;
-  color: var(--chat-dim);
-}
-/* …and the cell you PRESS keeps its whole label. `min-width: max-content` on
-   the button alone was not enough: the wrapper is the flex item, so it
-   shrank and clipped the button inside it. */
+   The cells you PRESS keep their whole label: the wrapper is the flex item,
+   so `min-width: max-content` on the button alone let it shrink and clip.
+   The folder (flex-shrink: 3) and the model give way instead — a clipped
+   folder name is still recognisable, half of `Chat` is not. */
 .chat-status-seg-wrap:has(> .chat-status-seg.-stale),
-/* The mode chip too: it is one short word, and half a clipped word beside an
-   icon reads as a rendering fault rather than as a chip running out of room.
-   With the count absorbing all the shrink there is room for both. */
-  .chat-status-seg-wrap:has(> .chat-status-seg.-mode) {
+.chat-status-seg-wrap:has(> .chat-status-seg.-mode) {
   flex: 0 0 auto;
-}
-.chat-status-seg.-bg svg {
-  color: inherit;
-  opacity: 0.9;
 }
 
 /* NO BRANCH CELL. It was the one chip on this strip that was a verb rather

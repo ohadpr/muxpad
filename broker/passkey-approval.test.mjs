@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import { test } from 'node:test';
 import { encodeCBOR } from '@levischuck/tiny-cbor';
@@ -226,12 +227,16 @@ for (const [label, opts] of [
     );
     assert.equal(f.calls.length, 0);
   });
-test('timed broad grant crosses all five actions and destinations but never sweeps queued requests', async () => {
+test('timed broad grant crosses all five actions and destinations, and sweeps what was queued', async () => {
+  // It used to assert `queued` stayed pending. That was the bug, not the
+  // contract: the grant was consulted once per request at mint time, so an
+  // agent that fired several Slack calls in a turn got a dialog for each one
+  // no matter how broad the permission just granted. See Broker.sweepPending.
   const f = fixture(),
     r = await f.request(),
     queued = await f.request('slack.read', { ref: 'C999' });
   assert.equal((await f.approve(r, '10m')).state, 'complete');
-  assert.equal(f.broker.get(queued.id).state, 'pending');
+  assert.equal(f.broker.get(queued.id).state, 'complete');
   for (const [a, p] of [
     ['slack.channels', {}],
     ['slack.read', { ref: 'C456' }],
@@ -240,7 +245,8 @@ test('timed broad grant crosses all five actions and destinations but never swee
     ['slack.post', { ref: 'C555', text: 'second' }],
   ])
     assert.equal((await f.request(a, p)).state, 'complete');
-  assert.equal(f.calls.length, 6);
+  // Six, plus the one that was queued when the grant arrived.
+  assert.equal(f.calls.length, 7);
   f.config.teamID = 'OTHER';
   assert.equal((await f.request()).state, 'pending');
   await assert.rejects(f.request('slack.future', {}));
@@ -631,4 +637,42 @@ test('a backward MONOTONIC counter still clears the authority', async () => {
 
   assert.equal(f.broker.passkeys.owners.size, 0, 'cleared');
   assert.ok(f.broker.passkeys.epoch > epoch, 'and the epoch moved');
+});
+
+/**
+ * ── A PROVEN REMOTE HOST MAY HOLD A TIMED APPROVAL ──────────────────────
+ *
+ * `timedOriginTrusted(origin, proven)` returns `proven === true` for anything
+ * that is not local, so called with ONE argument it answers false for every
+ * remote host forever — including one that signed its own request correctly.
+ * core.mjs passes both at all four of its call sites; this door passed one.
+ *
+ * What it cost: a Trayo request the dialog itself labelled "verified" was
+ * refused every single time, with a sentence about being unable to attribute
+ * the machine it had just attributed. "Unable to send slack message for the
+ * life of me."
+ */
+test('the timed-origin check is handed the PROOF, not just the label', async () => {
+  // A behavioural test cannot reach this: `originVerified` is stamped
+  // non-configurable by core.mjs at creation, so a fixture cannot forge a
+  // verified remote request, and a real signature needs the origins key.
+  // What CAN be pinned is the shape of the call, which is where the bug was.
+  //
+  // `timedOriginTrusted(origin, proven)` returns `proven === true` for
+  // anything non-local, so one argument answers FALSE for every remote host
+  // forever — including one that signed its request correctly. core.mjs
+  // passes both at all four of its call sites; this door passed one, and a
+  // Trayo request the dialog itself labelled "verified" was refused every
+  // time with a sentence about being unable to attribute it.
+  const src = await readFile(new URL('./passkey-approval.mjs', import.meta.url), 'utf8');
+  const calls = [...src.matchAll(/timedOriginTrusted\(([^)]*)\)/g)]
+    .map((m) => m[1].trim())
+    .filter((a) => a && !a.startsWith('origin, proven'));
+  assert.ok(calls.length > 0, 'the check vanished — this test is now pointless');
+  for (const args of calls)
+    assert.match(
+      args,
+      /,\s*\w/,
+      `timedOriginTrusted(${args}) drops the proof; it takes (origin, proven)`,
+    );
 });

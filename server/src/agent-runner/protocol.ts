@@ -32,8 +32,14 @@ export function parseAgentMode(v: unknown): AgentMode | null {
  *  hello; the server stores it (AgentSession.assistant) and preserves it in the
  *  self-heal startup_cmd. The allowlist makes the value safe to bake into a
  *  shell command (only these literals can ever appear). */
-export type BackendId = 'claude' | 'codex' | 'cursor' | 'antigravity';
-export const KNOWN_BACKENDS: readonly BackendId[] = ['claude', 'codex', 'cursor', 'antigravity'];
+export type BackendId = 'claude' | 'codex' | 'codex-app' | 'cursor' | 'antigravity';
+export const KNOWN_BACKENDS: readonly BackendId[] = [
+  'claude',
+  'codex',
+  'codex-app',
+  'cursor',
+  'antigravity',
+];
 export function isBackendId(v: unknown): v is BackendId {
   return typeof v === 'string' && (KNOWN_BACKENDS as readonly string[]).includes(v);
 }
@@ -170,7 +176,44 @@ export type RunnerFrame =
        *  count it. A command is known by its task id; `toolUseId` is present
        *  only when the SDK told us which Bash call launched it, which is the
        *  one thing that ties it to a line in the transcript. */
-      commands?: { taskId: string; toolUseId?: string }[];
+      commands?: { taskId: string; toolUseId?: string; description?: string }[];
+    }
+  | {
+      /**
+       * A background command ENDED, and how (see background-commands.ts,
+       * FinishedCommand). History for the chat, never membership: the
+       * `background` level frame alone says what is running.
+       */
+      t: 'background-done';
+      command: {
+        taskId: string;
+        toolUseId?: string;
+        description?: string;
+        status: string;
+        summary?: string;
+        durationMs?: number;
+        endedAt: number;
+      };
+    }
+  | {
+      /**
+       * The answer to a `task-output` frame: the END of one background
+       * command's output, read from the SDK (`getTaskOutput`, the same tail the
+       * terminal's /tasks view reads — at most the last 8 KiB).
+       *
+       * muxpad does not run these commands and never held their stdout; the
+       * SDK does, and this is the read-only window it offers onto it. So the
+       * chat polls while somebody is looking and the command is live, and asks
+       * once more after it ends. `error` instead of output when the SDK refused
+       * (an id that is not a shell task of this session, a backend without the
+       * call, a runner whose session is gone).
+       */
+      t: 'task-output';
+      taskId: string;
+      output?: string;
+      totalBytes?: number;
+      truncated?: boolean;
+      error?: string;
     }
   | {
       /** The session is blocked on the user: render these as tappable chips. */
@@ -303,6 +346,9 @@ export type ServerFrame =
     }
   | { t: 'stop' }
   | { t: 'set-model'; model: string }
+  /** Read the tail of one background command's output — see the runner
+   *  frame of the same name. Read-only, no model turn. */
+  | { t: 'task-output'; taskId: string }
   | {
       /** Run a session-management slash command (queued like a user turn). */
       t: 'slash';

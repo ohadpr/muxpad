@@ -4,7 +4,6 @@ import { basename, dirname, join } from 'node:path';
 import { getSessionMessages } from '@anthropic-ai/claude-agent-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  ForkError,
   codexRolloutEvents,
   findCodexRollout,
   forkClaudeTranscript,
@@ -118,13 +117,6 @@ describe('forkClaudeTranscript', () => {
     expect(read(src)).toHaveLength(8);
   });
 
-  it('cuts at the end of the turn containing the chosen message', () => {
-    const src = writeClaude();
-    // a1 is mid-turn: the turn runs on through r1 and a2, and stops before u2.
-    const r = forkClaudeTranscript(src, { newSid: 'n2', at: 'a1:0' });
-    expect(read(r.path).map((o) => o.forkedFrom.messageUuid)).toEqual(['u1', 'a1', 'r1', 'a2']);
-  });
-
   it('drops a trailing tool call that has no result yet (a busy source)', () => {
     const src = writeClaude([
       { sessionId: SRC, type: 'user', uuid: 'u3', parentUuid: 'a3', message: { content: 'third' } },
@@ -142,9 +134,8 @@ describe('forkClaudeTranscript', () => {
     expect(kept).not.toContain('a4');
   });
 
-  it('refuses an unknown message and never overwrites', () => {
+  it('never overwrites', () => {
     const src = writeClaude();
-    expect(() => forkClaudeTranscript(src, { at: 'nope' })).toThrow(ForkError);
     forkClaudeTranscript(src, { newSid: 'dup' });
     expect(() => forkClaudeTranscript(src, { newSid: 'dup' })).toThrow(/EEXIST/);
   });
@@ -214,58 +205,6 @@ describe('forkClaudeTranscript', () => {
     expect(kept.at(-1)).toBe('u3');
     expect(kept).not.toContain('a4_think');
     expect(kept).not.toContain('a4_tool');
-  });
-
-  it('cuts at the next human turn even when it opens with <muxpad-mode> or user HTML', () => {
-    const dir = join(tmp, 'projects', '-work-angle');
-    mkdirSync(dir, { recursive: true });
-    const base = { sessionId: SRC, cwd: '/work/angle' };
-    const rows = [
-      { ...base, type: 'user', uuid: 'u1', parentUuid: null, message: { content: 'turn one' } },
-      {
-        ...base,
-        type: 'assistant',
-        uuid: 'a1',
-        parentUuid: 'u1',
-        message: { content: [{ type: 'text', text: 'reply one' }] },
-      },
-      {
-        ...base,
-        type: 'user',
-        uuid: 'u2',
-        parentUuid: 'a1',
-        message: { content: '<muxpad-mode>chat</muxpad-mode>\nturn two' },
-      },
-      {
-        ...base,
-        type: 'assistant',
-        uuid: 'a2',
-        parentUuid: 'u2',
-        message: { content: [{ type: 'text', text: 'reply two' }] },
-      },
-      {
-        ...base,
-        type: 'user',
-        uuid: 'u3',
-        parentUuid: 'a2',
-        message: { content: '<div className="x">fix layout</div>' },
-      },
-      {
-        ...base,
-        type: 'assistant',
-        uuid: 'a3',
-        parentUuid: 'u3',
-        message: { content: [{ type: 'text', text: 'reply three' }] },
-      },
-    ];
-    const p = join(dir, `${SRC}.jsonl`);
-    writeFileSync(p, `${rows.map((r) => JSON.stringify(r)).join('\n')}\n`);
-
-    const cut1 = forkClaudeTranscript(p, { newSid: 'cut-mode', at: 'u1' });
-    expect(read(cut1.path).map((o) => o.forkedFrom.messageUuid)).toEqual(['u1', 'a1']);
-
-    const cut2 = forkClaudeTranscript(p, { newSid: 'cut-html', at: 'u2' });
-    expect(read(cut2.path).map((o) => o.forkedFrom.messageUuid)).toEqual(['u1', 'a1', 'u2', 'a2']);
   });
 
   it('preserves a valid linear chain across a fork of a fork', () => {

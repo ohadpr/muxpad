@@ -2,7 +2,7 @@
 // a PEER chat that `--resume`s the copy.
 //
 // Mounted under /api/agent-sessions next to agentSessionsRoutes:
-//   POST /:paneId/fork   { at?: string, name?: string }
+//   POST /:paneId/fork   { name?: string }
 //
 // Why peer, never sub-chat (`spawned_by` omitted): a sub-chat is delegated
 // work that reports back into its parent and retires itself when done. A fork
@@ -30,10 +30,10 @@ import type { EventBus } from '../events.js';
 import type { PaneOps } from '../node-link/PaneRouter.js';
 import { type PtydCache, decoratePane } from '../ptyd-cache.js';
 import { AgentSessionStore } from '../store/AgentSessionStore.js';
-import { inheritVisibility } from '../team/ownership.js';
 import { LOCAL_NODE_ID } from '../store/NodeStore.js';
 import { PaneStore } from '../store/PaneStore.js';
 import { TabStore } from '../store/TabStore.js';
+import { inheritVisibility } from '../team/ownership.js';
 
 export interface SessionForkDeps {
   db: Database.Database;
@@ -86,12 +86,6 @@ export function sessionForkRoutes(deps: SessionForkDeps): Hono {
     const paneId = c.req.param('paneId');
     const body = z
       .object({
-        /** Cut at the end of the turn containing this message (ChatEvent id or
-         *  transcript uuid). Claude only; omitted = the whole chat. */
-        at: z
-          .string()
-          .regex(/^[A-Za-z0-9:._-]{1,200}$/)
-          .optional(),
         name: z.string().max(200).optional(),
       })
       .parse(await c.req.json().catch(() => ({})));
@@ -119,12 +113,6 @@ export function sessionForkRoutes(deps: SessionForkDeps): Hono {
         400,
       );
     }
-    if (backend === 'codex' && body.at) {
-      return c.json(
-        err('unsupported', 'Codex chats can only be forked whole — use Fork in the composer bar'),
-        400,
-      );
-    }
 
     const sid = sess.current_sid;
     if (!sid) return c.json(err('empty', 'this chat has no conversation yet'), 409);
@@ -135,10 +123,10 @@ export function sessionForkRoutes(deps: SessionForkDeps): Hono {
 
     let forked: StoredSessionFork;
     try {
-      forked = forkStoredSession(backend, sid, { at: body.at ?? null });
+      forked = forkStoredSession(backend, sid);
     } catch (e) {
       if (e instanceof ForkError) {
-        const status = e.code === 'not_found' ? 404 : e.code === 'unsupported' ? 400 : 409;
+        const status = e.code === 'unsupported' ? 400 : 409;
         return c.json(err(e.code, e.message), status);
       }
       throw e;

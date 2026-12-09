@@ -384,7 +384,7 @@ test('one-day permission is clamped to human session expiry and never survives r
   f.sessions.logout(cookie, csrf);
   assert.deepEqual(f.broker.listGrants(), []);
 });
-test('revoke prevents new automatic dispatch while already queued requests remain pending', async () => {
+test('revoke prevents new automatic dispatch, and a queued WRITE was never swept', async () => {
   const f = fixture();
   f.pair();
   const older = await request(f);
@@ -395,8 +395,14 @@ test('revoke prevents new automatic dispatch while already queued requests remai
     scope: 'slack-team-all-v2',
     session,
   });
+  // `older` is a slack.post — a WRITE. The sweep is reads-only, because what
+  // you consent to for a write is the PAYLOAD and this grant was issued
+  // without anyone seeing it. (This briefly asserted `complete`; an
+  // adversarial review supplied the scenario that made the original right.)
   assert.equal(f.broker.view(older.id).state, 'pending');
   assert.equal(f.calls.length, 1);
+  // THE GUARANTEE THIS TEST IS ACTUALLY FOR: once revoked, the next request
+  // is pending again and nothing is dispatched.
   f.broker.revokeGrants(result.grantID);
   assert.equal((await request(f)).state, 'pending');
   assert.equal(f.calls.length, 1);
@@ -779,7 +785,7 @@ const supportedInputs = [
   ['slack.post', { ref: 'C456', text: 'Different message' }],
   ['slack.unpost', { ref: 'C456', ts: '2.3' }],
 ];
-test('explicit timed channel listing permits exactly all five actions for this team without sweeping queued requests', async () => {
+test('explicit timed channel listing permits exactly all five actions for this team, and leaves a queued WRITE alone', async () => {
   const f = fixture();
   const { cookie } = f.pair();
   const queued = await request(f);
@@ -790,6 +796,8 @@ test('explicit timed channel listing permits exactly all five actions for this t
     session: f.sessions.authenticate(cookie),
   });
   assert.equal(approved.state, 'complete');
+  // The queued request is a slack.post, and the sweep is reads-only: a write
+  // whose payload nobody has seen is never dispatched by a later grant.
   assert.equal(f.broker.view(queued.id).state, 'pending');
   assert.equal(f.calls.length, 1);
   for (const [action, payload] of supportedInputs) {

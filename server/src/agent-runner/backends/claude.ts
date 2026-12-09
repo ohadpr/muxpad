@@ -228,8 +228,12 @@ export interface TaskLifecycleMessage {
   subtype: string;
   task_id?: string;
   tool_use_id?: string;
-  tasks?: Array<{ task_id: string; task_type?: string }>;
+  tasks?: Array<{ task_id: string; task_type?: string; description?: string }>;
   patch?: { status?: string; is_backgrounded?: boolean };
+  /** `task_notification` only: how it ended, in the SDK's words. */
+  status?: string;
+  summary?: string;
+  duration_ms?: number;
 }
 
 /** Task ids whose `task_updated` means the task is OVER. */
@@ -321,7 +325,15 @@ export function applyTaskLifecycle(
       if (msg.tool_use_id) roster.done(msg.tool_use_id);
       if (msg.task_id) {
         roster.doneByTaskId(msg.task_id);
-        commands?.done(msg.task_id);
+        // `finish`, not `done`: the same edge, plus the one fact the chat
+        // cannot read off its own transcript — how it ended. Queued on the
+        // commands object for the session loop to report.
+        commands?.finish(msg.task_id, {
+          status: typeof msg.status === 'string' ? msg.status : 'completed',
+          ...(typeof msg.summary === 'string' ? { summary: msg.summary } : {}),
+          ...(msg.tool_use_id ? { toolUseId: msg.tool_use_id } : {}),
+          ...(typeof msg.duration_ms === 'number' ? { durationMs: msg.duration_ms } : {}),
+        });
       }
       break;
     case 'task_updated': {
@@ -1238,8 +1250,15 @@ export function createClaudeBackend(host: RunnerHost, opts: BackendOptions): Age
     // the moment the chat LISTS them: one command finishing as another starts
     // leaves the count identical and every id stale, so the panel would name
     // work that had already ended.
+    //
+    // The LAUNCHER is part of the key too. `task_started` can bind a command
+    // to its tool_use AFTER the level first reported it, and that binding is
+    // the only thing that lets the chat show the command's text and output —
+    // keying on ids alone left the chat holding the unbound copy for the
+    // command's whole life. Still the set, still no timer: an entry gaining
+    // its launcher is a change to what the set says, nothing more.
     const key = commands
-      .map((c) => c.taskId)
+      .map((c) => `${c.taskId}:${c.toolUseId ?? ''}`)
       .sort()
       .join(',');
     if (key === lastBackgroundKey) return;
@@ -1251,6 +1270,7 @@ export function createClaudeBackend(host: RunnerHost, opts: BackendOptions): Age
       commands: commands.map((c) => ({
         taskId: c.taskId,
         ...(c.toolUseId ? { toolUseId: c.toolUseId } : {}),
+        ...(c.description ? { description: c.description } : {}),
       })),
     });
   };
@@ -2196,6 +2216,45 @@ export function createClaudeBackend(host: RunnerHost, opts: BackendOptions): Age
     // requesting socket with a per-client turn-done resync.
   }
 
+  /**
+   * THE ONE WINDOW ONTO A BACKGROUND COMMAND'S OUTPUT.
+   *
+   * muxpad does not run these — the SDK does, and the stdout goes to a file
+   * the SDK owns. `getTaskOutput` is the SDK's read-only answer to "what has
+   * it printed": the last 8 KiB, the same tail its own /tasks view reads, with
+   * no model turn. It is implemented on the Query object (0.3.337) but not
+   * declared on its type, so it is feature-detected rather than assumed: a
+   * build without it answers with an error the chat can show, not silence.
+   */
+  type TaskOutputReader = (
+    taskId: string,
+  ) => Promise<{ output?: unknown; total_bytes?: unknown; truncated?: unknown }>;
+  function taskOutput(taskId: string): void {
+    const read = (session as unknown as { getTaskOutput?: TaskOutputReader }).getTaskOutput;
+    if (typeof read !== 'function') {
+      emit({ t: 'task-output', taskId, error: 'this SDK build cannot read task output' });
+      return;
+    }
+    read
+      .call(session, taskId)
+      .then((r) =>
+        emit({
+          t: 'task-output',
+          taskId,
+          output: typeof r?.output === 'string' ? r.output : '',
+          ...(typeof r?.total_bytes === 'number' ? { totalBytes: r.total_bytes } : {}),
+          truncated: r?.truncated === true,
+        }),
+      )
+      .catch((e: unknown) =>
+        emit({
+          t: 'task-output',
+          taskId,
+          error: e instanceof Error ? e.message : String(e),
+        }),
+      );
+  }
+
   function answer(qid: string, answers: unknown): void {
     const pq = pendingQuestions.get(qid);
     if (pq) {
@@ -2327,6 +2386,11 @@ export function createClaudeBackend(host: RunnerHost, opts: BackendOptions): Age
         // An EDGE, not a stream: only a change in "is anything still running"
         // reaches the server, and the drain to zero is the one it acts on.
         reportBackground();
+        // …and how each one that just ended, ended. History for the chat's
+        // drawer; it changes nothing about what is running.
+        for (const ended of backgroundCommands.takeEnded()) {
+          emit({ t: 'background-done', command: ended });
+        }
         if (msg.type === 'rate_limit_event' && accountPool && account) {
           const info = msg.rate_limit_info as unknown as Record<string, unknown>;
           // EVERY reading, not just the denials. `quotaBlock` below answers
@@ -2925,6 +2989,7 @@ export function createClaudeBackend(host: RunnerHost, opts: BackendOptions): Age
     setMode,
     answer,
     notifyResult,
+    taskOutput,
     onConnected,
     hello,
     shutdown,

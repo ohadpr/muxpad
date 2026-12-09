@@ -210,7 +210,16 @@ describe('V9: a schedule drives only what its owner may', () => {
     const f = cron(ana, { name: 'f', target_pane: mine2.pane.id });
     db.prepare('UPDATE crons SET result_tab = ? WHERE id = ?').run(theirs.tab.id, f.id);
     spoke(f.id);
-    db.prepare("UPDATE panes SET kind = 'agent'").run();
+    // A CHAT IS A `shell` PANE WITH AN AGENT SESSION, not `kind = 'agent'`.
+    // This line used to set a kind no production pane has ever had, which
+    // worked only while `agentPaneForTab` matched that fiction. It resolves
+    // real chats now (it joins `agent_sessions`), so the fixture has to make
+    // one — the panes above are already written the product's way by
+    // PaneStore, and what they were missing is the session row.
+    for (const paneId of [mine.pane.id, mine2.pane.id, theirs.pane.id])
+      db.prepare(
+        'INSERT OR IGNORE INTO agent_sessions (id, pane_id, created_at, updated_at) VALUES (?,?,0,0)',
+      ).run(`s-${paneId}`, paneId);
     delivery.sweep();
     expect(sent).toEqual([]);
     // Control: the owner's own team chat does receive it.

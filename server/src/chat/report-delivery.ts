@@ -349,13 +349,42 @@ export class ReportDelivery {
     // Split rather than switched: a parent may dispatch both kinds in one
     // turn. The instant ones go now, as their own message, and the batched
     // ones stay pending for the barrier — which is what each was asked for.
+    // ─── …AND A STANDING WORKER REPORTS TO NOBODY ─────────────────────────
+    //
+    // `--deliver=none`. A sub-chat reports at the end of every turn, which is
+    // right for a worker sent out to do one job and wrong for one that runs
+    // for ever: a triage agent taking a hundred alerts a day delivered a
+    // hundred "ignored X" results into its parent, flooding the context it
+    // exists to protect. The only way to stop it was to leave the drawer for a
+    // detached top-level tab.
+    //
+    // Settled HERE rather than never opened, so the round still ends: the
+    // report is written and kept, the transcript has it, `@` and the drawer
+    // reach it — and `abandon` stamps `delivered_at` so the once-a-minute
+    // sweep does not retry it for ever, which is the one way this could have
+    // leaked back out. Stamping it also clears `owes_report`, which is what
+    // keeps the PARENT from reading as permanently working: see
+    // `childAwaitingReturn`. A chat whose drawer holds a standing worker must
+    // still look idle when it is idle.
+    const silent = pending.filter((r) => tabs.spawnDeliver(r.tab_id) === 'none');
+    let silenced = 0;
+    if (silent.length > 0) {
+      silenced = this.abandon(
+        rounds,
+        silent,
+        'delivery is off for this worker (--deliver=none)',
+      ).abandoned;
+      pending = pending.filter((r) => !silent.includes(r));
+      if (pending.length === 0) return { delivered: 0, abandoned: silenced, held: 0 };
+    }
+
     const instant = pending.filter((r) => tabs.spawnDeliver(r.tab_id) === 'instant');
     let deliveredNow = 0;
     if (instant.length > 0) {
       deliveredNow = this.send(rounds, parentTabId, pane.id, instant).delivered;
       pending = pending.filter((r) => !instant.includes(r));
       // Nothing left that wants to wait — done, and no barrier was consulted.
-      if (pending.length === 0) return { delivered: deliveredNow, abandoned: 0, held: 0 };
+      if (pending.length === 0) return { delivered: deliveredNow, abandoned: silenced, held: 0 };
     }
 
     const stillWorking = rounds
@@ -370,7 +399,7 @@ export class ReportDelivery {
     if (stillWorking > 0) {
       const oldest = pending[0]?.ended_at ?? this.now();
       if (this.now() - oldest < BATCH_MAX_HOLD_MS)
-        return { delivered: deliveredNow, abandoned: 0, held: pending.length };
+        return { delivered: deliveredNow, abandoned: silenced, held: pending.length };
       // Past the ceiling: go out incomplete rather than wait on a worker that
       // may never close its round. See BATCH_MAX_HOLD_MS.
       console.warn(
@@ -383,7 +412,11 @@ export class ReportDelivery {
     }
 
     const batched = this.send(rounds, parentTabId, pane.id, pending);
-    return { ...batched, delivered: batched.delivered + deliveredNow };
+    return {
+      ...batched,
+      delivered: batched.delivered + deliveredNow,
+      abandoned: batched.abandoned + silenced,
+    };
   }
 
   /**

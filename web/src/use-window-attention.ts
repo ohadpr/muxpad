@@ -147,10 +147,11 @@ function markFrameSvg(frame: number): string {
 }
 
 /** A filled red disc with an exclamation — readable at 16px with no label. */
-const ATTENTION_SVG =
-  `${SVG_HEAD}<circle cx="16" cy="16" r="15" fill="#ff3b30"/>` +
-  '<rect x="13.4" y="6" width="5.2" height="13" rx="2.6" fill="#fff"/>' +
-  '<circle cx="16" cy="24.4" r="3.1" fill="#fff"/></svg>';
+const ATTENTION_SVG = [
+  `${SVG_HEAD}<circle cx="16" cy="16" r="15" fill="#ff3b30"/>`,
+  '<rect x="13.4" y="6" width="5.2" height="13" rx="2.6" fill="#fff"/>',
+  '<circle cx="16" cy="24.4" r="3.1" fill="#fff"/></svg>',
+].join('');
 
 const dataUrl = (svg: string) => `data:image/svg+xml,${encodeURIComponent(svg)}`;
 

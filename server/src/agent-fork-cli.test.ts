@@ -59,14 +59,21 @@ const requests = () =>
       return { method, url, body: body ? JSON.parse(body) : null };
     });
 
-it('forks the current chat, optionally at a message and with a custom name', () => {
+it('forks the whole current chat, optionally with a custom name', () => {
   const out = JSON.parse(
-    run(['--json', 'agent', 'fork', '--at=u1:0', '--name=try B'], { MUXPAD_PANE_ID: 'p1' }),
+    run(['--json', 'agent', 'fork', '--name=try B'], { MUXPAD_PANE_ID: 'p1' }),
   );
   expect(out).toMatchObject({ tab_id: 't1', pane_id: 'p9' });
   const post = requests().find((r) => r.method === 'POST');
   expect(post?.url).toMatch(/\/api\/agent-sessions\/p1\/fork$/);
-  expect(post?.body).toEqual({ at: 'u1:0', name: 'try B' });
+  expect(post?.body).toEqual({ name: 'try B' });
+});
+
+it('sends an empty body when no name is given', () => {
+  run(['--json', 'agent', 'fork', 'p2']);
+  const post = requests().find((r) => r.method === 'POST');
+  expect(post?.url).toMatch(/\/api\/agent-sessions\/p2\/fork$/);
+  expect(post?.body).toEqual({});
 });
 
 it('answers --help without calling the server', () => {

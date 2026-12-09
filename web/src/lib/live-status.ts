@@ -59,23 +59,33 @@ import { summarizeToolInput } from '@muxpad/shared';
  * NOTE f8ce795 is not this fix. It corrected the child-chat half — from "chats
  * that exist" to "chats that work" — and left the union in place, which is why
  * the cell was still over-reporting afterwards.
+ *
+ * ── AND THEN THE CHILD CHATS LEFT THIS CELL ENTIRELY ────────────────────────
+ * "Why do I see this? I already have the top right sub-chat indicator." Both
+ * were true at once: the work drawer's button spins while any child chat or
+ * background command runs, and this cell said `2 agents` about the same two.
+ * Splitting the union stopped the number being WRONG; it did not stop it being
+ * SAID TWICE.
+ *
+ * So the division is by what the other surface cannot show. The drawer button
+ * owns the child chats — it is a corner of the screen that is always there, it
+ * carries a row you can open for each one, and it is one tap from the detail.
+ * Harness subagents have no row ANYWHERE: not in the drawer, not in the
+ * sidebar, nowhere to navigate to. This cell is the only place they appear, so
+ * it keeps them and gives up the half that was already covered.
+ *
+ * The consequence is deliberate: with two child chats running and nothing else,
+ * this cell now says NOTHING, and the spinning badge says it instead.
  */
 export function liveStatusLabel(opts: {
-  /** Child chats actually running — `runningChildren`, the sidebar's own set. */
-  chats: number;
-  /** Harness subagents in this turn's roster. A different population. */
+  /** Harness subagents in this turn's roster — the population with no row. */
   subagents?: number;
   turnActive?: boolean;
 }): string | null {
-  const { chats, subagents = 0, turnActive = false } = opts;
-  const parts: string[] = [];
-  // Chats first: they are the ones with rows to compare against, so the number
-  // a reader checks against the sidebar is the one they read first.
-  if (chats > 0) parts.push(`${chats} agent${chats === 1 ? '' : 's'}`);
-  if (subagents > 0) parts.push(`${subagents} subagent${subagents === 1 ? '' : 's'}`);
-  // Either population beats "Working…": it is strictly more informative, and it
-  // is the one that opens a roster.
-  if (parts.length > 0) return parts.join(' · ');
+  const { subagents = 0, turnActive = false } = opts;
+  // Child chats are deliberately absent: the drawer button already spins for
+  // them and can be opened onto the row. See the note above.
+  if (subagents > 0) return `${subagents} subagent${subagents === 1 ? '' : 's'}`;
   return turnActive ? 'Working…' : null;
 }
 

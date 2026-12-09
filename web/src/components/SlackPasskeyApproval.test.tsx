@@ -29,6 +29,17 @@ beforeEach(() => {
       configurable: true,
       value: function () {
         this.open = true;
+        this.dataset.openedWith = 'modal';
+      },
+    },
+    // NON-MODAL open. jsdom implements neither, and the card now uses
+    // `show()` while the passkey is being engaged: the same element, out of
+    // the top layer, so a password manager's overlay paints above it.
+    show: {
+      configurable: true,
+      value: function () {
+        this.open = true;
+        this.dataset.openedWith = 'non-modal';
       },
     },
     close: {
@@ -395,6 +406,9 @@ it('discards an older poll throughout timed options and signing without changing
     expect.anything(),
     false,
     expect.objectContaining({ requestID: request.id, duration: '1h', payload: request.payload }),
+    // The abort signal behind the card's Cancel, added when the card began
+    // staying on screen through the ceremony.
+    expect.anything(),
   );
   expect(host.querySelector('dialog')!.open).toBe(false);
 });
@@ -464,7 +478,7 @@ it('puts the mark that says what is read beside the verb, and the Slack workspac
  *
  * Both halves are pinned here, including the one that must NOT change.
  */
-it('says a passkey is coming, and holds a line while it is waited for', async () => {
+it('keeps the CARD on screen while the passkey runs — disabled, out of the top layer, cancellable', async () => {
   let release!: (value: unknown) => void;
   vi.mocked(passkeyCeremony).mockImplementationOnce(
     () =>
@@ -474,30 +488,34 @@ it('says a passkey is coming, and holds a line while it is waited for', async ()
   );
   await render();
   await click('Approve with passkey');
-  // THE CONSTRAINT THAT MUST SURVIVE: the top layer is vacated for the
-  // platform sheet and whatever the password manager wants to draw.
-  expect(host.querySelector('dialog')!.open).toBe(false);
-  // …and the screen is not silent while that happens. NOR IS IT QUIET: this
-  // was a one-line notice in the page flow, and against a modal that had
-  // just vanished it read as "done" rather than "halfway" — "i click approve
-  // i think i'm done and then the passkey thing opens". It is now a panel of
-  // the same weight the dialog had.
-  const waiting = host.querySelector('.slack-passkey-waiting');
-  expect(waiting).not.toBeNull();
-  expect(waiting?.textContent).toContain('passkey');
-  // It promises nothing: closing is never evidence of approval.
-  expect(waiting?.textContent).toContain('Nothing is approved');
-  // AND IT CANNOT EAT THE CLICK THE PICKER NEEDS. The panel is drawn under
-  // the password manager's overlay on purpose; if it ever took pointer
-  // events it would be the unclickable-picker bug again, wearing a new
-  // class name.
-  expect(waiting?.className).not.toContain('dialog');
+
+  // WHAT THE OWNER ASKED FOR: "i want the original modal to remain, for the
+  // buttons to become disabled or something while the passkey is being
+  // engaged except for an ability to close that modal and cancel the
+  // operation." An earlier attempt closed the card and drew a small "Confirm
+  // with your passkey" panel instead, which is what he was rejecting.
+  const card = host.querySelector('dialog') as HTMLDialogElement;
+  expect(card.open, 'the card the person was reading must still be there').toBe(true);
+  expect(card.textContent).toContain('Post to C123');
+
+  // THE CONSTRAINT THAT MUST SURVIVE: it is open NON-MODALLY. A
+  // `showModal()` dialog sits in the top layer and paints above a password
+  // manager's injected overlay — the bug where 1Password was visible and
+  // unclickable. `show()` leaves the picker on top.
+  const buttons = [...host.querySelectorAll('button')];
+  const approve = buttons.find((b) => /Confirming|Approve/.test(b.textContent ?? ''));
+  const deny = buttons.find((b) => b.textContent === 'Deny');
+  expect(approve?.disabled, 'both decisions are disabled mid-ceremony').toBe(true);
+  expect(deny?.disabled).toBe(true);
+
+  // …and the way out stays live, or a picker that never appears is a trap.
+  const cancel = buttons.find((b) => b.textContent === 'Cancel');
+  expect(cancel, 'a disabled card with no exit is a trap').toBeTruthy();
+  expect(cancel?.disabled).toBe(false);
+
   await act(async () => {
     release({ id: 'cred', response: {} });
   });
-  // The line is about the PASSKEY, and the passkey is done — what follows is
-  // the signed submission, which the test below pins as unadorned.
-  expect(host.querySelector('.slack-passkey-waiting')).toBeNull();
 });
 
 it('says nothing extra when a passkey is CANCELLED — the dialog comes back instead', async () => {
@@ -617,6 +635,7 @@ it('Settings diagnostic uses its own pending scope and the same signed, auto-clo
       decision: 'approve',
       duration: 'once',
     }),
+    expect.anything(),
   );
   expect(vi.mocked(passkeyAPI).mock.calls.some(([p]) => p.startsWith('pending?pane='))).toBe(false);
 });
@@ -892,15 +911,22 @@ it('promises mail things for mail and Slack things for Slack', async () => {
  * darkened backdrop — visible, and impossible to click. No z-index can fix
  * that; the dialog has to leave the top layer while the ceremony runs.
  */
-it('is closed BEFORE the native ceremony, not after it', async () => {
-  let openDuringCeremony: boolean | null = null;
+it('is OUT OF THE TOP LAYER before the native ceremony, though still on screen', async () => {
+  // The invariant is not "closed" — the owner wants the card to stay — it is
+  // "not modal". A `showModal()` dialog is in the top layer and paints above
+  // a password manager's injected overlay, which is the bug where
+  // 1Password's picker was visible and unclickable. `show()` is the same
+  // element in ordinary flow, so the picker stays on top of it.
+  let duringCeremony: { open: boolean; openedWith: string | undefined } | null = null;
   vi.mocked(passkeyCeremony).mockImplementation(async () => {
-    openDuringCeremony = host.querySelector('dialog')?.open ?? null;
+    const d = host.querySelector('dialog') as HTMLDialogElement | null;
+    duringCeremony = { open: d?.open ?? false, openedWith: d?.dataset.openedWith };
     return { id: 'cred' } as never;
   });
   await render();
   await click('Approve with passkey');
-  expect(openDuringCeremony, 'the picker would be under the backdrop').toBe(false);
+  expect(duringCeremony!.open, 'the card the person was reading must stay').toBe(true);
+  expect(duringCeremony!.openedWith, 'the picker would be under the backdrop').toBe('non-modal');
 });
 
 it('brings the card back when an APPROVAL ceremony is cancelled', async () => {

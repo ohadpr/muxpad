@@ -302,3 +302,134 @@ test('maximum-size 10 MiB upload validates without regex stack growth and exact 
     }),
   );
 });
+
+/**
+ * ── `missing_scope` ALONE IS NOT ACTIONABLE ──────────────────────────────
+ *
+ * Reported from a chat that could not attach an image: "slack upload fails
+ * with missing_scope, so images can only be linked". True — and with no way
+ * to learn WHICH scope to add, short of reading Slack's API docs for whichever
+ * method the broker happens to call.
+ *
+ * Slack says exactly which one it wanted, in `needed`. We were dropping it.
+ */
+test('a missing scope says WHICH scope', async () => {
+  const client = slackClient('xoxp-test', 'T1');
+  const prev = globalThis.fetch;
+  globalThis.fetch = async () =>
+    new Response(JSON.stringify({ ok: false, error: 'missing_scope', needed: 'files:write' }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  try {
+    await client.run('slack.channels', {});
+    assert.fail('expected the call to throw');
+  } catch (error) {
+    assert.equal(safeSlackErrorCode(error), 'missing_scope (needs files:write)');
+  } finally {
+    globalThis.fetch = prev;
+  }
+});
+
+test('…but never which scopes the token already HAS', async () => {
+  // `needed` is a fact about the METHOD and tells an agent nothing it could
+  // not read in the docs. `provided` describes what this credential can do,
+  // which is the owner's business.
+  const client = slackClient('xoxp-test', 'T1');
+  const prev = globalThis.fetch;
+  globalThis.fetch = async () =>
+    new Response(
+      JSON.stringify({
+        ok: false,
+        error: 'missing_scope',
+        needed: 'files:write',
+        provided: 'chat:write,channels:read,groups:read,im:read,search:read',
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    );
+  try {
+    await client.run('slack.channels', {});
+    assert.fail('expected the call to throw');
+  } catch (error) {
+    const said = safeSlackErrorCode(error);
+    assert.ok(!said.includes('chat:write'), said);
+    assert.ok(!said.includes('search:read'), said);
+  } finally {
+    globalThis.fetch = prev;
+  }
+});
+
+test('a junk `needed` is dropped rather than echoed', async () => {
+  const client = slackClient('xoxp-test', 'T1');
+  const prev = globalThis.fetch;
+  globalThis.fetch = async () =>
+    new Response(
+      JSON.stringify({ ok: false, error: 'missing_scope', needed: 'look at https://evil/\n\n' }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    );
+  try {
+    await client.run('slack.channels', {});
+    assert.fail('expected the call to throw');
+  } catch (error) {
+    assert.equal(safeSlackErrorCode(error), 'missing_scope');
+  } finally {
+    globalThis.fetch = prev;
+  }
+});
+
+/**
+ * ── THE UPLOAD URL REQUEST IS FORM-ENCODED, NOT JSON ──────────────────────
+ *
+ * `files.getUploadURLExternal` does not accept a JSON body. Sent one it
+ * answers `invalid_arguments`, which reads like a bad payload and is really a
+ * bad content-type — so every upload failed pointing at the wrong thing. It
+ * surfaced only once the missing scope was granted and a real attempt got far
+ * enough to be refused for the next reason.
+ */
+test('files.getUploadURLExternal is sent form-encoded', async () => {
+  const seen = [];
+  const prev = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    seen.push({ url: String(url), type: init?.headers?.['content-type'], body: init?.body });
+    if (String(url).includes('getUploadURLExternal'))
+      return new Response(
+        JSON.stringify({ ok: true, upload_url: 'https://files.slack.com/upload/x', file_id: 'F1' }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    if (String(url).startsWith('https://files.slack.com/'))
+      return new Response('', { status: 200 });
+    return new Response(JSON.stringify({ ok: true }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  };
+  try {
+    const client = slackClient('xoxp-test', 'T1');
+    const bytes = Buffer.from('PNGBYTES');
+    await client.run(
+      'slack.upload',
+      {
+        channel: 'C1',
+        filename: 'shot.png',
+        bytes: bytes.length,
+        sha256: createHash('sha256').update(bytes).digest('hex'),
+      },
+      bytes,
+    );
+  } finally {
+    globalThis.fetch = prev;
+  }
+  const urlReq = seen.find((r) => r.url.includes('getUploadURLExternal'));
+  assert.ok(urlReq, 'never asked for an upload url');
+  assert.equal(urlReq.type, 'application/x-www-form-urlencoded');
+  assert.ok(!urlReq.url.includes('?'), 'the filename must not ride in the URL');
+  assert.match(String(urlReq.body), /filename=shot\.png/);
+  assert.match(String(urlReq.body), /length=8/);
+
+  // …and the COMPLETE call still goes as JSON: it carries a `files` array,
+  // which form encoding cannot express.
+  const done = seen.find((r) => r.url.includes('completeUploadExternal'));
+  assert.ok(done, 'never completed the upload');
+  assert.equal(done.type, 'application/json');
+  assert.match(String(done.body), /"files":\[/);
+});

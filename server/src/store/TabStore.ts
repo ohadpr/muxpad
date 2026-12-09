@@ -44,6 +44,7 @@ interface TabRow {
   retired_at: number | null;
   retired_reason: string | null;
   spawn_task: string | null;
+  spawn_deliver: string | null;
   spawn_artifacts: string | null;
   spawn_report: string | null;
   spawn_report_at: number | null;
@@ -1034,15 +1035,70 @@ export class TabStore {
   }
 
   /**
-   * How this worker's result should come back: `instant` or `batch`.
+   * How this worker's result should come back: `instant`, `batch` or `none`.
    *
-   * Only those two are stored — an unknown string is dropped rather than
-   * written, so a typo at the CLI cannot invent a third delivery mode that
+   * Only those three are stored — an unknown string is dropped rather than
+   * written, so a typo at the CLI cannot invent a fourth delivery mode that
    * the barrier then falls through on.
+   *
+   * ── WHY `none` EXISTS ────────────────────────────────────────────────────
+   * A sub-chat reports its result to its parent at the end of EVERY turn,
+   * which is right for a worker sent out to do one job and wrong for a
+   * standing one. The case that asked for it: a Watchlist alert-triage agent
+   * taking ~100 watcher alerts a day and forwarding the few that matter. As a
+   * sub-chat it delivered "ignored X" into the parent a hundred times a day,
+   * which both flooded the parent's context and defeated the triage — so it
+   * had been moved out to a detached top-level tab to stop it, giving up its
+   * place in the drawer.
+   *
+   * `none` settles each round where it lands: the report is written, the
+   * transcript keeps it, the round is stamped delivered-and-abandoned, and
+   * nothing wakes the parent. It is OPT-IN and changes no default — an
+   * ordinary sub-chat still reports the moment it finishes.
    */
   setSpawnDeliver(id: string, mode: string): void {
-    if (mode !== 'instant' && mode !== 'batch') return;
+    if (mode !== 'instant' && mode !== 'batch' && mode !== 'none') return;
     this.db.prepare('UPDATE tabs SET spawn_deliver = ? WHERE id = ?').run(mode, id);
+  }
+
+  /**
+   * RE-PARENT a chat, keeping its id and its panes.
+   *
+   * The rail and the work drawer are both derived from `spawned_by` alone
+   * (web NavTree walks it to find a chat's top-level ancestor), so moving a
+   * top-level chat into another chat's drawer is this column and nothing
+   * else. That is the point: the pane id does not change, so anything routing
+   * to the pane from outside — a watcher writing the id to a file — keeps
+   * working across the move.
+   *
+   * `null` promotes it back to a top-level row. Cycle refusal belongs to the
+   * caller: see `wouldCycle`.
+   */
+  setSpawnedBy(id: string, parentId: string | null): void {
+    this.db.prepare('UPDATE tabs SET spawned_by = ? WHERE id = ?').run(parentId, id);
+  }
+
+  /**
+   * Would making `parentId` the parent of `id` create a loop?
+   *
+   * A chat that is its own ancestor has no top-level row, so the rail cannot
+   * place it. NavTree survives one (it gives up walking and promotes), but a
+   * cycle also makes `childClockRows` recursion and the retirement sweep
+   * nonsense — so it is refused at the door rather than tolerated.
+   */
+  wouldCycle(id: string, parentId: string): boolean {
+    let cur: string | null = parentId;
+    const seen = new Set<string>();
+    while (cur) {
+      if (cur === id) return true;
+      if (seen.has(cur)) return true; // a pre-existing loop upstream
+      seen.add(cur);
+      const row = this.db.prepare('SELECT spawned_by AS p FROM tabs WHERE id = ?').get(cur) as
+        | { p: string | null }
+        | undefined;
+      cur = row?.p ?? null;
+    }
+    return false;
   }
 
   /**
@@ -1061,11 +1117,13 @@ export class TabStore {
    * default, because the failure of forgetting is then a few extra turns
    * rather than a result nobody sees for nine minutes.
    */
-  spawnDeliver(id: string): 'instant' | 'batch' {
+  spawnDeliver(id: string): 'instant' | 'batch' | 'none' {
     const row = this.db.prepare('SELECT spawn_deliver AS d FROM tabs WHERE id = ?').get(id) as
       | { d: string | null }
       | undefined;
-    return row?.d === 'batch' ? 'batch' : 'instant';
+    if (row?.d === 'batch') return 'batch';
+    if (row?.d === 'none') return 'none';
+    return 'instant';
   }
 
   /** When a spawn report was last ATTEMPTED for this chat; null if never. */
@@ -1219,6 +1277,9 @@ export class TabStore {
       // that has no headline adds nothing to the payload — and nothing to the
       // client's change-dedup signature.
       ...(x.headline ? { headline: x.headline } : {}),
+      // Only when true, so every ordinary chat adds nothing to the payload —
+      // and nothing to the client's change-dedup signature.
+      ...(x.spawn_deliver === 'none' ? { standing: true } : {}),
       ...(x.name_sticky ? { name_sticky: true } : {}),
       // Absent, not null, when this chat has no parent — the common case, and
       // one that should not widen every payload. `clock_started_at` is

@@ -252,5 +252,78 @@ test('parseHelpShorts reads the real binary’s short flags', (t) => {
   const BIN = '/usr/local/libexec/msgvault/msgvault';
   if (!existsSync(BIN)) return t.skip('msgvault is not installed on this machine');
   const help = execFileSync(BIN, ['search', '--help'], { encoding: 'utf8' });
-  assert.equal(parseHelpShorts(help).get('n'), '--limit');
+  // The map now carries BOTH facts about a short: the long flag it stands
+  // for, and whether it takes a value — which is the only thing that
+  // separates an inline value (`-n5`) from a bundle (`-ja`).
+  assert.equal(parseHelpShorts(help).get('n')?.long, '--limit');
+});
+
+/**
+ * ── A FLAG THAT WRITES A FILE, AT A PATH THE AGENT CHOSE ──────────────────
+ *
+ * The broker runs as its own account and can reach places the agent cannot,
+ * so a path it is handed is a path the agent has borrowed privilege to write.
+ * Three ways in, all found by an adversarial review and all reproduced before
+ * being closed:
+ *
+ *  · `--log-file` and `--remote` are printed in the GLOBAL FLAGS block that
+ *    every `msgvault <cmd> --help` ends with, which `parseHelpFlags` folds
+ *    into the allowed set — so they were allowed on every subcommand without
+ *    anyone having listed them. `--log-file=` also overrides the
+ *    `--no-log-file` the broker inserts, because the payload's argv is
+ *    appended after it.
+ *  · `-o`/`--output` is the same primitive on the export verbs.
+ *  · `-ja` was rewritten to `--json=a`, because anything after the letter was
+ *    read as an inline value. In cobra, booleans BUNDLE: that is `-j` then
+ *    `-a`, and `-a` alone was correctly refused the whole time.
+ */
+const WRITEY_HELP = `Search.
+
+Usage:
+  msgvault search [query] [flags]
+
+Flags:
+  -j, --json            output json
+  -a, --account string  which account
+  -o, --output string   write results to a file
+  -n, --limit int       maximum
+  -h, --help            help
+
+Global Flags:
+      --log-file string   write logs to this file
+      --remote string     remote endpoint
+`;
+const review = (argv) => reviewArgv(argv, () => WRITEY_HELP);
+
+test('refuses the flags that write a file as the broker', () => {
+  assert.match(review(['search', '--log-file=/tmp/x.log', '--', 'q']).why, /--log-file is not/);
+  assert.match(review(['search', '--log-file', '/tmp/x.log', '--', 'q']).why, /--log-file is not/);
+  assert.match(review(['search', '-o', '/tmp/x.bin', '--', 'q']).why, /--output is not/);
+  assert.match(review(['search', '--output=/tmp/x.bin', '--', 'q']).why, /--output is not/);
+  assert.match(review(['search', '--remote=http://x', '--', 'q']).why, /--remote is not/);
+});
+
+test('refuses a BUNDLE of short flags, which was never reviewed', () => {
+  // `-a` is forbidden; bundling it behind the allowed `-j` must not launder it.
+  assert.match(review(['search', '-ja', 'me@x.com', '--', 'q']).why, /separately/);
+  assert.match(review(['search', '-jo', '/tmp/x', '--', 'q']).why, /separately/);
+});
+
+test('…while an INLINE VALUE on a short that takes one still works', () => {
+  // The distinction is cobra's own: `-n, --limit int` takes a value, so `-n5`
+  // is a value; `-j, --json` does not, so `-ja` is two flags. Refusing both
+  // would break ordinary calls, and allowing both is the hole.
+  assert.equal(review(['search', '-n5', '--', 'q']).ok, true);
+  assert.equal(review(['search', '-n', '5', '--', 'q']).ok, true);
+  assert.equal(review(['search', '-j', '--', 'q']).ok, true);
+  // A short that takes a value is still reviewed as its long flag.
+  assert.match(review(['search', '-ame@x.com', '--', 'q']).why, /--account is not/);
+});
+
+test('a description word is not mistaken for a type', () => {
+  // `-j, --json   output json` — "output" is the description. Reading it as a
+  // type says `-j` takes a value, and `-ja` becomes `--json=a` again.
+  assert.equal(parseHelpShorts(WRITEY_HELP).get('j')?.takesValue, false);
+  assert.equal(parseHelpShorts(WRITEY_HELP).get('n')?.takesValue, true);
+  assert.equal(parseHelpShorts(WRITEY_HELP).get('a')?.takesValue, true);
 });

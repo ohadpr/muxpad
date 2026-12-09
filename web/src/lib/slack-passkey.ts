@@ -14,7 +14,18 @@ export async function passkeyAPI(path: string, body?: Record<string, unknown>) {
           }),
     });
     const value = await r.json();
-    if (!r.ok) throw Error('Approval unavailable. Check status before trying another decision.');
+    if (!r.ok) {
+      // SAY WHAT IT SAID. This threw one fixed sentence for every failure, so
+      // a refusal the broker had explained precisely reached the person as
+      // "Approval unavailable" — unactionable, and it left them pressing
+      // Approve again at a dialog that could never succeed.
+      const said = (value as { error?: unknown })?.error;
+      throw Error(
+        typeof said === 'string' && said.trim()
+          ? said.trim()
+          : 'Approval unavailable. Check status before trying another decision.',
+      );
+    }
     return value;
   } finally {
     clearTimeout(deadline);
@@ -108,6 +119,8 @@ export async function passkeyCeremony(
   raw: Record<string, any>,
   registration = false,
   expected?: Record<string, unknown>,
+  /** Aborts the platform ceremony — the dialog's Cancel while it is running. */
+  signal?: AbortSignal,
 ) {
   const rpID = registration ? raw.rp?.id : raw.options?.rpId;
   if (typeof rpID !== 'string' || !/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(rpID))
@@ -163,7 +176,10 @@ export async function passkeyCeremony(
         id: dec(c.id),
       })),
     };
-    credential = await navigator.credentials.create({ publicKey: options });
+    credential = await navigator.credentials.create({
+      publicKey: options,
+      ...(signal ? { signal } : {}),
+    });
   } else {
     if (spec.rpId !== expectedRP || !['discouraged', 'required'].includes(spec.userVerification))
       throw Error('Unexpected approval origin or policy');
@@ -177,7 +193,10 @@ export async function passkeyCeremony(
         id: dec(c.id),
       })),
     };
-    credential = await navigator.credentials.get({ publicKey: options });
+    credential = await navigator.credentials.get({
+      publicKey: options,
+      ...(signal ? { signal } : {}),
+    });
   }
   if (!credential || !('rawId' in credential)) throw Error('Passkey cancelled');
   const c = credential as PublicKeyCredential;

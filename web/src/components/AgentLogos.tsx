@@ -76,7 +76,7 @@ export function AgentBackendLogo({
   backend,
   size = 15,
 }: { backend: AgentBackendId; size?: number }) {
-  if (backend === 'codex') return <CodexLogo size={size} />;
+  if (backend === 'codex' || backend === 'codex-app') return <CodexLogo size={size} />;
   if (backend === 'cursor') return <CursorLogo size={size} />;
   if (backend === 'antigravity') return <AntigravityLogo size={size} />;
   return <ClaudeLogo size={size} />;
@@ -84,6 +84,6 @@ export function AgentBackendLogo({
 
 /** Map a session.assistant wire value onto a known backend id. */
 export function backendFromAssistant(a: string | null | undefined): AgentBackendId {
-  if (a === 'codex' || a === 'cursor' || a === 'antigravity') return a;
+  if (a === 'codex' || a === 'codex-app' || a === 'cursor' || a === 'antigravity') return a;
   return 'claude';
 }

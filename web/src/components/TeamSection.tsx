@@ -64,7 +64,13 @@ export function TeamSection() {
       .then(setUsage)
       .catch(() => setUsage(null));
   }, [verb]);
-  useEffect(load, [load]);
+  // `useEffect(load, [load])` reads to biome as a hook listing its own body
+  // as a dependency, and its advice — drop the dep — would pin the effect to
+  // the first `load` and stop it re-running when `verb` changes. Calling it
+  // from a body of its own keeps the behaviour and makes the dependency real.
+  useEffect(() => {
+    load();
+  }, [load]);
 
   const setRole = (u: TeamUser, role: 'member' | 'admin') =>
     req(`/api/users/${encodeURIComponent(u.id)}`, {

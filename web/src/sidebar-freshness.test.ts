@@ -70,7 +70,7 @@ vi.mock('./workspaces', () => ({
 
 const { cachedTabsFor, refreshTabs } = await import('./tabs');
 const { cachedAllTabs, loadAllTabs, resetAllTabsCache } = await import('./lib/all-tabs');
-const { liveStatusLabel, runningChildren } = await import('./lib/live-status');
+const { runningChildren } = await import('./lib/live-status');
 
 const WS = 'w1';
 /** A workspace the sidebar never loads — only the corpus holds it. */
@@ -110,9 +110,17 @@ const FINISHED = () => [
 /** The corpus rows for the workspace under test — what the cards read. */
 const corpusRows = (): Tab[] => cachedAllTabs()?.find((g) => g.id === WS)?.tabs ?? [];
 
-/** The composer's live cell, derived exactly as ChatPane derives it. */
-const agentLabel = (): string | null =>
-  liveStatusLabel({ chats: runningChildren(corpusRows()).length });
+/**
+ * The RUNNING-CHILD COUNT, which is the third surface this file is about.
+ *
+ * It used to read the composer's live cell, because that cell printed this
+ * number. It no longer does: a running child chat is announced by the work
+ * drawer's spinning badge, and the cell was dropped for saying it twice (see
+ * lib/live-status.ts). The count itself is unchanged and is still what the
+ * sidebar and the corpus have to agree with, so the assertions below are the
+ * same facts read one layer lower.
+ */
+const runningCount = (): number => runningChildren(corpusRows()).length;
 
 const fireResync = () => {
   for (const h of [...resyncHandlers]) h();
@@ -159,7 +167,7 @@ describe('a dropped-and-restored socket leaves every surface correct, with no re
   it('starts with the sidebar, the corpus and the count agreeing', () => {
     expect(cachedTabsFor(WS).map((t) => t.status)).toEqual(['working', 'working']);
     expect(corpusRows().map((t) => t.status)).toEqual(['working', 'working']);
-    expect(agentLabel()).toBe('2 agents');
+    expect(runningCount()).toBe(2);
   });
 
   it('heals the corpus, the sidebar and the count after a gap that pushed nothing', async () => {
@@ -182,7 +190,7 @@ describe('a dropped-and-restored socket leaves every surface correct, with no re
     expect(corpusRows().every((t) => t.done)).toBe(true);
     // And the three surfaces that disagreed now cannot.
     expect(runningChildren(corpusRows())).toEqual([]);
-    expect(agentLabel()).toBe(null);
+    expect(runningCount()).toBe(0);
   });
 
   it('notifies the mounted readers rather than only mutating the cache', async () => {
@@ -272,13 +280,13 @@ describe('the two surfaces share one clock', () => {
     // `status` that `childIsRunning` reads lives on the TAB row, which no push
     // carries on that edge. So the corpus froze `status` at fetch time on a
     // socket that never dropped — finished agents spinning forever.
-    expect(agentLabel()).toBe('2 agents');
+    expect(runningCount()).toBe(2);
 
     WS_TABS = FINISHED();
     await refreshTabs(WS); // the 5s poll, or the status-edge refetch
 
     expect(corpusRows().map((t) => t.status)).toEqual(['idle', 'idle']);
-    expect(agentLabel()).toBe(null);
+    expect(runningCount()).toBe(0);
     // …and the rail says the same thing, from the same bytes.
     expect(cachedTabsFor(WS).map((t) => t.status)).toEqual(corpusRows().map((t) => t.status));
   });

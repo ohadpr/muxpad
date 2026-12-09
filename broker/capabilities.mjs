@@ -34,8 +34,26 @@
  * runs.
  */
 
-/** Slack: eleven verbs, five of which are reads. Unchanged — this is the
- *  behaviour that shipped, lifted out of core.mjs as data. */
+/**
+ * Slack: eleven verbs, FIVE of which are reads.
+ *
+ * `slack.dm` is NOT one of them, and the reasoning that briefly put it there
+ * was wrong in a way worth recording. It is `conversations.open` — it notifies
+ * nobody and delivers nothing — so it was moved into `readActions` to stop
+ * every DM prompting for the ADDRESS as well as the message, with the
+ * justification "what it can leak is what `slack.users` can: that a person
+ * exists". That is false, and an adversarial review found it: a `D…` handle is
+ * not obtainable any other way under a read grant — `slack.channels` asks for
+ * public and private channels and omits `im`, `slack.search` returns names and
+ * never ids — so putting `dm` in the read set turns `U…` → `D…` → `slack.read`
+ * into an unattended path to the owner's private one-to-one history with any
+ * colleague.
+ *
+ * It costs the install nothing here: when `timedGrants` is not 'read' the
+ * timed scope is the FULL scope, whose action list already contains `dm`, so
+ * a standing grant covers it either way. Only a read-scoped install is
+ * affected, and there it is exactly the permission that should be asked for.
+ */
 export const SLACK = Object.freeze({
   id: 'slack',
   label: 'Slack',
@@ -112,6 +130,28 @@ export const MSGVAULT = Object.freeze({
    *  live Gmail draft. There is no compose verb: a Gmail source answers
    *  `draft-compose` with `draft_disabled` no matter who asks, so offering it
    *  would only ever raise a dialog for an action the archive then refuses. */
+  /**
+   * ── APPROVED ONCE, WHATEVER THE GRANT SAYS ─────────────────────────────
+   *
+   * Actions that may NEVER ride a duration, however broad the permission. A
+   * timed grant is consent to a KIND of act described in advance; these are
+   * the ones whose effect is not known until the payload exists, so there is
+   * nothing for an earlier approval to have covered.
+   *
+   * It needed to exist because the claim was being made in prose and enforced
+   * nowhere. Reproduced: approve one `msgvault.search` for an hour, and the
+   * minted grant carried `msgvault.run` — so
+   * `msgvault.run { args: ['calendar','delete','primary','evt-1'] }`
+   * dispatched with no dialog at all. Three separate comments said that could
+   * not happen, and `argvIsRead()`, the function that would have decided it,
+   * had zero production callers.
+   *
+   * Enforced in three places on purpose: the offer (`#timedAllowed`), the
+   * decision (`#decideAuthorized`), and the spend (`grantCovers`). One of
+   * those is enough to stop it; three is what stops the next edit re-opening
+   * it quietly.
+   */
+  neverTimed: Object.freeze(['msgvault.run']),
   writeActions: Object.freeze([
     'msgvault.draft-reply',
     'msgvault.draft-compose',
@@ -120,10 +160,11 @@ export const MSGVAULT = Object.freeze({
     'msgvault.calendar-delete',
     // THE ARGV PATH, and a write by definition: what it does depends on the
     // arguments, so it is classified by the worst thing it could be. It is
-    // deliberately NOT in `timedWrite` — the curated verbs ride a duration
-    // because what they do is fixed and described; free-form argv is
-    // approved once, with the exact command in front of the person
-    // approving it. "u just review them."
+    // approved ONCE, with the exact command in front of the person approving
+    // it — "u just review them" — which is now said in `neverTimed` below,
+    // where something enforces it. This comment used to point at `timedWrite`,
+    // a field that exists in the SERVER's advisory table and has never existed
+    // here; the broker is the gate, and the gate did not know.
     'msgvault.run',
     'msgvault.draft-get',
     'msgvault.draft-edit',
