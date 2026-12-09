@@ -33,7 +33,7 @@
 import { BASELINE_AGENT_MODE } from '@muxpad/shared';
 import { type AgentMode, type BackendId, isBackendId, parseAgentMode } from './protocol.js';
 
-export const RUNNER_USAGE = `usage: muxpad agent [--backend claude|codex|cursor|antigravity] [--mode chat|agent]
+export const RUNNER_USAGE = `usage: muxpad agent [--backend claude|codex|codex-app|cursor|antigravity] [--mode chat|agent]
                     [--model <id>] [--resume <session-id>] [--pick]
 
   Runs the in-pane agent runner. Drive it from the pane's Chat face.
@@ -146,7 +146,7 @@ export function parseRunnerArgs(argv: readonly string[]): RunnerArgsResult {
           // `backend: claude`, the self-heal rewrite would drop the pane's real
           // `--backend`, and the pane would convert harness permanently with
           // its old thread left behind.
-          return fail(`unknown --backend '${value}' (claude|codex|cursor|antigravity)`);
+          return fail(`unknown --backend '${value}' (claude|codex|codex-app|cursor|antigravity)`);
         }
         args.requestedBackend = value;
         break;

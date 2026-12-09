@@ -50,7 +50,7 @@ const SID_RE = /^[A-Za-z0-9._-]{1,128}$/;
 export const MAX_RESUME_CANDIDATES = 64;
 
 /** Backend ids that may be written into a startup command. */
-const BACKENDS = new Set(['claude', 'codex', 'cursor', 'antigravity']);
+const BACKENDS = new Set(['claude', 'codex', 'codex-app', 'cursor', 'antigravity']);
 
 /**
  * Both transcript stores, cheapest first. Claude writes

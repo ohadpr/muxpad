@@ -23,7 +23,7 @@ export interface ForkCapability {
   reason: string | null;
 }
 
-const KNOWN_BACKENDS = new Set<string>(['claude', 'codex', 'cursor', 'antigravity']);
+const KNOWN_BACKENDS = new Set<string>(['claude', 'codex', 'codex-app', 'cursor', 'antigravity']);
 
 function displayBackend(assistant: string): string {
   return KNOWN_BACKENDS.has(assistant) ? backendLabel(assistant as AgentBackendId) : assistant;
