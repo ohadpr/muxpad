@@ -369,7 +369,23 @@ function SidenavResizeHandle({ asideRef }: { asideRef: React.RefObject<HTMLEleme
 
     const startX = e.clientX;
     const startWidth = aside.getBoundingClientRect().width;
-    const maxWidth = measureSidenavContentWidth(aside);
+    // ── A DRAG CEILING IS NOT A FIT WIDTH ─────────────────────────────
+    //
+    // This was `measureSidenavContentWidth`, which answers "how wide must
+    // the rail be for the longest NAME to fit" — the right answer for the
+    // double-click snap below, and the wrong one for a drag. It made the
+    // ceiling a function of what happens to be in your sidebar: with one
+    // short chat in it the measurement comes back at the MINIMUM, so
+    // dragging right snapped the rail narrow instead of widening it and
+    // the handle looked broken. Reproduced at 348px → 235px on a drag of
+    // +120. The file already warned this was a consequence.
+    //
+    // Widening is the user's call. The only thing worth enforcing is that
+    // the rail cannot eat the window.
+    const maxWidth = Math.max(
+      SIDENAV_MIN_WIDTH,
+      Math.round(Math.min(window.innerWidth * 0.45, window.innerWidth - 320)),
+    );
     const handle = e.currentTarget;
     handle.setPointerCapture(e.pointerId);
     document.body.classList.add('sidenav-resizing');

@@ -18,7 +18,7 @@ import { noticeFromError } from '../lib/notice-store';
 import { useRailView } from '../lib/rail-view';
 import { activeAge } from '../lib/short-age';
 import { setTabVisibility } from '../lib/tab-access';
-import { initials, isTeamShell, openSettings, useTeamMe, useTeamUsers } from '../lib/team';
+import { initials, isTeamShell, useTeamMe, useTeamUsers } from '../lib/team';
 
 const REPO_URL = 'https://github.com/trayoai/muxpad-team';
 import { useChatCorpus } from '../lib/use-all-chats';
@@ -603,16 +603,6 @@ function IdentityMenu({ me }: { me: NonNullable<ReturnType<typeof useTeamMe>> })
             </span>
             {me.admin ? <span className="navtree-identity-role">admin</span> : null}
           </div>
-          <button
-            type="button"
-            className="navtree-identity-pop-item"
-            onClick={() => {
-              setOpen(false);
-              openSettings('general');
-            }}
-          >
-            Settings
-          </button>
           {me.signOutUrl ? (
             <a className="navtree-identity-pop-item" href={me.signOutUrl}>
               Sign out

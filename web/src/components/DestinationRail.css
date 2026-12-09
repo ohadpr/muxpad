@@ -224,7 +224,14 @@
    The band is as short as the rail's own contents allow; the identity is one
    row, centred in it. */
 :root {
-  --sidebar-foot-h: 48px;
+  /* The band reaches the WINDOW EDGE. It used to stop 10px short — the
+     rail's own bottom padding, which is right for the destinations above and
+     wrong for a footer: it left a strip of bare surface under the hairline
+     while the list above ran flush into it, and that gap is the "uneven
+     margin below the elements vs above". The 10px is spent INSIDE the band
+     now, as padding, so the content sits where it did and the surface no
+     longer runs out early. */
+  --sidebar-foot-h: 58px;
   --sidebar-foot-inset: 10px;
 }
 .dest-rail-foot {
@@ -250,7 +257,9 @@
   /* `auto` TOP, and the shorthand is why this is spelled out: a plain
      `margin: 0 -4px` after a `margin-top: auto` silently resets it, and the
      foot rode up to the middle of the rail. */
-  margin: auto -4px 0;
+  /* The -10px bottom cancels the rail's own `padding-bottom`, which is what
+     was holding the foot off the window edge. */
+  margin: auto -4px calc(-1 * var(--sidebar-foot-inset));
   /* NO SIDE PADDING. With 2px here the foot measured 0..67 in a 68px column
      and the glyph pair sat half a pixel left of centre — margins of 3.5 and
      4.5. The negative margin above already gives it the full width; letting
