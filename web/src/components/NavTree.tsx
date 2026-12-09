@@ -554,6 +554,15 @@ export function IdentityFoot() {
           Sign out
         </a>
       ) : null}
+      {/* The account under the name. The row above says WHO; a team server is
+          the one place it matters WHICH account that is, and the email was
+          previously only in a tooltip nobody opens. It also gives the foot a
+          second line, which is what lets it stand the same height as the
+          rail's foot beside it. */}
+      <span className="navtree-identity-account" dir="auto">
+        {me.user.email}
+        {me.admin ? <span className="navtree-identity-role">admin</span> : null}
+      </span>
     </div>
   );
 }
@@ -565,8 +574,22 @@ export function IdentityFoot() {
  */
 export function OwnerMarks({ tab }: { tab: Pick<Tab, 'owner_id' | 'visibility'> }) {
   const users = useTeamUsers();
+  const me = useTeamMe();
   if (!isTeamShell()) return null;
-  const owner = tab.owner_id ? users.get(tab.owner_id) : undefined;
+  // ── A MARK EVERY ROW WEARS IS NOT A MARK ──────────────────────────────
+  //
+  // The rule above was "a row nobody owns gets no chip", which assumed
+  // team-shared rows are the common case. They are not: every chat anybody
+  // creates is owned by its creator, so every row in your own sidebar wore
+  // your own initials and the column told you nothing — asked as "why owner
+  // indicator on chats? aren't chats owned by everyone?".
+  //
+  // Chats are NOT owned by everyone — ownership is what decides who may act
+  // on one, and the lock beside it is what decides who may see it. But YOUR
+  // OWN name is the default, and a default does not need saying. So the chip
+  // now means exactly one thing: this row is somebody else's.
+  const mine = !!me?.user && tab.owner_id === me.user.id;
+  const owner = tab.owner_id && !mine ? users.get(tab.owner_id) : undefined;
   const ownerName = owner ? displayName(owner) : null;
   const priv = tab.visibility === 'private';
   if (!owner && !priv) return null;

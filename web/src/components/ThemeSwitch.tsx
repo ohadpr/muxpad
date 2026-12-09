@@ -73,9 +73,13 @@ export function ThemeSwitch() {
  *  not. */
 function SvgSwatch() {
   return (
+    // THREE SWATCHES, NOT A SMUDGE. At 0.45/0.7/1 the two faint circles
+    // dissolved into the front one at 16px — on the rail's dim ink it read
+    // as a grey blob rather than as overlapping colour chips. Lifting the
+    // back two keeps the depth order and lets the shape survive the size.
     <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-      <circle cx="6" cy="6" r="4" fill="currentColor" opacity="0.45" />
-      <circle cx="10" cy="6" r="4" fill="currentColor" opacity="0.7" />
+      <circle cx="6" cy="6" r="4" fill="currentColor" opacity="0.6" />
+      <circle cx="10" cy="6" r="4" fill="currentColor" opacity="0.8" />
       <circle cx="8" cy="10" r="4" fill="currentColor" />
     </svg>
   );

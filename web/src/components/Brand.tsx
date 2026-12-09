@@ -33,23 +33,28 @@ export function Brand({ asLink = true, responsive = true, markOnly = false }: Br
       </span>
       {!markOnly && (
         <span className={`brand-text${responsive ? ' brand-text-responsive' : ''}`}>
-          {team ? 'muxpad team' : 'muxpad'}
+          {'muxpad'}
         </span>
       )}
-      {/* team-muxpad: cannot be mistaken for somebody's personal muxpad. */}
-      {team && !markOnly ? <span className="brand-team-pill">{teamName()} team</span> : null}
+      {/* team-muxpad: cannot be mistaken for somebody's personal muxpad.
+          THE WORD "TEAM" APPEARS ONCE. It used to be in the wordmark AND in
+          the pill — "muxpad team · Trayo team" — which read as a stutter and
+          made the header the loudest thing on the page. The pill carries the
+          ORG, which is the part that actually distinguishes this install; the
+          accessible name below still spells the rest out. */}
+      {team && !markOnly ? <span className="brand-team-pill">{teamName()}</span> : null}
     </>
   );
   const className = `brand${markOnly ? ' brand-mark-only' : ''}`;
   if (asLink) {
     return (
-      <Link to="/" className={className} title={securityLabel}>
+      <Link to="/" className={className} aria-label={securityLabel}>
         {inner}
       </Link>
     );
   }
   return (
-    <span className={`${className} brand-static`} title={securityLabel}>
+    <span className={`${className} brand-static`} aria-label={securityLabel}>
       {inner}
     </span>
   );

@@ -2523,6 +2523,7 @@ select:focus {
    the brand to the terminal nature of the tool. */
 
 .brand {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 10px;
@@ -2537,9 +2538,35 @@ select:focus {
   text-decoration: none;
   transition: background 80ms ease;
 }
+/* ── THE HOVER IS A SHAPE, NOT A SLAB ───────────────────────────────────
+   `.brand` is full chrome height with a border on its right, so painting
+   `--bg-hover` across it lit up a tall pale rectangle against the dark team
+   chrome — the loudest thing on the page, for a link to the home page. It is
+   an inset rounded wash now, drawn from the text's own colour so it works on
+   either side of the palette, and it does not touch the divider.
+
+   (The giant grey tooltip that used to hang under it was a native `title`.
+   The sentence lives on `aria-label` now: screen readers keep it, and the
+   browser has nothing to render.) */
 .brand:hover {
-  background: var(--bg-hover);
   text-decoration: none;
+}
+.brand::after {
+  content: "";
+  position: absolute;
+  inset: 6px 8px;
+  border-radius: 8px;
+  background: currentColor;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+.brand:hover::after,
+.brand:focus-visible::after {
+  opacity: 0.08;
+}
+.brand-static::after {
+  content: none;
 }
 .brand-static {
   cursor: default;

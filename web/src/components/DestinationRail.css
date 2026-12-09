@@ -200,8 +200,21 @@
    size of an entry's. These three are controls you reach for occasionally;
    the five above are where you GO, and the difference in weight is the thing
    that says so. */
+/* ── ONE FOOTER HEIGHT FOR THE WHOLE SIDEBAR ────────────────────────────
+   The rail's foot and the team identity strip beside it are different
+   components in different columns, and they used to end at different heights
+   — two hairlines 48px apart. These two numbers are what make them one band;
+   `.navtree-identity` reads the same pair. The inset matches the rail's own
+   10px bottom padding so the two also share a bottom edge. */
+:root {
+  --sidebar-foot-h: 84px;
+  --sidebar-foot-inset: 10px;
+}
 .dest-rail-foot {
   position: relative;
+  box-sizing: border-box;
+  min-height: var(--sidebar-foot-h);
+  justify-content: center;
   flex: 0 0 auto;
   display: flex;
   flex-direction: column;
@@ -249,7 +262,12 @@
   height: 28px;
   border-left: 0;
   border-radius: 8px;
-  color: var(--rail-ink-dim);
+  /* `--rail-ink-dim` is the right weight for a rail ENTRY, which has a word
+     beside it doing the work. These two are glyph-only, so at the same
+     value the theme switch read as a smudge — visible in a screenshot only
+     once you knew where to look. Halfway to the live ink keeps them quieter
+     than a destination and still legible as controls. */
+  color: color-mix(in srgb, var(--rail-ink) 55%, var(--rail-ink-dim));
 }
 .dest-rail-foot .icon-btn:hover,
 .dest-rail-foot .icon-btn:focus-visible {

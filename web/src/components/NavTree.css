@@ -3766,14 +3766,53 @@ body.sidenav-resizing iframe {
 /* ── team-muxpad (identity batch) ─────────────────────────────────────────
    Who you are, at the foot of the sidebar; whose each row is, and which rows
    are private. Team servers only (the components render nothing otherwise). */
+/* ── THE SIGNED-IN FOOT, AND THE LINE IT HAS TO MEET ────────────────────
+   Measured before touching it: the rail's own foot started at y=807 and the
+   identity strip at y=855, so the two hairlines were a 48px step apart and
+   the bottom of the sidebar read as two unrelated leftovers rather than one
+   footer. They did not share a bottom edge either — 890 against 900, because
+   the rail is inset 10px and the strip was not.
+
+   So both feet are given ONE height and ONE inset, from the variables below,
+   and the identity grew the second line it needed to stand that tall without
+   looking padded out. The hairline now runs straight across. */
 .navtree-identity {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-content: center;
+  gap: 2px 6px;
+  flex: none;
+  box-sizing: border-box;
+  margin-top: auto;
+  margin-bottom: var(--sidebar-foot-inset);
+  min-height: var(--sidebar-foot-h);
+  padding: 10px 10px calc(10px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--border);
+}
+.navtree-identity-account {
+  grid-column: 1 / -1;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  padding-left: 2px;
+  color: var(--muted, inherit);
+  font-size: 0.72rem;
+  /* The address is the long part and the role is the short one, so the
+     address is what gets to shrink. */
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.navtree-identity-role {
   flex: none;
-  margin-top: auto;
-  padding: 8px 10px;
-  border-top: 1px solid var(--border);
+  padding: 0 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 16%, transparent);
+  font-size: 0.64rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
 }
 .navtree-identity-who {
   display: flex;
@@ -3802,8 +3841,25 @@ body.sidenav-resizing iframe {
 }
 .navtree-identity-signout {
   flex: none;
+  align-self: center;
+  /* 40px of target for 12px of text — the hit area is the padding, and the
+     wash is what says it is a control rather than a caption. */
+  padding: 8px 10px;
+  margin: -4px 0;
+  border-radius: var(--nt-pill, 6px);
   font-size: 0.78rem;
+  line-height: 1.2;
   color: var(--muted, inherit);
+  text-decoration: none;
+  transition: background-color 120ms ease, color 120ms ease, scale 120ms ease;
+}
+.navtree-identity-signout:hover,
+.navtree-identity-signout:focus-visible {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+.navtree-identity-signout:active {
+  scale: 0.96;
 }
 .navtree-owner-marks {
   display: inline-flex;
