@@ -151,7 +151,35 @@ export const MSGVAULT = Object.freeze({
    * those is enough to stop it; three is what stops the next edit re-opening
    * it quietly.
    */
-  neverTimed: Object.freeze(['msgvault.run']),
+  /**
+   * ── AND THE THREE THAT CHANGE A REAL CALENDAR ───────────────────────
+   *
+   * The entry above closed the ARGV path: `msgvault.run {args:['calendar',
+   * 'delete',…]}` could no longer ride a grant minted by approving a search.
+   * It left the FRONT DOOR open. `msgvault.calendar-delete` is a first-class
+   * action; it needs no argv review to reach, and it was still in the timed
+   * set.
+   *
+   * Why that was live on this install rather than theoretical: msgvault sets
+   * `timedReadOnly: false` — a deliberate call, because DRAFTS may ride a
+   * blanket approval ("nothing here can send"). That reasoning is true of a
+   * draft and false of a calendar write, and the two sit in one
+   * `writeActions` list. With no `timedGrants` in the installed config the
+   * timed scope is the FULL scope, so approving one `msgvault.search` for an
+   * hour authorised deleting an event from the owner's real Google Calendar,
+   * with no dialog, for the life of the grant. Verified against the running
+   * broker's own config, which has no `timedGrants` key.
+   *
+   * The reads keep their duration. `calendar-freebusy` and
+   * `calendar-conflicts` are in `readActions` and are untouched: asking what
+   * is in the calendar is the thing a standing approval is FOR.
+   */
+  neverTimed: Object.freeze([
+    'msgvault.run',
+    'msgvault.calendar-create',
+    'msgvault.calendar-update',
+    'msgvault.calendar-delete',
+  ]),
   writeActions: Object.freeze([
     'msgvault.draft-reply',
     'msgvault.draft-compose',
