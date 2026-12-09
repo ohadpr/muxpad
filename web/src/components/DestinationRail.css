@@ -14,6 +14,16 @@
   gap: 2px;
   padding: 10px 4px;
   overflow-y: auto;
+  /* THE RAIL NEVER SCROLLS SIDEWAYS, AND SAYING SO IS LOAD-BEARING.
+     `overflow-y: auto` alone leaves overflow-x `visible`, which the spec
+     then computes to `auto` — so the foot, which is deliberately WIDER than
+     the rail's content box (it cancels the 4px side padding with a negative
+     margin so its hairline can run edge to edge), produced a horizontal
+     scrollbar. That bar is 15px tall, it comes out of the rail's client
+     height, and it pushed the foot 15px up off the line it shares with the
+     signed-in strip next door. `clip` refuses the scroll without making a
+     scroll container. */
+  overflow-x: clip;
   /* ─── ITS OWN COLUMN, IN THE SAME FAMILY ────────────────────────────────
      "icon rail should use a bg color which is a semi contrasted variant of
      the chat list." Derived, not picked per theme: the rail's own INK mixed
@@ -241,8 +251,13 @@
      `margin: 0 -4px` after a `margin-top: auto` silently resets it, and the
      foot rode up to the middle of the rail. */
   margin: auto -4px 0;
-  padding-left: 2px;
-  padding-right: 2px;
+  /* NO SIDE PADDING. With 2px here the foot measured 0..67 in a 68px column
+     and the glyph pair sat half a pixel left of centre — margins of 3.5 and
+     4.5. The negative margin above already gives it the full width; letting
+     `justify-content: center` work on that is what makes the two margins
+     equal. */
+  padding-left: 0;
+  padding-right: 0;
   /* The hairline says "this is not a sixth destination". Same mix as the
      rail's own right edge, so the two lines are one family. */
   border-top: 1px solid color-mix(in srgb, var(--rail-ink) 14%, transparent);
@@ -264,9 +279,13 @@
    on the dark themes the rail's ink is inverted — so the two buttons are
    re-inked here exactly the way a rail entry is, and the divider the top bar
    gives each button is dropped: there is no bar here to divide. */
+/* 28px buttons 8px apart filled 64px of a 68px column — 1.5px of margin
+   either side, which is the cramming. 26px and the same gap leaves 4px, and
+   the hit area is given back below rather than paid for in whitespace. */
 .dest-rail-foot .icon-btn {
-  width: 28px;
-  height: 28px;
+  position: relative;
+  width: 26px;
+  height: 26px;
   border-left: 0;
   border-radius: 8px;
   /* `--rail-ink-dim` is the right weight for a rail ENTRY, which has a word
@@ -284,6 +303,14 @@
 .dest-rail-foot .settings-wrap,
 .dest-rail-foot .themeswitch {
   height: auto;
+}
+/* A 26px control is 14px short of a comfortable target. The square that
+   catches the press is bigger than the square that is painted — and the two
+   do not overlap, because the pair is 8px apart and this adds 7px a side. */
+.dest-rail-foot .icon-btn::after {
+  content: "";
+  position: absolute;
+  inset: -7px;
 }
 /* The build stamp. 10px and tabular, because "2026.11.23" has to fit the
    rail's 60px of usable width and a date that wraps is worse than a date you

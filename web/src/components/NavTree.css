@@ -3787,7 +3787,11 @@ body.sidenav-resizing iframe {
   margin-top: auto;
   margin-bottom: var(--sidebar-foot-inset);
   min-height: var(--sidebar-foot-h);
-  padding: 0 8px calc(env(safe-area-inset-bottom, 0px));
+  /* ONE INSET, BOTH ENDS. The avatar sat 12px from the rail and Sign out
+     8px from the panel edge, which is the kind of asymmetry you feel before
+     you can name it. 12px each side, and the sign-out's own padding is
+     pulled back so its TEXT lands on that line rather than its box. */
+  padding: 0 12px calc(env(safe-area-inset-bottom, 0px));
   border-top: 1px solid var(--border);
 }
 .navtree-identity-who {
@@ -3795,8 +3799,12 @@ body.sidenav-resizing iframe {
   align-items: center;
   gap: 8px;
   min-width: 0;
-  flex: 1 1 auto;
+  /* Sized by its contents, not stretched: the free space in this row belongs
+     between the build stamp and Sign out, not inside the name button, whose
+     hover would otherwise be a bar halfway across the footer. */
+  flex: 0 1 auto;
   padding: 2px 4px;
+  margin-left: -4px;
   border: 0;
   border-radius: var(--nt-pill, 6px);
   background: none;
@@ -3815,9 +3823,13 @@ body.sidenav-resizing iframe {
   white-space: nowrap;
   font-weight: 600;
 }
+/* GROUPED WITH THE NAME, NOT WITH THE BUTTON. It sat 6px from Sign out and
+   50px from the name, so it read as a label belonging to the control beside
+   it. The slack in the row goes to ITS right instead. */
 .navtree-identity-build {
   flex: none;
   align-self: center;
+  margin-right: auto;
   padding: 4px 2px;
   color: var(--muted, inherit);
   font-family: var(--chrome-font);
@@ -3838,7 +3850,12 @@ body.sidenav-resizing iframe {
   /* 40px of target for 12px of text — the hit area is the padding, and the
      wash is what says it is a control rather than a caption. */
   padding: 8px 10px;
-  margin: -4px 0;
+  /* ALL FOUR SIDES IN ONE DECLARATION. This was a `margin-right: -8px`
+     followed by a `margin: -4px 0`, and the shorthand quietly threw the
+     overhang away — the same trap DestinationRail.css records against
+     `margin-top: auto`. The right pull is what puts the WORDS on the 12px
+     inset instead of the box. */
+  margin: -4px -8px -4px 0;
   border-radius: var(--nt-pill, 6px);
   font-size: 0.78rem;
   line-height: 1.2;
