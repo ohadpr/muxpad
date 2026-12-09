@@ -535,14 +535,54 @@ export async function createWorkspaceAndGo(
 export function IdentityFoot() {
   const me = useTeamMe();
   if (!me || me.mode !== 'proxy' || !me.user) return null;
+  return <IdentityMenu me={me} />;
+}
+
+/**
+ * ── THE FOOT IS ONE CONTROL, NOT FIVE ───────────────────────────────────
+ *
+ * It was an avatar, a name, a build stamp and a permanent "Sign out", beside
+ * a theme swatch and a gear: five things, three unrelated purposes, no
+ * grouping — "every round takes you ages… this is still bad", and the rounds
+ * were spent aligning the five rather than asking why there were five.
+ *
+ * Two of them had no business being there at all. The build stamp was moved
+ * here to make the RAIL shorter, which is a problem of mine and not of the
+ * person reading it. And a sign-out given the same weight as your own name,
+ * permanently, is a door marked EXIT in the middle of a room — it is used
+ * twice a year.
+ *
+ * So the avatar IS the menu, which is what every app that has solved this
+ * does. The row holds one object; what is rare lives inside it.
+ */
+function IdentityMenu({ me }: { me: NonNullable<ReturnType<typeof useTeamMe>> }) {
+  const [open, setOpen] = useState(false);
+  const wrap = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: MouseEvent) => {
+      if (!wrap.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('click', away);
+    document.addEventListener('keydown', esc);
+    return () => {
+      document.removeEventListener('click', away);
+      document.removeEventListener('keydown', esc);
+    };
+  }, [open]);
+  if (!me.user) return null;
   const name = displayName(me.user);
   return (
-    <div className="navtree-identity" aria-label="Signed in">
+    <div className="navtree-identity" ref={wrap}>
       <button
         type="button"
         className="navtree-identity-who"
-        title={`Signed in as ${me.user.email}${me.admin ? ' · admin' : ''} — account settings`}
-        onClick={() => openSettings('general')}
+        aria-haspopup="true"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
       >
         <span className="person-chip person-chip-lg" aria-hidden="true">
           {initials(me.user)}
@@ -550,25 +590,66 @@ export function IdentityFoot() {
         <span className="navtree-identity-name" dir="auto">
           {name}
         </span>
+        <SvgChevron />
       </button>
-      {/* The build stamp, exiled from the rail — see DestinationRail. Muted
-          and last, because it is the least urgent thing in the window and
-          the only one here that is not about you. */}
-      <a
-        className="navtree-identity-build"
-        href={REPO_URL}
-        target="_blank"
-        rel="noopener noreferrer"
-        title={`muxpad — build ${__MUXPAD_VERSION__}`}
-      >
-        {__MUXPAD_VERSION__}
-      </a>
-      {me.signOutUrl ? (
-        <a className="navtree-identity-signout" href={me.signOutUrl}>
-          Sign out
-        </a>
-      ) : null}
+      {open && (
+        <div className="navtree-identity-pop" aria-label="Account">
+          {/* The address is the thing a team server makes ambiguous, so it
+              leads — and it is the one place it belongs, rather than on a row
+              that has to hold it forever. */}
+          <div className="navtree-identity-pop-head">
+            <span className="navtree-identity-pop-email" dir="auto">
+              {me.user.email}
+            </span>
+            {me.admin ? <span className="navtree-identity-role">admin</span> : null}
+          </div>
+          <button
+            type="button"
+            className="navtree-identity-pop-item"
+            onClick={() => {
+              setOpen(false);
+              openSettings('general');
+            }}
+          >
+            Settings
+          </button>
+          {me.signOutUrl ? (
+            <a className="navtree-identity-pop-item" href={me.signOutUrl}>
+              Sign out
+            </a>
+          ) : null}
+          <a
+            className="navtree-identity-pop-build"
+            href={REPO_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            muxpad {__MUXPAD_VERSION__}
+          </a>
+        </div>
+      )}
     </div>
+  );
+}
+
+function SvgChevron() {
+  return (
+    <svg
+      width="12"
+      height="12"
+      viewBox="0 0 12 12"
+      aria-hidden="true"
+      className="navtree-identity-chev"
+    >
+      <path
+        d="M3 7.5L6 4.5L9 7.5"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        fill="none"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
   );
 }
 
