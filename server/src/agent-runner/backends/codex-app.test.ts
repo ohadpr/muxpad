@@ -147,6 +147,47 @@ describe('codex app-server backend', () => {
     expect(frames.find((f) => f.t === 'turn-done')).toMatchObject({ ok: true });
   });
 
+  it('two messages in one turn: a separator between them, and the LAST one is the report', async () => {
+    // The separator is the bug codex.ts records at length — without it the
+    // client's preview subtraction cannot line up and the turn's prose draws
+    // twice. The report is the second half: concatenating a turn's messages
+    // would hand chat "speak-then-speak-again" run together.
+    const { b, frames, server } = await boot();
+    b.send('go');
+    await tick();
+    const msg = (text: string) => {
+      for (const ch of text) {
+        server.note('item/agentMessage/delta', { delta: ch, threadId: 't', turnId: 't1' });
+      }
+      server.note('item/completed', {
+        item: { type: 'agentMessage', text },
+        threadId: 't',
+        turnId: 't1',
+      });
+    };
+    msg('first');
+    msg('second');
+    server.note('turn/completed', { threadId: 't', turn: { status: 'completed' } });
+    await tick();
+    const streamed = frames
+      .filter((f) => f.t === 'stream')
+      .map((f) => f.delta)
+      .join('');
+    expect(streamed).toBe('first\n\nsecond');
+    expect(frames.find((f) => f.t === 'report')).toMatchObject({ text: 'second' });
+  });
+
+  it('a completed message with no text of its own keeps the words it streamed', async () => {
+    const { b, frames, server } = await boot();
+    b.send('go');
+    await tick();
+    server.note('item/agentMessage/delta', { delta: 'streamed only', threadId: 't', turnId: 't1' });
+    server.note('item/completed', { item: { type: 'agentMessage' }, threadId: 't', turnId: 't1' });
+    server.note('turn/completed', { threadId: 't', turn: { status: 'completed' } });
+    await tick();
+    expect(frames.find((f) => f.t === 'report')).toMatchObject({ text: 'streamed only' });
+  });
+
   it('a FAILED turn is red, not silent', async () => {
     const { b, frames, server } = await boot();
     b.send('go');

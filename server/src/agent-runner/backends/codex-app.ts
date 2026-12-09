@@ -88,7 +88,16 @@ export function createCodexAppBackend(
   let interrupted = false;
   let closed = false;
   let lastError: string | null = null;
+  /** The LAST completed agent message of this turn — what the `report` frame
+   *  carries. Not the concatenation of the turn's messages: a turn that
+   *  speaks, runs a tool and speaks again would otherwise report both halves
+   *  run together with no separator between them. */
   let lastAnswer = '';
+  /** Deltas of the message currently arriving, so a completed item with no
+   *  `text` of its own still has its words. */
+  let deltaBuf = '';
+  /** Has any message landed in this turn? Decides the separator below. */
+  let saidAnything = false;
   let streamedTextThisTurn = false;
   let lastStatus: (RunnerFrame & { t: 'status' }) | null = null;
   /** Has THIS RUNNER PROCESS put the full instruction document in-thread? */
@@ -171,9 +180,9 @@ export function createCodexAppBackend(
         // length: the client subtracts landed text from the live preview by
         // joining landed blocks with '\n\n' first, and a turn with two agent
         // messages and no separator drew its whole prose twice.
-        if (!streamedTextThisTurn && lastAnswer) emit({ t: 'stream', delta: '\n\n' });
+        if (!streamedTextThisTurn && saidAnything) emit({ t: 'stream', delta: '\n\n' });
         streamedTextThisTurn = true;
-        lastAnswer += delta;
+        deltaBuf += delta;
         emit({ t: 'stream', delta });
         return;
       }
@@ -182,8 +191,11 @@ export function createCodexAppBackend(
         if (!item) return;
         const type = item.type as string | undefined;
         if (type === 'agentMessage' || type === 'agent_message') {
-          const text = typeof item.text === 'string' ? item.text : lastAnswer;
+          const text = typeof item.text === 'string' && item.text ? item.text : deltaBuf;
+          deltaBuf = '';
           if (text) {
+            lastAnswer = text;
+            saidAnything = true;
             logEvent({
               kind: 'assistant',
               id: randomUUID(),
@@ -348,6 +360,8 @@ export function createCodexAppBackend(
     interrupted = false;
     lastError = null;
     lastAnswer = '';
+    deltaBuf = '';
+    saidAnything = false;
     streamedTextThisTurn = false;
     const prompt = queue.shift();
     if (prompt === undefined) {
