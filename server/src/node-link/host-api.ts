@@ -153,7 +153,9 @@ const callerQueryWith =
       if (v === null) continue;
       // One line of printable text. A Slack ref, a ts, a limit or a search
       // phrase all fit; a newline or a 10KB blob is not one of those.
-      if (v.length > 300 || /[\u0000-\u001f]/.test(v)) return null;
+      // A code-point test, not a regex: biome refuses control characters in
+      // a character class, and the question here is exactly about them.
+      if (v.length > 300 || [...v].some((c) => c.charCodeAt(0) < 0x20)) return null;
       extra.push(`${n}=${encodeURIComponent(v)}`);
     }
     return extra.length ? `${caller}&${extra.join('&')}` : caller;

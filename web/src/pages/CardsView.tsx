@@ -820,7 +820,6 @@ function CardTile({
   };
 
   return (
-    // biome-ignore lint/a11y/noNoninteractiveTabindex: the card IS the drag handle, and this tabIndex is the only keyboard route to move one — see the comment on it below.
     <article
       ref={el}
       data-card-id={card.id}
@@ -831,6 +830,7 @@ function CardTile({
       // a card, so the card takes that job: focus it and press ↑/↓. Deleting
       // a control must never delete the only route that does not need a
       // pointer.
+      // biome-ignore lint/a11y/noNoninteractiveTabindex: the card IS the handle, and this is the only keyboard route to move one — see above.
       tabIndex={0}
       aria-roledescription="Card, movable with the up and down arrow keys"
       onKeyDown={(e) => {
