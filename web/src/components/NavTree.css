@@ -3766,53 +3766,29 @@ body.sidenav-resizing iframe {
 /* ── team-muxpad (identity batch) ─────────────────────────────────────────
    Who you are, at the foot of the sidebar; whose each row is, and which rows
    are private. Team servers only (the components render nothing otherwise). */
-/* ── THE SIGNED-IN FOOT, AND THE LINE IT HAS TO MEET ────────────────────
-   Measured before touching it: the rail's own foot started at y=807 and the
-   identity strip at y=855, so the two hairlines were a 48px step apart and
-   the bottom of the sidebar read as two unrelated leftovers rather than one
-   footer. They did not share a bottom edge either — 890 against 900, because
-   the rail is inset 10px and the strip was not.
+/* ── THE SIGNED-IN FOOT ──────────────────────────────────────────────────
+   Measured before touching it: the rail's foot began at y=807 and this strip
+   at y=855, so the two hairlines were a 48px step apart and the bottom of
+   the sidebar read as two leftovers rather than one footer.
 
-   So both feet are given ONE height and ONE inset, from the variables below,
-   and the identity grew the second line it needed to stand that tall without
-   looking padded out. The hairline now runs straight across. */
+   Both take ONE height and ONE inset from the variables in
+   DestinationRail.css, and the height is the RAIL's — see the note there
+   about what happens when you size the band off this side instead.
+
+   ONE ROW. Who you are, and the way out. The address and the role belong to
+   the account page the avatar already opens; putting them here made a
+   footer into a profile card that floated in a band too tall for it. */
 .navtree-identity {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  align-content: center;
-  gap: 2px 6px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
   flex: none;
   box-sizing: border-box;
   margin-top: auto;
   margin-bottom: var(--sidebar-foot-inset);
   min-height: var(--sidebar-foot-h);
-  padding: 10px 10px calc(10px + env(safe-area-inset-bottom, 0px));
+  padding: 0 8px calc(env(safe-area-inset-bottom, 0px));
   border-top: 1px solid var(--border);
-}
-.navtree-identity-account {
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  overflow: hidden;
-  padding-left: 2px;
-  color: var(--muted, inherit);
-  font-size: 0.72rem;
-  /* The address is the long part and the role is the short one, so the
-     address is what gets to shrink. */
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.navtree-identity-role {
-  flex: none;
-  padding: 0 5px;
-  border-radius: 999px;
-  background: color-mix(in srgb, currentColor 16%, transparent);
-  font-size: 0.64rem;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
 }
 .navtree-identity-who {
   display: flex;
@@ -3838,6 +3814,23 @@ body.sidenav-resizing iframe {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-weight: 600;
+}
+.navtree-identity-build {
+  flex: none;
+  align-self: center;
+  padding: 4px 2px;
+  color: var(--muted, inherit);
+  font-family: var(--chrome-font);
+  font-size: 0.64rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  text-decoration: none;
+  opacity: 0.7;
+  transition: opacity 120ms ease;
+}
+.navtree-identity-build:hover,
+.navtree-identity-build:focus-visible {
+  opacity: 1;
 }
 .navtree-identity-signout {
   flex: none;

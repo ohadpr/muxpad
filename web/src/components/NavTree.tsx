@@ -19,6 +19,8 @@ import { useRailView } from '../lib/rail-view';
 import { activeAge } from '../lib/short-age';
 import { setTabVisibility } from '../lib/tab-access';
 import { initials, isTeamShell, openSettings, useTeamMe, useTeamUsers } from '../lib/team';
+
+const REPO_URL = 'https://github.com/trayoai/muxpad-team';
 import { useChatCorpus } from '../lib/use-all-chats';
 import { PreviewList } from './ChatPreviewList';
 
@@ -549,20 +551,23 @@ export function IdentityFoot() {
           {name}
         </span>
       </button>
+      {/* The build stamp, exiled from the rail — see DestinationRail. Muted
+          and last, because it is the least urgent thing in the window and
+          the only one here that is not about you. */}
+      <a
+        className="navtree-identity-build"
+        href={REPO_URL}
+        target="_blank"
+        rel="noopener noreferrer"
+        title={`muxpad — build ${__MUXPAD_VERSION__}`}
+      >
+        {__MUXPAD_VERSION__}
+      </a>
       {me.signOutUrl ? (
         <a className="navtree-identity-signout" href={me.signOutUrl}>
           Sign out
         </a>
       ) : null}
-      {/* The account under the name. The row above says WHO; a team server is
-          the one place it matters WHICH account that is, and the email was
-          previously only in a tooltip nobody opens. It also gives the foot a
-          second line, which is what lets it stand the same height as the
-          rail's foot beside it. */}
-      <span className="navtree-identity-account" dir="auto">
-        {me.user.email}
-        {me.admin ? <span className="navtree-identity-role">admin</span> : null}
-      </span>
     </div>
   );
 }

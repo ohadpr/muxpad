@@ -16,6 +16,8 @@ import { SettingsMenu } from './SettingsMenu';
 import { ThemeSwitch } from './ThemeSwitch';
 import './DestinationRail.css';
 
+import { isTeamShell } from '../lib/team';
+
 const REPO_URL = 'https://github.com/trayoai/muxpad-team';
 
 /**
@@ -111,15 +113,24 @@ export function DestinationRail({ lastWsSlug }: { lastWsSlug: string }) {
           <ThemeSwitch />
           <SettingsMenu />
         </div>
-        <a
-          className="dest-rail-build"
-          href={REPO_URL}
-          target="_blank"
-          rel="noopener noreferrer"
-          title={`muxpad — build ${__MUXPAD_VERSION__}`}
-        >
-          {__MUXPAD_VERSION__}
-        </a>
+        {/* ── WHY THIS IS NOT ALWAYS HERE ──────────────────────────────
+            The stamp is the second row of a 68px column, and it is what
+            makes the rail's foot tall enough to need two. On a TEAM server
+            there is a footer row beside this one — the signed-in strip —
+            so the stamp goes there and the rail keeps one row of glyphs
+            with room to breathe. On a personal install there is no such
+            row, and it stays. */}
+        {isTeamShell() ? null : (
+          <a
+            className="dest-rail-build"
+            href={REPO_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            title={`muxpad — build ${__MUXPAD_VERSION__}`}
+          >
+            {__MUXPAD_VERSION__}
+          </a>
+        )}
       </div>
     </nav>
   );

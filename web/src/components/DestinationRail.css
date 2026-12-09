@@ -205,9 +205,16 @@
    components in different columns, and they used to end at different heights
    — two hairlines 48px apart. These two numbers are what make them one band;
    `.navtree-identity` reads the same pair. The inset matches the rail's own
-   10px bottom padding so the two also share a bottom edge. */
+   10px bottom padding so the two also share a bottom edge.
+
+   AND IT IS SIZED BY THE RAIL, NOT BY THE IDENTITY. The first pass took the
+   rail's height — 84px, two stacked rows — and then went looking for a
+   second line to put in the identity so it would not look empty. That is
+   how a footer acquires an email address and a role pill nobody asked for.
+   The band is as short as the rail's own contents allow; the identity is one
+   row, centred in it. */
 :root {
-  --sidebar-foot-h: 84px;
+  --sidebar-foot-h: 48px;
   --sidebar-foot-inset: 10px;
 }
 .dest-rail-foot {
@@ -219,9 +226,9 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 11px;
-  padding-top: 16px;
-  padding-bottom: 14px;
+  gap: 5px;
+  padding-top: 9px;
+  padding-bottom: 9px;
   /* FULL RAIL WIDTH. The rail pads 4px either side for the entries, which
      left the foot 60px to fit two buttons and a ten-character date into —
      the reason the first pass was packed. Cancelling that padding gives it
