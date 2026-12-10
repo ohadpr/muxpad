@@ -1052,3 +1052,53 @@ it('does not resurrect a dismissed request when a later request finishes', async
   await click('Approve with passkey');
   expect(host.querySelector('dialog')!.open).toBe(false);
 });
+
+/**
+ * ── THE CARD DOES NOT MOVE WHEN THE PASSKEY BEGINS ─────────────────────
+ *
+ * Step two leaves the top layer on purpose — `showModal()` paints above a
+ * password manager's picker, which is the bug where 1Password's was visible
+ * and unclickable — so the card is re-shown with `show()`. That swap moved
+ * it sideways, reported as the second step not sitting where the first did.
+ *
+ * TWO causes, both in the UA stylesheet, both measured in a browser:
+ *   · `inset-inline-end: 0` stayed in play under our `left: 50%`, so the box
+ *     was constrained on both sides and `margin: auto` split the remainder —
+ *     120px at 1280 wide.
+ *   · `max-width: calc(100% - 6px - 2em)` clamped the MODAL state only —
+ *     356px against 366px at 390 wide.
+ *
+ * jsdom has no layout, so this cannot measure. What it can do is hold the
+ * two declarations that fix it, which is what a future tidy-up would remove.
+ */
+/** The stylesheet with its COMMENTS STRIPPED, so an assertion about a
+ *  declaration cannot be satisfied — or broken — by the prose that
+ *  describes it. The first version of this failed on the word `100vw`
+ *  inside the comment explaining why `100vw` is not used. */
+const dialogCss = () =>
+  readFileSync(join(import.meta.dirname, 'SlackPasskeyApproval.css'), 'utf8').replace(
+    /\/\*[\s\S]*?\*\//g,
+    '',
+  );
+const cssRule = (selector: string) => {
+  const css = dialogCss();
+  const at = css.indexOf(selector);
+  expect(at, `${selector} is gone`).toBeGreaterThan(-1);
+  return css.slice(at, css.indexOf('}', at));
+};
+
+it('the card releases the far insets the UA sets, so auto margins cannot split', () => {
+  const nonModal = cssRule('.slack-passkey-dialog[open]:not(:modal)');
+  expect(nonModal).toContain('right: auto');
+  expect(nonModal).toContain('bottom: auto');
+  expect(nonModal).toContain('translate: -50% -50%');
+});
+
+it('the card owns its own width, so the UA clamps neither state', () => {
+  const base = cssRule('.slack-passkey-dialog {');
+  expect(base).toContain('max-width: none');
+  // `100%`, never `100vw`: the latter counts a classic scrollbar that the
+  // positioning box does not.
+  expect(base).toContain('calc(100% - 24px)');
+  expect(base).not.toContain('100vw');
+});

@@ -1,6 +1,16 @@
 .slack-passkey-dialog {
   box-sizing: border-box;
-  width: min(25rem, calc(100vw - 24px));
+  /* `100%`, NOT `100vw`. `100vw` counts the classic scrollbar; the box this
+     is positioned against does not, so at narrow widths the two steps came
+     out 5px apart even once their insets agreed. Both states resolve a
+     percentage against the viewport, so this makes them the same sum. */
+  width: min(25rem, calc(100% - 24px));
+  /* THE UA'S max-width IS NOT THE SAME IN BOTH STATES. Chrome puts
+     `max-width: calc(100% - 6px - 2em)` on every dialog, and it bit only the
+     modal one — 356px against 366px for the same card, which is half of the
+     step the box took sideways when the passkey ceremony began. The width
+     above is the whole rule now, so the two states compute the same box. */
+  max-width: none;
   max-height: calc(100dvh - 24px);
   overflow: auto;
   border: 1px solid var(--border);
@@ -399,6 +409,16 @@ dialog.slack-passkey-dialog button:disabled {
   position: fixed;
   top: 50%;
   left: 50%;
+  /* ── AND THE UA'S OWN INSETS HAVE TO BE LET GO ────────────────────────
+     Chrome's stylesheet gives every `dialog` `inset-inline-start/end: 0`
+     and `margin: auto`. Setting `left: 50%` leaves that `right: 0` in
+     play, so the box is constrained on BOTH sides and the auto margins
+     split what is left over — 120px of margin-left at this width, which
+     is the step the card took sideways the moment the passkey ceremony
+     began. Measured: modal at x=440, non-modal at x=560, same 400px box.
+     Releasing the far edges lets `translate` do the centring alone. */
+  right: auto;
+  bottom: auto;
   translate: -50% -50%;
   /* 1Password and friends inject near the top of the range; we must lose. */
   z-index: 40;
