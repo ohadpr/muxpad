@@ -1109,3 +1109,51 @@ describe('the gaps the allowlist claimed it did not have', () => {
     expect(res.status).toBe(404);
   });
 });
+
+/**
+ * ── THE CALL A SPAWN MAKES FIRST ────────────────────────────────────────
+ *
+ * The allowlist carried the three routes `muxpad agent new` uses to CREATE a
+ * worker, and not the one it reads BEFORE any of them: `/api/workspaces?all=1`,
+ * which tells it whether the workspace it is about to spawn into is the
+ * hidden system one. So the verb died at step zero on a remote host with
+ * `HTTP 404 {"error":"not found"}`, and a chat on the VM could not start a
+ * sub-agent at all. Reported from there verbatim — after I had checked the
+ * three later routes and concluded the path was covered, which is why the
+ * first call is the one with a test now.
+ */
+describe('a host can read the workspace list its own spawn depends on', () => {
+  it('passes /api/workspaces?all=1, keeping only workspaces it has a pane in', async () => {
+    const other = new WorkspaceStore(db).create({ name: 'Theirs' }).id;
+    fetched.length = 0;
+    const res = await api.handle('trayo', 'GET', '/api/workspaces?all=1');
+    expect(res.status).toBe(200);
+    const url = new URL((fetched[0] as Request).url);
+    expect(url.pathname).toBe('/api/workspaces');
+    expect(url.searchParams.get('all')).toBe('1');
+    // The workspace the VM's pane lives in survives; one it has never been
+    // in does not.
+    const seen = JSON.parse(res.body) as Array<{ id: string }>;
+    expect(seen.map((w) => w.id)).not.toContain(other);
+  });
+
+  it('answers an unrecognised body with an empty list, not with the body', async () => {
+    // Same rule as the cron filter: a filter that does not understand a body
+    // must not hand it on. The cost of being wrong is a host that sees
+    // nothing rather than one that sees everything.
+    api = new HostApi({
+      db,
+      selfUrl: 'http://127.0.0.1:7777',
+      apiKey: () => 'secret',
+      fetch: () =>
+        Promise.resolve(
+          new Response('{"workspaces":"surprise"}', {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }),
+        ),
+    });
+    const res = await api.handle('trayo', 'GET', '/api/workspaces');
+    expect(res.body).toBe('[]');
+  });
+});

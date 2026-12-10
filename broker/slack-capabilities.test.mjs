@@ -433,3 +433,34 @@ test('files.getUploadURLExternal is sent form-encoded', async () => {
   assert.equal(done.type, 'application/json');
   assert.match(String(done.body), /"files":\[/);
 });
+
+/**
+ * ── A LISTING THAT STOPS AT PAGE ONE IS A LISTING THAT LIES ─────────────
+ *
+ * `conversations.list` paginates whatever `limit` you ask for, and this asked
+ * once. A channel on page two was absent from `muxpad slack channels`, so
+ * resolving `#war-room` by name failed with "Expected one exact match in
+ * returned accessible listing" while `slack search` returned its messages —
+ * reported from a chat that worked around it by taking the id out of an old
+ * transcript.
+ */
+test('the channel listing follows the cursor to the end', async () => {
+  const calls = mock([
+    { ok: true, channels: [{ id: 'C1', name: 'general' }], response_metadata: { next_cursor: 'p2' } },
+    { ok: true, channels: [{ id: 'C2', name: 'war-room' }], response_metadata: { next_cursor: '' } },
+  ]);
+  const out = await slackClient('secret', 'T123').run('slack.channels', {});
+  assert.deepEqual(
+    out.channels.map((c) => c.name),
+    ['general', 'war-room'],
+    'the second page is missing',
+  );
+  assert.equal(calls.length, 2, 'the cursor was not followed');
+  // `conversations.list` is a JSON POST here, so the cursor rides the BODY —
+  // unlike `users.list` two tests up, which the client sends as a query.
+  assert.equal(
+    JSON.parse(String(calls[1].options.body ?? '{}')).cursor,
+    'p2',
+    'the cursor was not carried',
+  );
+});

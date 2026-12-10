@@ -101,6 +101,8 @@ interface BodyContext {
   nodeId: string;
   /** Does this pane live on the calling host? */
   paneIsOurs: (paneId: string) => boolean;
+  /** Does this workspace hold any pane of the calling host's? */
+  workspaceIsOurs: (workspaceId: string) => boolean;
 }
 
 /** Ids are ULIDs/ULID-ish; a card name is the CLI's own charset. */
@@ -742,6 +744,48 @@ const ALLOWED: Allowed[] = [
     parts: [],
     rebuild: () => '/api/publish',
   },
+  /**
+   * ── THE LIST A SPAWN READS BEFORE IT SPAWNS ──────────────────────────
+   *
+   * `muxpad agent new` asks for `/api/workspaces?all=1` FIRST, to find out
+   * whether the workspace it is about to spawn into is the hidden system one.
+   * The relay did not carry it, so the whole verb died at step zero with
+   * `HTTP 404 {"error":"not found"}` — before any `/api/tabs` call — and a
+   * chat on the VM simply could not start a sub-agent. Reported from there,
+   * verbatim, after I had checked the three routes the spawn uses LATER and
+   * concluded the path was covered.
+   *
+   * Filtered to the workspaces this host actually has a pane in, and
+   * FAIL-CLOSED on a shape it does not recognise, for the reason the cron
+   * filter above spells out: a filter that does not understand a body must
+   * not hand that body on.
+   */
+  {
+    method: 'GET',
+    pattern: /^\/api\/workspaces$/,
+    parts: [],
+    rebuild: () => '/api/workspaces',
+    // `?all=1` is the only parameter it may carry, and it only ever widens
+    // the answer to include hidden system workspaces — which the filter
+    // below then removes again unless the host lives in one.
+    rebuildQuery: (query) => (new URLSearchParams(query ?? '').get('all') === '1' ? 'all=1' : ''),
+    filterResponse: (body, ctx) => {
+      try {
+        const v = JSON.parse(body) as unknown;
+        if (!Array.isArray(v)) return '[]';
+        return JSON.stringify(
+          v.filter(
+            (w) =>
+              !!w &&
+              typeof (w as { id?: unknown }).id === 'string' &&
+              ctx.workspaceIsOurs((w as { id: string }).id),
+          ),
+        );
+      } catch {
+        return '[]';
+      }
+    },
+  },
   // The CLI reads `panes[0].id` back off the new tab, to address the worker it
   // just made. Scoped like everything else: a tab with a pane on this host.
   {
@@ -898,6 +942,7 @@ export class HostApi {
         const rebuilt = a.rebuildBody(body, {
           nodeId,
           paneIsOurs: (paneId) => this.paneIsOn(nodeId, paneId),
+          workspaceIsOurs: (id) => this.workspaceIsOn(nodeId, id),
         });
         if (rebuilt === null) return NOT_FOUND;
         out = rebuilt;
@@ -909,6 +954,7 @@ export class HostApi {
         const q = a.rebuildQuery(query, {
           nodeId,
           paneIsOurs: (paneId) => this.paneIsOn(nodeId, paneId),
+          workspaceIsOurs: (id) => this.workspaceIsOn(nodeId, id),
         });
         if (q === null) return NOT_FOUND;
         suffix = `?${q}`;
@@ -921,6 +967,7 @@ export class HostApi {
         body: a.filterResponse(res.body, {
           nodeId,
           paneIsOurs: (paneId) => this.paneIsOn(nodeId, paneId),
+          workspaceIsOurs: (id) => this.workspaceIsOn(nodeId, id),
         }),
       };
     }
@@ -1101,6 +1148,18 @@ export class HostApi {
     const row = this.deps.db
       .prepare('SELECT 1 AS ok FROM panes WHERE tab_id = ? AND COALESCE(node_id, ?) = ? LIMIT 1')
       .get(tabId, LOCAL_NODE_ID, nodeId) as { ok?: number } | undefined;
+    return !!row?.ok;
+  }
+
+  /** A workspace belongs to a host when one of its panes lives there — the
+   *  same rule as a tab, one level up. */
+  private workspaceIsOn(nodeId: string, workspaceId: string): boolean {
+    const row = this.deps.db
+      .prepare(
+        `SELECT 1 AS ok FROM panes p JOIN tabs t ON t.id = p.tab_id
+          WHERE t.workspace_id = ? AND COALESCE(p.node_id, ?) = ? LIMIT 1`,
+      )
+      .get(workspaceId, LOCAL_NODE_ID, nodeId) as { ok?: number } | undefined;
     return !!row?.ok;
   }
 

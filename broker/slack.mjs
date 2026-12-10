@@ -282,12 +282,32 @@ export function slackClient(token, team, channels = []) {
         };
       }
       if (action === 'slack.channels') {
-        const r = await call('conversations.list', {
-          limit: 1000,
-          types: 'public_channel,private_channel',
-        });
+        // ── FOLLOW THE CURSOR, OR THE LISTING IS A LIE ──────────────────
+        //
+        // This asked for `limit: 1000` once and took what came back. Slack
+        // paginates `conversations.list` whatever limit you ask for, and a
+        // name that falls on page two is simply ABSENT — so `#war-room`
+        // could not be resolved from a VM chat ("Expected one exact match in
+        // returned accessible listing") while `slack search` happily
+        // returned its messages, and the chat worked around it by digging
+        // the channel id out of an old transcript.
+        //
+        // Bounded at ten pages: enough for ten thousand channels, and a
+        // ceiling so a broken cursor cannot spin here forever.
+        const out = [];
+        let cursor;
+        for (let page = 0; page < 10; page++) {
+          const r = await call('conversations.list', {
+            limit: 1000,
+            types: 'public_channel,private_channel',
+            ...(cursor ? { cursor } : {}),
+          });
+          out.push(...(r.channels || []));
+          cursor = r.response_metadata?.next_cursor || '';
+          if (!cursor) break;
+        }
         return {
-          channels: (r.channels || [])
+          channels: out
             .filter((c) => !c.is_archived && (!channels.length || channels.includes(c.id)))
             .map((c) => ({ id: c.id, name: c.name, private: !!c.is_private })),
         };
