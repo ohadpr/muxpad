@@ -136,7 +136,10 @@ it('shows existing grants and revokes through the bound management ceremony once
   const status = {
     mode: 'passkey-inline',
     registered: true,
-    grants: [{ id: 'g1', expires: Date.now() + 60000 }],
+    // AS THE BROKER SENDS ONE. `listGrants` carries the action, and the row
+    // is named from it — a fixture without one tested a fallback that no
+    // real grant takes.
+    grants: [{ id: 'g1', action: 'slack.all', expires: Date.now() + 60000 }],
   };
   vi.mocked(passkeyAPI).mockImplementation(async (path) =>
     path === 'management-options' ? { ceremonyID: 'c1' } : status,
@@ -151,7 +154,9 @@ it('shows existing grants and revokes through the bound management ceremony once
   await open();
   await click('Integrations');
   expect(visible()).toContain('Slack access · expires');
-  await click('Revoke timed permissions');
+  // The button ends EVERY grant the broker holds, mail included, and the
+  // list can now hold standing ones — so it stopped being "timed".
+  await click('Revoke all permissions');
   expect(passkeyCeremony).toHaveBeenCalledWith({ ceremonyID: 'c1' }, false, {
     purpose: 'revoke-timed-permissions',
   });

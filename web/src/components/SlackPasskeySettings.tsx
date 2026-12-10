@@ -5,7 +5,7 @@ import { SlackSetupGuide } from './SlackSetupGuide';
 /** What a grant is over, from its own action. The broker names these
  *  `<capability>.all` / `<capability>.read-all`; anything unrecognised is
  *  shown as-is rather than guessed at. */
-function grantLabel(action?: string): string {
+export function grantLabel(action?: string): string {
   const cap = (action ?? '').split('.')[0];
   if (cap === 'slack') return 'Slack access';
   if (cap === 'msgvault') return 'Mail and calendar access';
