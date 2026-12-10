@@ -60,13 +60,35 @@ const TEAM_ACTIONS = Object.freeze([
 /**
  * How long an approval lasts.
  *
- * `until-revoked` is Infinity on purpose, and every arithmetic site below
- * already clamps it: a grant can never outlive the owner session that minted
- * it (`Math.min(approvedAt + DURATIONS[duration], owner.expires)`), and no
- * grant survives a broker restart, because `grants` is memory. So the longest
- * honest description of it is "until you revoke it, the session ends, or the
- * broker restarts" — which is what the dialog says. It is not persistence,
- * and nothing here should be read as promising any.
+ * `until-revoked` is Infinity on purpose, and the TIMED durations below are
+ * clamped at every arithmetic site: one of those can never outlive the owner
+ * session that minted it (`Math.min(approvedAt + DURATIONS[duration],
+ * owner.expires)`), and it does not survive a restart, because `grants` is
+ * memory.
+ *
+ * ── EXCEPT `until-revoked`, WHICH NOW MEANS IT ──────────────────────────
+ *
+ * It used to mean the same as the rest and die with the process, so the
+ * dialog had to say "until you revoke it (or the broker restarts)" — and
+ * every deploy, every `muxpad restart`, silently took the answer back. The
+ * owner, after one deploy too many: "it's annoying that the broker loses the
+ * approval every time it restarts… when I mark forever I would really like
+ * for it to just be forever until I disconnect it from the settings."
+ *
+ * So a grant minted with this duration is DURABLE: written to the
+ * root-owned state file, restored on boot, and bound to the enrolled
+ * passkey CREDENTIAL rather than to a session token — because the session is
+ * the thing that cannot survive, and the credential is the thing that
+ * identifies the person who said yes.
+ *
+ * WHAT THAT COSTS, PLAINLY. A passkey ceremony proves a human is present at
+ * the moment of authorisation; a durable grant turns that into "a human was
+ * present once". For the window it covers, any agent on the scoped origin
+ * acts with no dialog, across reboots, until somebody revokes it. That is
+ * the thing being asked for, and it is only defensible because it stays
+ * VISIBLE: it is listed in Settings with the date it was given, and one
+ * click ends it. Everything else still holds — the origin scope, the
+ * capability's action list, and `neverTimed`, which no duration can buy.
  */
 const DURATIONS = Object.freeze({
   once: 0,
@@ -141,8 +163,13 @@ export class Broker {
       // The monotonic half stays: a counter that cannot go backwards going
       // backwards is genuinely anomalous, and nothing else guards it.
       if (elapsedValue < this.lastElapsed) {
+        // A backwards MONOTONIC counter is the one anomaly nothing else
+        // guards, so everything goes — including the durable ones, and from
+        // the file too, or they would come back on the next restart having
+        // survived the event that was supposed to end them.
         this.grants.clear();
         this.grantEpoch++;
+        this.persistGrants();
       }
       this.lastClock = value;
       this.lastElapsed = elapsedValue;
@@ -155,6 +182,7 @@ export class Broker {
     this.grantEpoch = 0;
     this.enrollment = null;
     this.enrolling = false;
+    this.restoreGrants();
     if (inlineMode(config)) {
       this.passkeys = new PasskeyApproval({
         config,
@@ -176,6 +204,7 @@ export class Broker {
         invalidate: () => {
           this.grants.clear();
           this.grantEpoch++;
+          this.persistGrants();
         },
       });
       this.sessionLive = (s) => this.passkeys.isLive(s);
@@ -831,7 +860,25 @@ export class Broker {
     });
   }
   activeGrants() {
+    let dropped = false;
     for (const [id, grant] of this.grants) {
+      // ── A DURABLE GRANT OUTLIVES THE SESSION ON PURPOSE ────────────────
+      //
+      // Every other grant dies when the session that minted it does, which
+      // is right: it was bounded by a human being signed in. "Until I revoke
+      // it" is the one that is not, so it answers to the CREDENTIAL instead
+      // — the enrolled passkey — and to nothing that a restart resets.
+      //
+      // It still dies on: a different team, a different (or absent)
+      // credential, and an explicit revoke. Those are the three ways the
+      // person who granted it stops being the person it answers to.
+      if (grant.durable) {
+        if (grant.teamID !== this.config.teamID || grant.credential !== this.credentialId()) {
+          this.grants.delete(id);
+          dropped = true;
+        }
+        continue;
+      }
       const owner = this.ownerSessions().find(
         (s) => s.tokenHash === grant.owner && s.expires > this.now() && this.sessionLive(s),
       );
@@ -843,17 +890,71 @@ export class Broker {
       )
         this.grants.delete(id);
     }
+    if (dropped) this.persistGrants();
     return [...this.grants.values()];
   }
   listGrants() {
-    return this.activeGrants().map(({ owner, elapsedExpires, ...grant }) => grant);
+    // `credential` goes the way of `owner`: it identifies WHICH passkey the
+    // grant answers to, which the page has no use for and no business
+    // echoing back to a browser.
+    return this.activeGrants().map(({ owner, elapsedExpires, credential, ...grant }) => grant);
   }
+  /** The enrolled passkey this install belongs to. A durable grant is tied to
+   *  it, so removing the credential (or enrolling another) ends every one. */
+  credentialId() {
+    const c = this.state.credential;
+    return (typeof c === 'object' && c && (c.id ?? c.credentialID)) || null;
+  }
+
+  /** Durable grants, written to the root-owned state file. Called after every
+   *  change to the map that could add or remove one. */
+  persistGrants() {
+    const durable = [...this.grants.values()].filter((g) => g.durable);
+    try {
+      this.save({ ...this.state, grants: durable });
+      this.state.grants = durable;
+    } catch {
+      // A grant that could not be written is still live in memory for this
+      // process. Failing the approval because the disk is full would be the
+      // worse answer; the next restart simply asks again, which is the
+      // behaviour everyone already had.
+    }
+  }
+
+  /**
+   * Durable grants from the last run, restored at boot.
+   *
+   * REFUSED IF THE CREDENTIAL HAS CHANGED, because a grant is the authority
+   * of one enrolled person: re-enrolling a passkey is a new person as far as
+   * this is concerned, and inheriting the old one's standing permissions is
+   * precisely what nobody would expect.
+   */
+  restoreGrants() {
+    const credential = this.credentialId();
+    for (const g of this.state.grants || []) {
+      if (!g || typeof g !== 'object' || !g.durable || !g.id) continue;
+      if (g.teamID !== this.config.teamID) continue;
+      if (!credential || g.credential !== credential) continue;
+      this.grants.set(
+        g.id,
+        Object.freeze({
+          ...g,
+          expires: Number.POSITIVE_INFINITY,
+          elapsedExpires: Number.POSITIVE_INFINITY,
+        }),
+      );
+    }
+  }
+
   revokeGrants(id) {
     // Called only behind the human-session + Origin + CSRF HTTP boundary.
     this.grantEpoch++;
     if (id === 'all') this.grants.clear();
     else if (typeof id === 'string') this.grants.delete(id);
     else fail('Invalid grant ID');
+    // Revoking is the ONLY way a durable grant ends, so it has to reach the
+    // disk — a revoke that only cleared memory would come back on restart.
+    this.persistGrants();
     return { grants: this.listGrants() };
   }
   async decideSession(id, fingerprint, decision, { duration = 'once', scope, session } = {}) {
@@ -1014,6 +1115,7 @@ export class Broker {
             elapsedDeadline > this.elapsed() &&
             this.activeGrants().length < 100
           ) {
+            const durable = duration === 'until-revoked';
             const grant = {
               id: randomUUID(),
               scope: this.grantScope(r),
@@ -1028,14 +1130,21 @@ export class Broker {
               permissionScope: this.timedScope(rCap),
               origin: r.origin ?? 'unknown',
               teamID: r.teamID,
-              expires: Math.min(approvedAt + DURATIONS[duration], liveOwner.expires),
+              // A DURABLE GRANT IS NOT CLAMPED TO THE SESSION, because the
+              // session is exactly what a restart ends. It keeps the
+              // credential instead — see `activeGrants`.
+              expires: durable
+                ? Number.POSITIVE_INFINITY
+                : Math.min(approvedAt + DURATIONS[duration], liveOwner.expires),
               owner: liveOwner.tokenHash,
-              elapsedExpires: elapsedDeadline,
+              elapsedExpires: durable ? Number.POSITIVE_INFINITY : elapsedDeadline,
+              ...(durable ? { durable: true, credential: this.credentialId(), approvedAt } : {}),
             };
             // Volatile: restart, logout, expiry or explicit revocation ends it.
             for (const g of this.activeGrants())
               if (g.scope === grant.scope && g.owner === grant.owner) this.grants.delete(g.id);
             this.grants.set(grant.id, Object.freeze(grant));
+            if (durable) this.persistGrants();
             r.grantID = grant.id;
             // AND THE ONES ALREADY WAITING. See sweepPending: without this a
             // request minted a moment before the grant keeps its dialog for

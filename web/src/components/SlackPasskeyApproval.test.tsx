@@ -688,7 +688,9 @@ it('offers an approval that lasts until revoked, and says what that actually mea
   // session that minted them, so the dialog must not promise persistence it
   // does not have.
   expect(host.textContent).not.toMatch(/forever/i);
-  expect(host.textContent).toContain('Until you revoke it (or the broker restarts)');
+  // Durable now: the broker writes this one to disk and restores it, so the
+  // dialog stops promising less than it delivers (broker/durable-grant.test.mjs).
+  expect(host.textContent).toContain('Until you revoke it in Settings');
 });
 
 it('never argues with itself about whether the asking machine is verified', async () => {

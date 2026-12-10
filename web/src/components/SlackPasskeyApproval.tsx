@@ -87,7 +87,11 @@ const scopeCopy = (variant: ScopeVariant, slack: boolean): string => {
       'Agents can read your mail and write drafts without asking. Nothing can be sent.';
   const ends =
     variant === 'until-revoked'
-      ? ' Until you revoke it (or the broker restarts).'
+      ? // THE RESTART CAVEAT IS GONE BECAUSE THE BEHAVIOUR IS. A grant with
+        // this duration is written to the broker's root-owned state and
+        // restored on boot, so the sentence no longer has to apologise for
+        // every deploy taking the answer back. Settings is where it ends.
+        ' Until you revoke it in Settings.'
       : ' Ends after the selected time.';
   return `${covers} ${ends}`;
 };

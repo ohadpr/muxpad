@@ -224,11 +224,29 @@ export function SlackPasskeySettings({
                     <p>Ask each time.</p>
                   ) : (
                     <ul>
-                      {status.grants.map((grant: { id: string; expires: number }) => (
-                        <li key={grant.id}>
-                          Slack access · expires {new Date(grant.expires).toLocaleString()}
-                        </li>
-                      ))}
+                      {status.grants.map(
+                        (grant: {
+                          id: string;
+                          expires: number;
+                          durable?: boolean;
+                          approvedAt?: number;
+                        }) => (
+                          <li key={grant.id}>
+                            {/* A DURABLE GRANT HAS NO EXPIRY, and `new Date(Infinity)`
+                                prints "Invalid Date" — which is what this said the
+                                moment "until I revoke it" started surviving restarts.
+                                It says when it was GIVEN instead, because that is the
+                                fact a standing permission has. */}
+                            {grant.durable || !Number.isFinite(grant.expires)
+                              ? `Slack access · until you revoke it${
+                                  grant.approvedAt
+                                    ? ` · given ${new Date(grant.approvedAt).toLocaleString()}`
+                                    : ''
+                                }`
+                              : `Slack access · expires ${new Date(grant.expires).toLocaleString()}`}
+                          </li>
+                        ),
+                      )}
                     </ul>
                   )}
                 </div>
