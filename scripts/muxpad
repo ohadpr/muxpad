@@ -2740,12 +2740,18 @@ cmd_secret() {
     get) cmd_secret_get "${@:2}" ;;
     ask) cmd_secret_ask "${@:2}" ;;
     rm|remove) cmd_secret_rm "${@:2}" ;;
+    set) cmd_secret_set "${@:2}" ;;
+    history) cmd_secret_history "${@:2}" ;;
+    revert) cmd_secret_revert "${@:2}" ;;
     *)
       cat >&2 <<'EOF'
 usage:
   muxpad secret list                       names, notes and lengths — never values
   muxpad secret get <NAME>                 print the value (for $(…) in a command)
   muxpad secret ask <NAME> [--why="…"]     raise an input box in THIS chat and wait
+  <source> | muxpad secret set <NAME> --stdin           store what is piped in
+  muxpad secret history <NAME>             versions, who wrote them, when
+  muxpad secret revert <NAME> --to=N       put an earlier value back
   muxpad secret rm <NAME>
 
 ASK, DO NOT ASK FOR IT IN A MESSAGE. `ask` draws a password field above the
@@ -2816,6 +2822,108 @@ cmd_secret_ask() {
   done
   printf '%s✗%s still waiting after %ss — the box is still there\n' "$C_RED" "$C_RESET" "${FLAG_timeout:-900}" >&2
   return 3
+}
+
+cmd_secret_set() {
+  # ── THE VALUE ARRIVES ON STDIN, AND ONLY ON STDIN ─────────────────────
+  #
+  # Keys do not live in one tidy place. They are in a keychain, a JSON blob,
+  # a shell profile, a config file with its own syntax — so a verb that knows
+  # how to parse a `.env` is a verb that covers almost nothing. What is
+  # actually needed is a SINK: the agent builds whatever pipeline gets the
+  # value out of wherever it lives, and ends it here.
+  #
+  #   security find-generic-password -w -s stripe | muxpad secret set STRIPE --stdin
+  #   jq -r .token ~/.config/app/config.json      | muxpad secret set APP_TOKEN --stdin
+  #   sed -n 's/^KALSHI=//p' ~/.profile           | muxpad secret set KALSHI --stdin
+  #
+  # The value never reaches the caller's context: it goes from the source
+  # process down a pipe to this one and out over the socket. Nothing prints
+  # it. The pipeline is in the scrollback; the key is not.
+  #
+  # `--stdin` is REQUIRED rather than implied, so `secret set NAME` cannot
+  # quietly block on a terminal — and so the shape that would be wrong,
+  # `secret set NAME <value>`, has somewhere to refuse with a reason.
+  local name='' stdin='' note='' a
+  for a in "$@"; do
+    case "$a" in
+      --stdin) stdin=1 ;;
+      --note=*) note="${a#*=}" ;;
+      -*) echo "muxpad secret set: unknown argument $a" >&2; exit 2 ;;
+      *)
+        if [ -z "$name" ]; then name="$a"; else
+          cat >&2 <<'EOF'
+muxpad secret set: the value does not go on the command line.
+
+A value in argv is a value in `ps`, in the shell history and in this pane's
+scrollback. Pipe it in instead:
+
+  <whatever prints the value> | muxpad secret set NAME --stdin
+
+To type one in by hand, `muxpad secret ask NAME` raises a password field in
+the chat, or use Settings - Secrets.
+EOF
+          exit 2
+        fi
+        ;;
+    esac
+  done
+  [ -n "$name" ] || { echo 'usage: <source> | muxpad secret set <NAME> --stdin [--note="…"]' >&2; exit 1; }
+  if [ -z "$stdin" ]; then
+    echo 'muxpad secret set: pass --stdin and pipe the value in; the value never goes in argv' >&2
+    exit 1
+  fi
+  if [ -t 0 ]; then
+    echo 'muxpad secret set: nothing is piped in — stdin is a terminal' >&2
+    exit 1
+  fi
+  # python reads the pipe and builds the JSON, so the bytes never pass
+  # through a shell variable. A trailing newline is trimmed because almost
+  # every tool adds one and almost no key ends in one.
+  local body
+  body="$(SECRET_NOTE="$note" python3 -c '
+import json, os, sys
+raw = sys.stdin.buffer.read().decode("utf-8", "strict").rstrip("\n")
+if not raw:
+    sys.exit(1)
+out = {"value": raw}
+if os.environ.get("SECRET_NOTE"):
+    out["note"] = os.environ["SECRET_NOTE"]
+print(json.dumps(out))
+')" || { echo 'muxpad secret set: nothing on stdin, or not text' >&2; exit 1; }
+  http_request PUT "/api/secrets/$name" "$body" >/dev/null &&
+    printf '%s✓%s saved %s\n' "$C_GREEN" "$C_RESET" "$name"
+}
+
+cmd_secret_history() {
+  local name="${1:-}"
+  [ -z "$name" ] && { echo 'usage: muxpad secret history <NAME>' >&2; exit 1; }
+  http_request GET "/api/secrets/$name/history" | python3 -c '
+import datetime, json, sys
+d = json.load(sys.stdin)
+for v in d.get("versions", []):
+    when = datetime.datetime.fromtimestamp(v["at"] / 1000).strftime("%Y-%m-%d %H:%M")
+    who = v.get("author") or "owner"
+    tail = " (revert of v%d)" % v["revert_of"] if v.get("revert_of") else ""
+    print("v%-3d %s  %4d chars  %s%s" % (v["version"], when, v["length"], who, tail))
+'
+}
+
+cmd_secret_revert() {
+  local name='' to='' a
+  for a in "$@"; do
+    case "$a" in
+      --to=*) to="${a#*=}" ;;
+      -*) echo "muxpad secret revert: unknown argument $a" >&2; exit 2 ;;
+      *) name="$a" ;;
+    esac
+  done
+  if [ -z "$name" ] || [ -z "$to" ]; then
+    echo 'usage: muxpad secret revert <NAME> --to=N' >&2
+    exit 1
+  fi
+  http_request POST "/api/secrets/$name/revert" "{\"to\":$to}" >/dev/null &&
+    printf '%s✓%s %s is back to v%s, as a new version\n' "$C_GREEN" "$C_RESET" "$name" "$to"
 }
 
 cmd_secret_rm() {

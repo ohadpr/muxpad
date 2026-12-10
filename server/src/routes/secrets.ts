@@ -98,12 +98,38 @@ export function secretsRoutes(deps: {
     } | null;
     const value = typeof body?.value === 'string' ? body.value : '';
     if (!value) return c.json(err('empty', 'a secret with no value is a deletion'), 400);
+    // WHO WROTE IT travels with the version. A pane id when a chat did it,
+    // `owner` when it came from the box over the composer — which is the
+    // distinction that makes a history worth reading rather than just
+    // worth keeping.
     store.set(name, value, {
       note: typeof body?.note === 'string' && body.note.trim() ? body.note.trim() : undefined,
       now: now(),
+      author: callerPane(c) ?? undefined,
     });
     // The ROW, which carries no value — so even the response to the write
     // cannot be the thing that leaks it into a log.
+    return c.json(store.list().find((r) => r.name === name) ?? { name }, 200);
+  });
+
+  /** What happened to this name. Lengths, authors and times — never values. */
+  app.get('/:name/history', (c) => {
+    c.header('Cache-Control', 'no-store');
+    const name = c.req.param('name');
+    if (!store.has(name)) return c.json(err('not_found', `no secret called ${name}`), 404);
+    return c.json({ name, versions: store.history(name) });
+  });
+
+  /** Put an earlier value back. The undo for a write that should not have
+   *  happened — and itself a new version, so it is as visible as the write
+   *  it corrects. */
+  app.post('/:name/revert', async (c) => {
+    const name = c.req.param('name');
+    const body = (await c.req.json().catch(() => null)) as { to?: unknown } | null;
+    const to = typeof body?.to === 'number' ? body.to : 0;
+    if (!to) return c.json(err('bad_version', 'say which version to revert to'), 400);
+    const row = store.revert(name, to, { now: now(), author: callerPane(c) ?? undefined });
+    if (!row) return c.json(err('not_found', `no version ${to} of ${name}`), 404);
     return c.json(store.list().find((r) => r.name === name) ?? { name }, 200);
   });
 
