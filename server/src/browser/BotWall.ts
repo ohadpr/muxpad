@@ -8,11 +8,29 @@
  * user agent and in its client hints — so a site that screens for bots turns
  * it away.
  *
- * The full browser gets further. Measured 2026-11-17: on Chrome for Testing,
- * `navigator.webdriver` is false, the client hints stop naming
- * `HeadlessChrome`, and Cloudflare's own Turnstile demo issues a token with no
- * interaction. It also costs 1,338 MB against 20 MB, and there are a dozen
+ * The full browser gets further — but READ THE NEXT PARAGRAPH BEFORE
+ * BELIEVING HOW MUCH. Measured 2026-11-17: on Chrome for Testing,
+ * `navigator.webdriver` is false and the client hints stop naming
+ * `HeadlessChrome`. It costs 1,338 MB against 20 MB, and there are a dozen
  * session browsers, so it cannot simply be the default.
+ *
+ * ─── AND THE EVIDENCE FOR THE REST OF IT WAS WORTHLESS ─────────────────────
+ *
+ * This used to end "and Cloudflare's own Turnstile demo issues a token with
+ * no interaction", which was true and meant nothing: demo.turnstile.workers.dev
+ * runs Cloudflare's TEST key, which issues `XXXX.DUMMY.TOKEN.XXXX` to
+ * anything that asks and labels itself "For testing only". Re-measured
+ * 2026-12-10 against a real managed challenge, a genuinely HEADED Chromium on
+ * a virtual display — no `--headless` of any kind, real 1920x1080 screen —
+ * sat on "Just a moment…" for twenty seconds and never got a token.
+ *
+ * So the upgrade buys a cleaner user agent and a false `navigator.webdriver`,
+ * and it does NOT buy a Cloudflare pass. Two signals it does not fix were
+ * named in that run: WebGL blocklisted outright on a GPU-less host (worse
+ * than a software renderer — `getContext` returns null), and the sandbox
+ * disabled. Keep the upgrade, which is cheap insurance against the simpler
+ * screens; do not promise the owner it defeats Turnstile, because it does
+ * not.
  *
  * So the decision moves here: notice the refusal, and upgrade THAT session.
  *
