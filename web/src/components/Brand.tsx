@@ -15,7 +15,19 @@ interface BrandProps {
 }
 
 export function Brand({ asLink = true, responsive = true, markOnly = false }: BrandProps) {
-  const insecure = window.location.protocol !== 'https:';
+  // ── LOOPBACK IS NOT INSECURE, AND THE BROWSER ALREADY KNOWS ─────────
+  //
+  // This asked whether the URL said `https:`, so every `http://127.0.0.1`
+  // session — which is every local muxpad and the whole team playground —
+  // wore a warning dot. An orange dot on the top-right of a logo is the
+  // universal unread badge, so what it actually communicated was "you have
+  // a notification", asked here as exactly that.
+  //
+  // `isSecureContext` is the platform's own answer and it is the right one:
+  // loopback is a trustworthy origin by definition, so this now marks the
+  // case it was written for — a muxpad served over plain http from another
+  // machine — and nothing else.
+  const insecure = !window.isSecureContext;
   const team = isTeamShell();
   const appName = team ? `muxpad team · ${teamName()}` : 'Muxpad';
   const securityLabel = insecure ? `${appName} — HTTP connection is not encrypted` : appName;
