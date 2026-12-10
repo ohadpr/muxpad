@@ -2,6 +2,16 @@ import { useEffect, useRef, useState } from 'react';
 import { passkeyAPI, passkeyCeremony } from '../lib/slack-passkey';
 import { SlackLogo } from './SlackLogo';
 import { SlackSetupGuide } from './SlackSetupGuide';
+/** What a grant is over, from its own action. The broker names these
+ *  `<capability>.all` / `<capability>.read-all`; anything unrecognised is
+ *  shown as-is rather than guessed at. */
+function grantLabel(action?: string): string {
+  const cap = (action ?? '').split('.')[0];
+  if (cap === 'slack') return 'Slack access';
+  if (cap === 'msgvault') return 'Mail and calendar access';
+  return action ? `${cap} access` : 'Access';
+}
+
 export function SlackPasskeySettings({
   section = 'integrations',
   active: visible = true,
@@ -230,6 +240,7 @@ export function SlackPasskeySettings({
                           expires: number;
                           durable?: boolean;
                           approvedAt?: number;
+                          action?: string;
                         }) => (
                           <li key={grant.id}>
                             {/* A DURABLE GRANT HAS NO EXPIRY, and `new Date(Infinity)`
@@ -237,13 +248,19 @@ export function SlackPasskeySettings({
                                 moment "until I revoke it" started surviving restarts.
                                 It says when it was GIVEN instead, because that is the
                                 fact a standing permission has. */}
+                            {/* NAMED BY ITS CAPABILITY. Every row said "Slack
+                                access", including the mail ones — so a standing
+                                permission over the owner's inbox was listed, and
+                                revoked, under the wrong word. The grant's own
+                                action carries it (`slack.all`, `msgvault.read-all`). */}
+                            {`${grantLabel(grant.action)} · `}
                             {grant.durable || !Number.isFinite(grant.expires)
-                              ? `Slack access · until you revoke it${
+                              ? `until you revoke it${
                                   grant.approvedAt
                                     ? ` · given ${new Date(grant.approvedAt).toLocaleString()}`
                                     : ''
                                 }`
-                              : `Slack access · expires ${new Date(grant.expires).toLocaleString()}`}
+                              : `expires ${new Date(grant.expires).toLocaleString()}`}
                           </li>
                         ),
                       )}
@@ -256,7 +273,10 @@ export function SlackPasskeySettings({
                     disabled={busy || unreachable}
                     onClick={() => void revoke()}
                   >
-                    {busy ? 'Confirming…' : 'Revoke timed permissions'}
+                    {/* Not "timed" any more: the list can hold standing ones,
+                        and this button ends every grant the broker holds —
+                        mail as well as Slack. */}
+                    {busy ? 'Confirming…' : 'Revoke all permissions'}
                   </button>
                 )}
               </div>

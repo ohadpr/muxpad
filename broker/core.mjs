@@ -908,16 +908,24 @@ export class Broker {
 
   /** Durable grants, written to the root-owned state file. Called after every
    *  change to the map that could add or remove one. */
-  persistGrants() {
+  persistGrants({ strict = false } = {}) {
     const durable = [...this.grants.values()].filter((g) => g.durable);
     try {
       this.save({ ...this.state, grants: durable });
       this.state.grants = durable;
-    } catch {
-      // A grant that could not be written is still live in memory for this
-      // process. Failing the approval because the disk is full would be the
-      // worse answer; the next restart simply asks again, which is the
-      // behaviour everyone already had.
+    } catch (e) {
+      // ── A FAILED GRANT IS FORGIVEABLE; A FAILED REVOKE IS NOT ──────────
+      //
+      // Granting: the value is live in memory for this process anyway, and
+      // failing the approval because the disk is full would be the worse
+      // answer — the next restart simply asks again, which is the behaviour
+      // everyone had before any of this.
+      //
+      // REVOKING is the opposite. Clearing memory and not the file is a
+      // revoke that comes BACK on the next restart, and the person who
+      // pressed the button has been told the permission is gone. That one
+      // has to be loud.
+      if (strict) throw e;
     }
   }
 
@@ -954,7 +962,7 @@ export class Broker {
     else fail('Invalid grant ID');
     // Revoking is the ONLY way a durable grant ends, so it has to reach the
     // disk — a revoke that only cleared memory would come back on restart.
-    this.persistGrants();
+    this.persistGrants({ strict: true });
     return { grants: this.listGrants() };
   }
   async decideSession(id, fingerprint, decision, { duration = 'once', scope, session } = {}) {

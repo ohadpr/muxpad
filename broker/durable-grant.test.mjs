@@ -27,7 +27,9 @@ function world({ credential = CREDENTIAL } = {}) {
   const state = { credential };
   const saved = [];
   // The file: `save` replaces what a restart would read back.
+  let broken = false;
   const save = (next) => {
+    if (broken) throw new Error('disk is full');
     saved.push(next);
     state.grants = next.grants;
   };
@@ -58,7 +60,7 @@ function world({ credential = CREDENTIAL } = {}) {
     };
     return { broker, pair };
   };
-  return { build, state, config, saved };
+  return { build, state, config, saved, breakDisk: () => { broken = true; } };
 }
 
 const ask = (broker, action = 'slack.post') =>
@@ -167,4 +169,61 @@ test('and no duration buys a never-timed verb, durable or not', async () => {
   assert.ok(g, 'the msgvault grant did not survive');
   for (const verb of ['msgvault.run', 'msgvault.calendar-delete'])
     assert.ok(!g.actions.includes(verb), `${verb} rode a durable grant`);
+});
+
+test('one revoke from Settings ends EVERY standing permission, Slack and mail', async () => {
+  // The button is "revoke all permissions" and it has to mean it: a grant
+  // over the owner's inbox must not survive because the page that revoked it
+  // was called the Slack page.
+  const w = world();
+  const first = w.build();
+  const session = first.pair();
+  for (const [action, payload] of [
+    ['slack.post', { ref: 'C123', text: 'hi' }],
+    ['msgvault.search', { query: 'x' }],
+  ]) {
+    const r = await first.broker.create({ action, payload, origin: 'local' });
+    await first.broker.decideSession(r.id, r.fingerprint, 'approve', {
+      duration: 'until-revoked',
+      scope: r.timedScope,
+      session,
+    });
+  }
+  const held = first.broker.listGrants();
+  assert.equal(held.length, 2, 'both capabilities should hold a grant');
+  assert.deepEqual(
+    held.map((g) => g.action).sort(),
+    ['msgvault.all', 'slack.all'],
+    'the two grants are not the two capabilities',
+  );
+
+  // What the Settings button does.
+  first.broker.revokeGrants('all');
+  assert.ok(!w.state.grants?.length, 'the revoke did not reach the file');
+
+  const second = w.build();
+  assert.equal(second.broker.listGrants().length, 0, 'a permission came back after revoke');
+  for (const [action, payload] of [
+    ['slack.post', { ref: 'C123', text: 'hi' }],
+    ['msgvault.search', { query: 'x' }],
+  ]) {
+    const again = await second.broker.create({ action, payload, origin: 'local' });
+    assert.equal(again.state, 'pending', `${action} still ran without asking`);
+  }
+});
+
+test('a revoke that cannot reach the disk FAILS, instead of lying', async () => {
+  // Clearing memory and not the file is a revoke that comes back on the next
+  // restart — after the person has been told the permission is gone.
+  const w = world();
+  const first = w.build();
+  const session = first.pair();
+  const r = await ask(first.broker);
+  await first.broker.decideSession(r.id, r.fingerprint, 'approve', {
+    duration: 'until-revoked',
+    scope: r.timedScope,
+    session,
+  });
+  w.breakDisk();
+  assert.throws(() => first.broker.revokeGrants('all'), /disk/i);
 });
