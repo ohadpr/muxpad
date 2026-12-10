@@ -165,7 +165,8 @@
 }
 .sidenav-list {
   /* Fallback before React mounts; the inline flex-basis is the persisted or
-     dragged width (settings.sidebarWidth), as it was on the old aside. */
+     dragged width (settings.sidebarWidth). THE HANDLE RESIZES THIS ELEMENT,
+     not the outer `.sidenav` — the aside is sized by the rail plus this. */
   flex: 0 0 280px;
   min-width: 0;
   min-height: 0;

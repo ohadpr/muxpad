@@ -111,7 +111,19 @@ export interface Settings {
 // Hard floor/ceiling for the stored sidebar width. The *useful* max while
 // dragging is computed from content; these just keep a corrupt localStorage
 // value from producing an unusable rail.
-export const SIDENAV_MIN_WIDTH = 160;
+/**
+ * THE FLOOR PREDATES THE RAIL, and it is the LIST's floor, not the sidebar's
+ * — the handle resizes `.sidenav-list` and the aside is the rail plus that.
+ * So 160 here meant a 228px sidebar holding a 160px list, and measured on
+ * this fixture the chat name starts ellipsising below 220.
+ *
+ * Raised to 220 as the narrowest width a row is still readable at. It does
+ * NOT fix a reported state where the sidebar rendered clipped with the rail
+ * off-screen — that was not reproducible here at any width, with no overflow
+ * and no document scroll — so this is a floor worth having rather than a
+ * diagnosis.
+ */
+export const SIDENAV_MIN_WIDTH = 220;
 export const SIDENAV_MAX_WIDTH = 640;
 
 const DEFAULTS: Settings = {
