@@ -17,7 +17,6 @@ import {
 } from '../lib/peers';
 import { useDocumentTitle } from '../use-document-title';
 import '../components/ChatPane.css';
-import '../components/PeerSection.css';
 import './PeerChatView.css';
 
 /**
@@ -171,8 +170,11 @@ export function PeerChatView() {
   return (
     <div className="peer-chat" data-peer={peerId}>
       <header className="peer-chat-banner">
+        {/* Where it lives, in the rail's own words: the instance's name and
+            the same quiet "remote" chip its heading carries. */}
         <span className="peer-chat-eyebrow">
-          On another muxpad · <span className="peer-badge">{label}</span>
+          <span className="peer-chat-where">{label}</span>
+          <span className="navtree-remote-chip">remote</span>
         </span>
         <span
           className="peer-chat-title"

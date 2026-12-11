@@ -1846,7 +1846,12 @@
      starts in the chat-name column and the alignment the paragraph above
      argues for is intact. The gap is now the space between the word and its
      chevron. */
-  padding: 14px var(--nt-pad) 4px calc(var(--nt-pad) + var(--nt-indent) + 32px);
+  /* 8px above and below, and a row's height: it was 14 / 4 with no height,
+     which glued it to the next workspace heading — "too close". It is a row
+     in this list, so it gets a row's air on both sides. */
+  min-height: 30px;
+  padding: 8px var(--nt-pad) 8px calc(var(--nt-pad) + var(--nt-indent) + 32px);
+  margin-bottom: 4px;
   gap: 5px;
   border: 0;
   background: none;
@@ -2960,7 +2965,15 @@
    so it reads as the outer-level action rather than part of the block above
    it. */
 .navtree-new-workspace {
-  margin: 16px 8px 6px 8px;
+  margin: 0;
+}
+/* The foot of the list: a rule across the rail, then the action. It closes
+   the list — local workspaces and remote instances both — rather than reading
+   as the last row of whichever group happens to be above it. */
+.navtree-new-workspace-foot {
+  margin: 14px 0 6px;
+  padding: 8px 8px 0;
+  border-top: 1px solid var(--border);
 }
 
 /* ─── Sidebar shell ──────────────────────────────────────────────────── */
@@ -3916,4 +3929,74 @@ body.sidenav-resizing iframe {
 .navtree-lock {
   display: inline-flex;
   color: var(--muted, currentColor);
+}
+
+/* ─── REMOTE GROUPS (another muxpad instance) ───────────────────────────────
+   The SAME heading and rows as local workspaces (WorkspaceNode / TabRow in
+   `remote` mode). What is here is only what remote adds: the name is a button
+   rather than a link (there is no workspace route to go to), one quiet chip,
+   a nested level when the instance has several workspaces, and the row's
+   WHO · WHEN in the trailing rail. */
+button.navtree-ws-name {
+  background: none;
+  border: 0;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.navtree-remote-chip {
+  flex: none;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: 0.625rem;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  line-height: 1.5;
+  text-transform: none;
+  color: var(--fg-dim);
+}
+/* A workspace OF a remote instance: one indent step in, and not sticky (the
+   instance heading above it already is). */
+.navtree-group[data-depth="1"] > .navtree-ws-row {
+  position: relative;
+  padding-left: calc(var(--nt-pad) + var(--nt-indent));
+}
+.navtree-group[data-depth="1"] > .navtree-ws-row .navtree-name-text {
+  color: var(--fg-dim);
+}
+.navtree-group[data-depth="1"] .navtree-tab-row {
+  padding-left: calc(var(--nt-pad) + var(--nt-indent) * 2);
+}
+.navtree-tab-who,
+.navtree-tab-when {
+  flex: none;
+  color: var(--fg-dim);
+  font-size: var(--chrome-size-sm);
+  white-space: nowrap;
+}
+.navtree-tab-who {
+  margin-inline-end: 8px;
+  max-width: 7em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Another person's name is the news; "you" and "shared" are the expected. */
+.navtree-tab-who:not([data-who="you"]):not([data-who="shared"]) {
+  color: var(--fg);
+}
+.navtree-tab-when {
+  min-width: 2.2em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.navtree-remote-note {
+  margin: 2px 0 6px;
+  padding: 0 var(--nt-air) 0 calc(var(--nt-pad) + var(--nt-indent) + 32px);
+  color: var(--fg-dim);
+  font-size: var(--chrome-size-sm);
+  text-wrap: pretty;
+}
+.navtree-remote-note[data-problem="true"] {
+  color: var(--status-blocked);
 }

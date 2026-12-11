@@ -27,6 +27,10 @@ const SHELL_PATHS = ['/unread', '/cards', '/artifacts', '/apps', '/activity'] as
 
 /** Does this path want the sidebar even though it names no workspace? */
 export function keepsShell(pathname: string): boolean {
+  // A chat on ANOTHER muxpad (federation) opens like any chat: in the pane on
+  // the right, with the rail exactly as it was. It used to fall through to the
+  // bare-Outlet branch — the rail vanished and the page took the whole window.
+  if (/^\/peer\/[^/]+\/[^/]+\/?$/.test(pathname)) return true;
   // Exact, or the path with a trailing slash. NOT a prefix test: `/apps`
   // must not claim `/hosted/a/…`, and a future `/apps/settings` should have
   // to opt in here rather than inherit silently.

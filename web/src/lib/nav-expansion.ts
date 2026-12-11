@@ -47,6 +47,19 @@ export function toggleExpanded(wsSlug: string, activeWsSlug: string | null): voi
   for (const fn of listeners) fn(current);
 }
 
+/** Set one key outright — for a group whose default is not "active only" (a
+ *  remote instance's section opens by default, so a toggle cannot be derived
+ *  from the active-workspace fallback). */
+export function setExpanded(key: string, value: boolean): void {
+  current = { ...current, [key]: value };
+  try {
+    localStorage.setItem(KEY, JSON.stringify(current));
+  } catch {
+    // best-effort, as above
+  }
+  for (const fn of listeners) fn(current);
+}
+
 export function useNavExpansion(): State {
   const [state, setState] = useState<State>(current);
   useEffect(() => {

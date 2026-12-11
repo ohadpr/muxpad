@@ -52,4 +52,11 @@ describe('keepsShell', () => {
     // …and the shell branch has to consider it, not just compute it.
     expect(src).toMatch(/rendersAppBody\(\{ wsSlug, shellRoute, sidebarMode/);
   });
+
+  it('keeps the rail for a chat on another muxpad — it opens like any chat', () => {
+    expect(keepsShell('/peer/team/01ABC')).toBe(true);
+    expect(keepsShell('/peer/team/01ABC/')).toBe(true);
+    expect(keepsShell('/peer/team')).toBe(false);
+    expect(keepsShell('/peer/team/01ABC/extra')).toBe(false);
+  });
 });

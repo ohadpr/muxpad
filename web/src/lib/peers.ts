@@ -32,6 +32,8 @@ export interface PeerChat {
   created_at: number;
   /** Where it opens in the peer's own UI. Absent from an older peer. */
   path?: string | null;
+  /** Its clock ran out (the peer's own rule) — "older chats". Absent = live. */
+  done?: boolean;
 }
 
 export interface PeerWhoami {

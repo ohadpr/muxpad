@@ -1,9 +1,15 @@
+/* A chat on another muxpad. It opens in the pane like any chat; the ONE
+   place it differs is the dock where the composer would be. */
+.peer-chat {
+  --peer-ink: #e0af68;
+  --peer-tint: color-mix(in srgb, var(--peer-ink) 12%, transparent);
+}
+
 .peer-chat {
   display: flex;
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  border-top: 3px solid var(--peer-ink);
   background: var(--bg);
 }
 
@@ -11,8 +17,7 @@
   display: grid;
   gap: 2px;
   padding: 8px 14px 9px;
-  background: var(--peer-tint);
-  border-bottom: 1px solid color-mix(in srgb, var(--peer-ink) 40%, transparent);
+  border-bottom: 1px solid var(--border);
   font-size: var(--chrome-size);
 }
 
@@ -24,6 +29,20 @@
   font-size: var(--chrome-size-sm);
   letter-spacing: 0.06em;
   text-transform: uppercase;
+}
+
+.peer-chat-where {
+  font-weight: 700;
+  letter-spacing: 0.12em;
+}
+
+.peer-chat-eyebrow .navtree-remote-chip {
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: 0.625rem;
+  letter-spacing: 0.04em;
+  text-transform: none;
 }
 
 .peer-chat-title {

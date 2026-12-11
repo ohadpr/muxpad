@@ -115,16 +115,19 @@ the team app uses.
 
 ## The UI (personal side)
 
-- Each peer is its own section at the bottom of the desktop rail's Home view,
-  below every local workspace, with its own colour stripe. The header reads
-  top to bottom: "On another muxpad · read-only", then the peer's name as a
-  badge, then a two-option control — **Mine** / **Whole team** — remembered
-  per device, Mine by default. Rows carry the OWNER, not the instance: in
-  Whole team every row names whose it is ("you", "alona"); in Mine none needs
-  to. An unnamed "New chat" shows the peer's headline instead.
-  Each row ends with when it was last active (the peer's clock; never
-  negative), or "working" while a turn runs. A chat with no owner (made by
-  the install itself) says "shared".
+- Each peer is a WORKSPACE HEADING in the desktop rail, after the local
+  workspaces: the same WorkspaceNode and TabRow as local ones (`remote` mode in
+  NavTree.tsx), named by the peer's label with one quiet "remote" chip. Its
+  chats are ordinary rows saying WHO (you / a login / "shared" for an
+  install-made chat) and WHEN (the peer's clock, never negative). There is no
+  mine/team filter: the rail always asks for `scope=team`, which is yours plus
+  everything shared with you. When the peer's chats span more than one of its
+  workspaces, each gets a nested heading. Chats whose clock ran out (the
+  peer's own `done`, same rule as local) go under the same "older chats"
+  drawer. "+ New workspace" closes the whole list, under a rule.
+- Opening one stays in the app: `/peer/<peer>/<tab>` is a shell route, so the
+  rail does not change except for the active row, and the chat loads in the
+  pane.
 - A peer chat opens at `/peer/<peer>/<tab>`: a banner ("On another muxpad ·
   TEAM", the title, whose chat it is, who the peer thinks you are); the
   transcript, tool runs folded to their names ("Ran Bash ×2, Read"); and, where

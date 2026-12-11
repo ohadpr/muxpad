@@ -46,7 +46,9 @@ describe('the rail says unread with a dot, not only with weight', () => {
     const ws = [...TSX.matchAll(/<RowMark[^/]*\/>/g)]
       .map((m) => m[0])
       .filter((c) => c.includes('workspace.status'));
-    expect(ws).toHaveLength(1);
-    expect(ws[0]).not.toContain('unread=');
+    // Two headings draw one: a local workspace's and a REMOTE instance's
+    // (WorkspaceNode's `remote` branch). The rule holds for both.
+    expect(ws).toHaveLength(2);
+    for (const c of ws) expect(c).not.toContain('unread=');
   });
 });

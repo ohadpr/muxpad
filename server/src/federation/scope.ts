@@ -4,6 +4,7 @@ import type { Hono } from 'hono';
 import { parseTailEvents } from '../chat/last-message.js';
 import { readTranscriptForPane } from '../chat/transcript-access.js';
 import { AgentSessionStore } from '../store/AgentSessionStore.js';
+import { tabLifecycle } from '../tab-clock.js';
 import type { UserRow } from '../team/UserStore.js';
 import { canSeeTab } from '../team/access.js';
 import type { Principal } from '../team/identity.js';
@@ -69,6 +70,12 @@ export interface FedChat {
    * an older peer omits it and the reader falls back to the instance's root.
    */
   path: string | null;
+  /**
+   * The chat's clock ran out — the SAME rule (tab-clock.ts) that files a local
+   * chat under "older chats", decided here on the instance that owns the
+   * clock. An older peer omits it; the reader treats absent as live.
+   */
+  done: boolean;
 }
 
 interface Row {
@@ -88,7 +95,7 @@ interface Row {
   ws_slug: string | null;
 }
 
-function toChat(r: Row, user: UserRow): FedChat {
+function toChat(r: Row, user: UserRow, done = false): FedChat {
   return {
     id: r.id,
     name: r.name,
@@ -105,6 +112,7 @@ function toChat(r: Row, user: UserRow): FedChat {
       r.ws_slug && r.tab_slug
         ? `/w/${encodeURIComponent(r.ws_slug)}/t/${encodeURIComponent(r.tab_slug)}`
         : null,
+    done,
   };
 }
 
@@ -143,7 +151,10 @@ export function listChatsFor(
   // Belt and braces: every row must also pass the member-lens rule the team
   // app itself enforces. Should the SQL above ever drift wider, this holds.
   const lens = memberLens(user);
-  return rows.filter((r) => canSeeTab(db, lens, r.id)).map((r) => toChat(r, user));
+  const now = Date.now();
+  return rows
+    .filter((r) => canSeeTab(db, lens, r.id))
+    .map((r) => toChat(r, user, tabLifecycle(db, r.id, now).done));
 }
 
 /** Most a single open ships: the recent tail, like the chat socket's first window. */
@@ -197,7 +208,7 @@ function chatRow(db: Database.Database, user: UserRow, tabId: string): FedChat |
         WHERE t.id = ?`,
     )
     .get(tabId) as Row | undefined;
-  return r ? toChat(r, user) : null;
+  return r ? toChat(r, user, tabLifecycle(db, tabId, Date.now()).done) : null;
 }
 
 const TAB_ID = /^[A-Za-z0-9_-]{1,64}$/;

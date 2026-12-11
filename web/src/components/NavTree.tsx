@@ -12,15 +12,25 @@ import { createDragOrigin } from '../lib/drag-origin';
 import { clearFollowTarget, setFollowTarget } from '../lib/follow-tab';
 import { displayName } from '../lib/me';
 import { pushUndo } from '../lib/move-undo-store';
-import { isExpanded, toggleExpanded, useNavExpansion } from '../lib/nav-expansion';
+import { isExpanded, setExpanded, toggleExpanded, useNavExpansion } from '../lib/nav-expansion';
 import { tabRowAffordances } from '../lib/nav-row-affordances';
 import { nextCronLabel, railCronLabel } from '../lib/next-cron-label';
 import { noticeFromError } from '../lib/notice-store';
+import {
+  PEERS_CHANGED_EVENT,
+  type Peer,
+  type PeerChat,
+  chatTitle,
+  listPeers,
+  ownerPhrase,
+  ownerWord,
+  peerChats,
+  peerProblem,
+} from '../lib/peers';
 import { useRailView } from '../lib/rail-view';
 import { activeAge } from '../lib/short-age';
 import { setTabVisibility } from '../lib/tab-access';
 import { initials, isTeamShell, useTeamMe, useTeamUsers } from '../lib/team';
-import { PeerSections } from './PeerSection';
 
 const REPO_URL = 'https://github.com/trayoai/muxpad-team';
 import { useChatCorpus } from '../lib/use-all-chats';
@@ -435,20 +445,26 @@ function SidebarTree({
                 unreadCount={unreadByWs.get(w.id) ?? 0}
               />
             ))}
+            {/* Other muxpad INSTANCES (federation). Each is a WORKSPACE HEADING
+                — the same WorkspaceNode, carrying the instance's name and one
+                quiet "remote" chip — with its chats as ordinary rows under it.
+                Nothing at all without peers. */}
+            <RemoteInstances variant={variant} onNavigate={onNavigate} />
             {/* The one create action that is still a ROW, and it has to be: a
                 new WORKSPACE belongs to no workspace, so there is no header to
-                hang it on. */}
-            <button
-              type="button"
-              className="navtree-add navtree-new-workspace"
-              onClick={() => void createWorkspace()}
-              disabled={creatingWs}
-            >
-              {creatingWs ? 'Creating…' : '+ New workspace'}
-            </button>
-            {/* Other muxpad INSTANCES (federation): below everything local,
-                in their own marked section. Nothing at all without peers. */}
-            <PeerSections {...(onNavigate ? { onNavigate } : {})} />
+                hang it on. LAST in the list, under a rule, so it reads as the
+                list's own action and not as part of whatever group is above it
+                — a remote instance's, now that those come after the local ones. */}
+            <div className="navtree-new-workspace-foot">
+              <button
+                type="button"
+                className="navtree-add navtree-new-workspace"
+                onClick={() => void createWorkspace()}
+                disabled={creatingWs}
+              >
+                {creatingWs ? 'Creating…' : '+ New workspace'}
+              </button>
+            </div>
           </>
         )}
         {/* UNREAD and ACTIVITY are LISTS — the phone's rows, name over last
@@ -479,6 +495,273 @@ function SidebarTree({
       </div>
       <IdentityFoot />
     </nav>
+  );
+}
+
+// ─── OTHER MUXPAD INSTANCES (federation) ───────────────────────────────────
+//
+// A peer is a WORKSPACE HEADING with its chats under it — the same
+// WorkspaceNode and the same TabRow as local ones, in `remote` mode, not a
+// framed region of their own. The first version was a gold-striped box with a
+// banner, a badge and a scope switch, and read as something other than chats
+// ("the shared chats should look EXACTLY like my local chats look in a tree").
+//
+// Everything visible is listed: the chats you own there AND every chat shared
+// with you (scope=team). There is no mine/team filter ("show me all of mine and
+// all the shared ones"); the row's WHO says which is which.
+//
+// NEST-READY: chats are grouped by the peer's own workspace. One workspace is
+// drawn flat under the instance heading; more than one nests a heading per
+// workspace under it.
+
+const PEER_POLL_MS = 20_000;
+const noop = () => {};
+
+function remoteWorkspace(id: string, name: string, status: PaneStatus): Workspace {
+  return {
+    id,
+    slug: id,
+    name,
+    position: 0,
+    created_at: 0,
+    updated_at: 0,
+    tab_count: 0,
+    status,
+  } as Workspace;
+}
+
+/** A peer chat in the shape TabRow draws. Only what the row reads is real. */
+function peerTab(c: PeerChat): Tab {
+  return {
+    id: c.id,
+    slug: c.id,
+    name: chatTitle(c).untitled ? 'Untitled' : chatTitle(c).text,
+    ...(c.icon ? { icon: c.icon } : {}),
+    status: c.status === 'running' ? 'working' : 'idle',
+    visibility: c.visibility,
+    owner_id: null,
+    unread: false,
+    pinned: false,
+  } as unknown as Tab;
+}
+
+export function RemoteInstances({
+  variant,
+  onNavigate,
+}: {
+  variant: NavTreeVariant;
+  onNavigate?: (() => void) | undefined;
+}) {
+  const [peers, setPeers] = useState<Peer[]>([]);
+  useEffect(() => {
+    let live = true;
+    // Through a resolved promise, so a synchronous failure (a test's module
+    // mock without this export) is a quiet "no peers", never a crash.
+    const load = () =>
+      Promise.resolve()
+        .then(listPeers)
+        .then((r) => {
+          if (live) setPeers(Array.isArray(r?.peers) ? r.peers : []);
+        })
+        .catch(() => {
+          // An older server without /api/peers, or a team install: no peers.
+        });
+    void load();
+    window.addEventListener(PEERS_CHANGED_EVENT, load);
+    return () => {
+      live = false;
+      window.removeEventListener(PEERS_CHANGED_EVENT, load);
+    };
+  }, []);
+  if (!peers.length) return null;
+  return (
+    <>
+      {peers.map((p) => (
+        <RemoteInstance key={p.id} peer={p} variant={variant} onNavigate={onNavigate} />
+      ))}
+    </>
+  );
+}
+
+function RemoteInstance({
+  peer,
+  variant,
+  onNavigate,
+}: {
+  peer: Peer;
+  variant: NavTreeVariant;
+  onNavigate?: (() => void) | undefined;
+}) {
+  const expansion = useNavExpansion();
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const [chats, setChats] = useState<PeerChat[] | null>(null);
+  const [failure, setFailure] = useState<unknown>(null);
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    let live = true;
+    const load = () =>
+      Promise.resolve()
+        .then(() => peerChats(peer.id, 'team'))
+        .then((r) => {
+          if (!live) return;
+          setChats(Array.isArray(r?.chats) ? r.chats : []);
+          setFailure(null);
+          setNow(Date.now());
+        })
+        .catch((e: unknown) => {
+          if (live) setFailure(e ?? new Error('failed'));
+        });
+    void load();
+    const t = setInterval(load, PEER_POLL_MS);
+    return () => {
+      live = false;
+      clearInterval(t);
+    };
+  }, [peer.id]);
+
+  const key = `peer:${peer.id}`;
+  const groups = useMemo(() => {
+    const out: { id: string; name: string; chats: PeerChat[] }[] = [];
+    for (const c of chats ?? []) {
+      const id = c.workspace?.id ?? '';
+      let g = out.find((x) => x.id === id);
+      if (!g) {
+        g = { id, name: c.workspace?.name ?? 'Other', chats: [] };
+        out.push(g);
+      }
+      g.chats.push(c);
+    }
+    return out;
+  }, [chats]);
+  const running = (list: PeerChat[]): PaneStatus =>
+    list.some((c) => c.status === 'running') ? 'working' : 'idle';
+
+  const list = (cs: PeerChat[]) => (
+    <RemoteChatList
+      peer={peer}
+      chats={cs}
+      now={now}
+      pathname={pathname}
+      variant={variant}
+      onNavigate={onNavigate}
+    />
+  );
+  const body = (
+    <>
+      {failure !== null ? (
+        <p className="navtree-remote-note" data-problem="true">
+          {peerProblem(failure, peer.label).text}
+        </p>
+      ) : null}
+      {failure === null && chats !== null && chats.length === 0 ? (
+        <p className="navtree-remote-note">Nothing on {peer.label} is shared with you yet.</p>
+      ) : null}
+      {groups.length > 1
+        ? groups.map((g) => {
+            const k = `${key}:${g.id}`;
+            return (
+              <WorkspaceNode
+                key={g.id}
+                workspace={remoteWorkspace(k, g.name, running(g.chats))}
+                isActive={false}
+                expanded={expansion[k] ?? true}
+                activeWorkspaceSlug=""
+                activeTabSlug={null}
+                variant={variant}
+                editing={null}
+                setEditing={noop}
+                onNavigate={onNavigate}
+                remote={{ expandKey: k, nested: true, children: list(g.chats) }}
+              />
+            );
+          })
+        : groups[0]
+          ? list(groups[0].chats)
+          : null}
+    </>
+  );
+  return (
+    <WorkspaceNode
+      workspace={remoteWorkspace(key, peer.label, running(chats ?? []))}
+      isActive={false}
+      expanded={expansion[key] ?? true}
+      activeWorkspaceSlug=""
+      activeTabSlug={null}
+      variant={variant}
+      editing={null}
+      setEditing={noop}
+      onNavigate={onNavigate}
+      remote={{
+        expandKey: key,
+        chip: 'remote',
+        title: `${peer.label} is another muxpad. Its chats open here, read-only; replies are written there.`,
+        children: body,
+      }}
+    />
+  );
+}
+
+/** A remote group's rows: live first, then the SAME "older chats" drawer. */
+function RemoteChatList({
+  peer,
+  chats,
+  now,
+  pathname,
+  variant,
+  onNavigate,
+}: {
+  peer: Peer;
+  chats: PeerChat[];
+  now: number;
+  pathname: string;
+  variant: NavTreeVariant;
+  onNavigate?: (() => void) | undefined;
+}) {
+  const [doneOpen, setDoneOpen] = useState(false);
+  const ws = remoteWorkspace(`peer:${peer.id}`, peer.label, 'idle');
+  const live = chats.filter((c) => !c.done);
+  const done = chats.filter((c) => c.done);
+  const row = (c: PeerChat) => {
+    const when = c.last_activity_at ?? c.created_at;
+    const title = chatTitle(c);
+    return (
+      <TabRow
+        key={c.id}
+        tab={peerTab(c)}
+        workspace={ws}
+        isActiveTab={pathname === `/peer/${peer.id}/${c.id}`}
+        variant={variant}
+        isEditing={false}
+        setEditing={noop}
+        onNavigate={onNavigate}
+        onArchive={noop}
+        onDelete={noop}
+        onSetUnread={noop}
+        onSetIcon={noop}
+        onSetPinned={noop}
+        remote={{
+          peerId: peer.id,
+          who: ownerWord(c),
+          // The peer's clock; a peer running ahead never shows a negative age.
+          when: activeAge(Math.max(0, now - when)),
+          title: `${title.text} — ${ownerPhrase(c)} on ${peer.label}${
+            c.workspace ? `, in ${c.workspace.name}` : ''
+          }. Last active ${new Date(when).toLocaleString()}.`,
+        }}
+      />
+    );
+  };
+  return (
+    <div className="navtree-tab-list">
+      {live.map(row)}
+      {done.length > 0 ? (
+        <>
+          <OlderChatsHead open={doneOpen} onToggle={() => setDoneOpen((o) => !o)} />
+          {doneOpen ? done.map(row) : null}
+        </>
+      ) : null}
+    </div>
   );
 }
 
@@ -1275,6 +1558,26 @@ interface WorkspaceNodeProps {
    * those chats are otherwise out of sight.
    */
   unreadCount?: number | undefined;
+  /**
+   * A group that is NOT one of this muxpad's workspaces: another instance
+   * (federation), or one of ITS workspaces nested under it. Same node, same
+   * markup, same typography — minus everything that writes (rename, reorder,
+   * create, close, tab drops), which a read-only remote cannot take. Its
+   * expansion is its own key, open by default.
+   */
+  remote?: RemoteGroup | undefined;
+}
+
+interface RemoteGroup {
+  /** The nav-expansion key; remote groups default to OPEN. */
+  expandKey: string;
+  /** One quiet word after the name — "remote" on an instance, none on a
+   *  sub-workspace. */
+  chip?: string | undefined;
+  /** Nested one level under an instance heading. */
+  nested?: boolean | undefined;
+  title?: string | undefined;
+  children: React.ReactNode;
 }
 
 function WorkspaceNode({
@@ -1289,6 +1592,7 @@ function WorkspaceNode({
   onNavigate,
   rowDnd,
   unreadCount = 0,
+  remote,
 }: WorkspaceNodeProps) {
   const navigate = useNavigate();
   const isEditing = editing?.kind === 'workspace' && editing.id === workspace.id;
@@ -1398,6 +1702,43 @@ function WorkspaceNode({
       noticeFromError(`Couldn't close "${workspace.name}".`, err);
     }
   };
+
+  if (remote) {
+    const toggle = () => setExpanded(remote.expandKey, !expanded);
+    return (
+      <div
+        className="navtree-group"
+        data-remote="true"
+        data-depth={remote.nested ? '1' : undefined}
+        data-expanded={expanded ? 'true' : undefined}
+      >
+        <div className="navtree-ws-row" data-remote="true">
+          <button
+            type="button"
+            className="navtree-disclosure"
+            onClick={toggle}
+            aria-expanded={expanded}
+            aria-label={expanded ? `Collapse ${workspace.name}` : `Expand ${workspace.name}`}
+            data-expanded={expanded ? 'true' : undefined}
+          >
+            <SvgChevronRight />
+          </button>
+          {/* The name toggles, exactly as a local heading's plain click does. */}
+          <button
+            type="button"
+            className="navtree-ws-name"
+            onClick={toggle}
+            title={remote.title ?? workspace.name}
+          >
+            <span className="navtree-name-text">{workspace.name}</span>
+            {remote.chip ? <span className="navtree-remote-chip">{remote.chip}</span> : null}
+          </button>
+          <RowMark status={expanded ? 'idle' : workspace.status} />
+        </div>
+        {expanded && remote.children}
+      </div>
+    );
+  }
 
   return (
     <div
@@ -1904,13 +2245,23 @@ export function TabList({
           label). */}
       {doneGroups.length > 0 ? (
         <>
-          <button
-            type="button"
-            className="navtree-done-head"
-            onClick={() => setDoneOpen((o) => !o)}
-            aria-expanded={doneOpen}
-          >
-            {/* "older chats", AND NO NUMBER.
+          <OlderChatsHead open={doneOpen} onToggle={() => setDoneOpen((o) => !o)} />
+          {doneOpen ? doneGroups.map((g) => renderGroup(g)) : null}
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * "older chats" — the done drawer's head. ONE component for every list that
+ * has one, local workspaces and remote instances alike, so the two cannot
+ * drift apart in words or spacing.
+ */
+function OlderChatsHead({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+  return (
+    <button type="button" className="navtree-done-head" onClick={onToggle} aria-expanded={open}>
+      {/* "older chats", AND NO NUMBER.
                 Two corrections, a day apart. "done" first: a chat leaves the
                 live list when its clock runs out — days of nobody touching it
                 — which is a fact about WHEN it was last used, not about
@@ -1921,8 +2272,8 @@ export function TabList({
                 interested in, and it grows forever — so the one number on the
                 rail belongs to the archive. It is a door, not a report; what
                 is behind it is counted by scrolling it. */}
-            older chats
-            {/* ─── THE CARET GOES AFTER THE WORDS ────────────────────────
+      older chats
+      {/* ─── THE CARET GOES AFTER THE WORDS ────────────────────────
                 It led, in the chat-icon column, so that the label would line
                 up with the chat names under it. That put a chevron directly
                 above the NEXT workspace header's chevron, one row apart and
@@ -1934,25 +2285,8 @@ export function TabList({
                 thing was the whole problem, and trailing it fixes that
                 without moving the label, which stays in the name column via
                 the head's padding. */}
-            <SvgCaret open={doneOpen} />
-          </button>
-          {doneOpen ? doneGroups.map((g) => renderGroup(g)) : null}
-          {/* ─── AND NOTHING ABOUT SUB-AGENTS, ANY MORE ──────────────────
-              There was a second disclosure here holding every delivered
-              sub-chat, grouped by parent. It was the third attempt at where a
-              spawned chat belongs and the best available while the only
-              surfaces were the rail and the log: in the done list it buried
-              the chats you actually abandoned (104 against 28 on this
-              install), and dropped entirely it was unfindable.
-
-              A chat's work now lives in that chat's own work drawer, next to
-              the conversation that started it — running and finished
-              together, with the parent's badge counting what is still going.
-              See `groupChats` for the four answers and why this is the one
-              with somewhere real to put them. */}
-        </>
-      ) : null}
-    </div>
+      <SvgCaret open={open} />
+    </button>
   );
 }
 
@@ -2021,6 +2355,23 @@ interface TabRowProps {
    *  rest, in the order you drag it into. */
   onSetPinned: (pinned: boolean) => void;
   rowDnd?: DragItemProps | undefined;
+  /**
+   * A chat on ANOTHER muxpad (federation). The same row — chip, name, active
+   * treatment, hover — linking to the peer chat route, saying WHO and WHEN in
+   * the trailing rail, and offering nothing that writes: no menu, no rename,
+   * no icon picker, no drag. Read-only is said in the chat itself, where the
+   * composer would be, not here.
+   */
+  remote?: RemoteRow | undefined;
+}
+
+interface RemoteRow {
+  peerId: string;
+  /** "you", "alona", "shared". */
+  who: string;
+  /** Last active, short ("7m"); the peer's clock. */
+  when: string;
+  title: string;
 }
 
 /** A top-level chat and the chats spawned under it, in the server's order. */
@@ -2489,6 +2840,7 @@ function TabRow({
   onSetUnread,
   onSetIcon,
   onSetPinned,
+  remote,
 }: TabRowProps) {
   // Right-click context menu (desktop sidebar). Anchored at the cursor.
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
@@ -2702,8 +3054,8 @@ function TabRow({
       // moved into the work drawer, so every row here is a tile.
       shape="tile"
       className="navtree-tab-chip"
-      title="Change icon"
-      onClick={openPicker}
+      title={remote ? remote.title : 'Change icon'}
+      onClick={remote ? undefined : openPicker}
       onDoubleClick={swallowDoubleClick}
     />
   );
@@ -2934,7 +3286,7 @@ function TabRow({
     </div>
   );
 
-  if (sheet) {
+  if (sheet && !remote) {
     return (
       <>
         {/* The swipe shell wraps every row: pin, mark-unread and archive live
@@ -2996,7 +3348,7 @@ function TabRow({
       // and you are already here.
       data-working={tab.status === 'working' && !isActiveTab ? 'true' : undefined}
       data-pressing={pressing ? 'true' : undefined}
-      {...(!isEditing
+      {...(!isEditing && !remote
         ? {
             onContextMenu: (e: React.MouseEvent) => {
               e.preventDefault();
@@ -3013,7 +3365,25 @@ function TabRow({
             size itself. This cell is also the column a CHILD row's dot sits
             in, which is what gives the children one shared x. */}
       {chipCell}
-      {isEditing ? (
+      {remote ? (
+        <Link
+          to="/peer/$peerId/$tabId"
+          params={{ peerId: remote.peerId, tabId: tab.id }}
+          className="navtree-tab-link"
+          draggable={false}
+          title={remote.title}
+          onClick={(e) => {
+            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+            onNavigate?.();
+          }}
+        >
+          <span className="navtree-tab-titleline">
+            <span className="navtree-name-text" dir="auto">
+              {tab.name}
+            </span>
+          </span>
+        </Link>
+      ) : isEditing ? (
         renameInput
       ) : (
         <Link
@@ -3116,7 +3486,14 @@ function TabRow({
 
           Touch renders no buttons: the sheet's pin, mark-unread and close live
           under the row, behind a left swipe. */}
-      {!isEditing ? (
+      {remote ? (
+        <span className="navtree-tab-rail">
+          <span className="navtree-tab-who" data-who={remote.who}>
+            {remote.who}
+          </span>
+          <span className="navtree-tab-when">{remote.when}</span>
+        </span>
+      ) : !isEditing ? (
         <span className="navtree-tab-rail">
           {workspaceLabel ? (
             <span className="navtree-tab-ws" dir="auto" aria-hidden="true">
