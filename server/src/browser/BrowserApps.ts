@@ -53,6 +53,12 @@ export interface EnsureBrowserAppDeps {
   /** Where the host announces the first page actually visited. */
   apiUrl?: string;
   log?: (line: string) => void;
+  /**
+   * Does anything actually answer at this viewer URL? Injectable because the
+   * default reaches the network, and because a test needs to describe a row
+   * that LIES — enabled with nothing behind it.
+   */
+  reachable?: (viewerUrl: string) => Promise<boolean>;
 }
 
 export interface BrowserAppState {
@@ -141,6 +147,21 @@ export function listBrowserApps(db: Database.Database): BrowserAppState[] {
 }
 
 /**
+ * A HEAD at the viewer, with a short fuse. A refused connection answers in
+ * microseconds, which is the case that matters: a row claiming `running` with
+ * nothing behind it must cost a relaunch, not a timeout. Any response at all
+ * counts — a 404 from the viewer is still the viewer.
+ */
+async function viewerAnswers(viewerUrl: string): Promise<boolean> {
+  try {
+    await fetch(viewerUrl, { method: 'HEAD', signal: AbortSignal.timeout(1500) });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Makes sure exactly one owner exists for this profile, and optionally starts it.
  *
  * Idempotent on the slug. Calling it twice for one profile returns the same row
@@ -198,6 +219,34 @@ export async function ensureBrowserApp(
     if (deps.start !== false && !existing.enabled) {
       await deps.registry.start(existing.id);
       return { ...state, state: 'started' };
+    }
+
+    /**
+     * ── `enabled` IS A FLAG, NOT EVIDENCE ─────────────────────────────────
+     *
+     * It records that muxpad once started this row. It does not survive
+     * contact with reality: the host can be killed, crash, or — measured
+     * 2026-12-10 — be a five-day-old orphan from ANOTHER WORKTREE, supervised
+     * by a dead server instance, still holding the port and still answering
+     * its own health check. The row said `running`, so this function returned
+     * it untouched, the CDP route proxied to a viewer nobody was serving, and
+     * the caller got a 504 after thirty seconds with NOTHING in the log. The
+     * browser was dead for two hours and every moving part looked healthy.
+     *
+     * So an enabled row is CHECKED. If the viewer does not answer, the row is
+     * a lie and the cure is the one thing that was never tried: stop it, which
+     * clears the registry's belief, and start it again.
+     */
+    if (deps.start !== false && existing.enabled) {
+      const alive = await (deps.reachable ?? viewerAnswers)(state.viewerUrl);
+      if (!alive) {
+        log(
+          `[browser] '${slug}' claimed running, nothing answers at ${state.viewerUrl} — relaunching`,
+        );
+        await deps.registry.stop(existing.id);
+        await deps.registry.start(existing.id);
+        return { ...state, state: 'started' };
+      }
     }
     return state;
   }

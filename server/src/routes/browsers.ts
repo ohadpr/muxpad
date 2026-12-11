@@ -746,9 +746,18 @@ export function browsersRoutes(deps: {
         return false;
       }
     };
+    // What the deadline actually ran out ON. A 504 that says only "did not
+    // start" sent the reader to the ssh tunnel, the remote provider and the
+    // credential — all healthy — while the real answer was that Chrome never
+    // answered at all, because the row pointed at a port whose owner had been
+    // dead for five days. Two states, and they have different cures: Chrome
+    // silent means nothing launched; Chrome up and viewer silent means the
+    // guarded socket lost its race.
+    let sawChrome = false;
     for (;;) {
       try {
         const res = await fetch(upstream);
+        if (res.ok) sawChrome = true;
         if (res.ok && !(await viewerReady())) {
           // Chrome is up, the viewer is not. Drain this body before looping:
           // the url it carries is useless until both are listening.
@@ -767,7 +776,11 @@ export function browsersRoutes(deps: {
         // Not listening yet.
       }
       if (Date.now() > deadline) {
-        return c.json({ error: `browser for '${profile}' did not start` }, 504);
+        const why = sawChrome
+          ? `chrome answered but the viewer never did (${state.viewerUrl})`
+          : `nothing answered at ${upstream}`;
+        console.log(`[browser] '${profile}' did not come up in time — ${why}`);
+        return c.json({ error: `browser for '${profile}' did not start: ${why}` }, 504);
       }
       await new Promise((r) => setTimeout(r, 200));
     }

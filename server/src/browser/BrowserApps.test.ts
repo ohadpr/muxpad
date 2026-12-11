@@ -31,6 +31,11 @@ function deps(overrides: Partial<Parameters<typeof ensureBrowserApp>[1]> = {}) {
     registry,
     cwd: '/home/me',
     log: () => {},
+    // ALIVE BY DEFAULT, so every test that is not about liveness keeps saying
+    // what it said. Without this the default probe reaches a port nothing is
+    // listening on, every enabled row looks dead, and "asking twice" would
+    // relaunch instead of being idempotent.
+    reachable: async () => true,
     ...overrides,
   };
 }
@@ -192,5 +197,68 @@ describe('command drift', () => {
     registry.stop.mockClear();
     await ensureBrowserApp('shopping', deps());
     expect(registry.stop).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * ── A ROW THAT CLAIMS `running` WITH NOTHING BEHIND IT ──────────────────
+ *
+ * Measured 2026-12-10: a browser host orphaned five days earlier by a dead
+ * server instance in another worktree still held the port and still answered
+ * its own health check, so the row stayed enabled. `ensureBrowserApp`
+ * returned it as live, the CDP route proxied into the void, and the caller
+ * got a silent 504 thirty seconds later. The browser was dead for two hours
+ * while the tunnel, the provider and the credential all checked out.
+ */
+describe('an enabled row is checked, not believed', () => {
+  it('relaunches when the viewer does not answer', async () => {
+    const first = await ensureBrowserApp('ghost', deps());
+    expect(first.state).toBe('started');
+    const id = new AppStore(db).getBySlug('browser-ghost')?.id;
+    new AppStore(db).update(id as string, { enabled: true });
+    registry.start.mockClear();
+    registry.stop.mockClear();
+
+    const again = await ensureBrowserApp('ghost', deps({ reachable: async () => false }));
+
+    expect(again.state).toBe('started');
+    // STOP THEN START. Start alone leaves the registry believing it is up, and
+    // that belief is the thing that has to be cleared.
+    expect(registry.stop).toHaveBeenCalledOnce();
+    expect(registry.start).toHaveBeenCalledOnce();
+  });
+
+  it('leaves a healthy browser alone — no relaunch, no flap', async () => {
+    await ensureBrowserApp('healthy', deps());
+    const id = new AppStore(db).getBySlug('browser-healthy')?.id;
+    new AppStore(db).update(id as string, { enabled: true });
+    registry.start.mockClear();
+    registry.stop.mockClear();
+
+    const again = await ensureBrowserApp('healthy', deps({ reachable: async () => true }));
+
+    expect(again.state).toBe('running');
+    expect(registry.start).not.toHaveBeenCalled();
+    expect(registry.stop).not.toHaveBeenCalled();
+  });
+
+  it('does not probe at all when asked only to register', async () => {
+    // `start: false` registers a row without opening a browser. Probing there
+    // would be a network call to answer a question nobody asked.
+    await ensureBrowserApp('dormant', deps());
+    const id = new AppStore(db).getBySlug('browser-dormant')?.id;
+    new AppStore(db).update(id as string, { enabled: true });
+    let probed = false;
+    await ensureBrowserApp(
+      'dormant',
+      deps({
+        start: false,
+        reachable: async () => {
+          probed = true;
+          return false;
+        },
+      }),
+    );
+    expect(probed).toBe(false);
   });
 });
