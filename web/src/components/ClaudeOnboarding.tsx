@@ -2,10 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   type MyClaude,
   OPEN_CLAUDE_CONNECT_EVENT,
+  type OwnedAccount,
   cancelConnect,
   dismissPrompt,
   fetchMyClaude,
   markWelcomed,
+  openClaudeConnect,
   startConnect,
   submitCode,
 } from '../lib/claude-onboarding';
@@ -13,28 +15,36 @@ import { isTeamShell } from '../lib/team';
 import './ClaudeOnboarding.css';
 
 /**
- * TEAM ONBOARDING: the first-run welcome, the connect-your-subscription flow,
- * and the reminder when your subscription is not (or no longer) in the pool.
+ * TEAM ONBOARDING: the first-run welcome, the connect flow, and ONE kind of
+ * reminder.
+ *
+ * CONTRIBUTING IS OPTIONAL. The welcome suggests connecting a Claude
+ * subscription and says why it helps; Skip is a full-size button beside it.
+ * Somebody who skips has a working muxpad on whatever accounts the pool has,
+ * and is NEVER reminded — they have nothing broken. The only reminder is for
+ * a subscription a person DID connect whose login has since failed.
  *
  * Mounted once in AppLayout. A team server only; a personal install renders
  * nothing and makes no request.
  *
- * The flow, end to end: the server starts `claude auth login` against this
- * person's own profile directory and hands back Anthropic's sign-in link; the
- * person authorises with THEIR account in a new tab, Anthropic's page shows
- * them a code, they paste it here, and the server feeds it to the waiting CLI.
- * The code goes browser → server → CLI stdin, and nowhere else.
+ * The flow, end to end: the server starts `claude auth login` against a
+ * profile directory for this person; muxpad shows Anthropic's sign-in link;
+ * the person authorises with THEIR account in a new tab, Anthropic's page
+ * shows them a code, they paste it here, and the server feeds it to the
+ * waiting CLI. The code goes browser → server → CLI stdin, and nowhere else.
  */
+type Open = null | { step: 'welcome' } | { step: 'connect'; accountId?: string };
+
 export function ClaudeOnboarding() {
   const [state, setState] = useState<MyClaude | null>(null);
-  const [open, setOpen] = useState<null | 'welcome' | 'connect'>(null);
+  const [open, setOpen] = useState<Open>(null);
 
   const refresh = useCallback(() => {
     fetchMyClaude()
       .then((s) => {
         setState(s);
         // First sight: the welcome opens by itself, once.
-        if (s.enabled && s.onboarded === false) setOpen((o) => o ?? 'welcome');
+        if (s.enabled && s.onboarded === false) setOpen((o) => o ?? { step: 'welcome' });
       })
       .catch(() => {});
   }, []);
@@ -42,10 +52,13 @@ export function ClaudeOnboarding() {
   useEffect(() => {
     if (!isTeamShell()) return;
     refresh();
-    // A login can die while the page is open; ask again now and then. Cheap:
-    // one small GET, and only on a team server.
+    // A connected login can die while the page is open; ask again now and
+    // then. One small GET, and only on a team server.
     const t = window.setInterval(refresh, 5 * 60_000);
-    const onOpen = () => setOpen('connect');
+    const onOpen = (e: Event) => {
+      const accountId = (e as CustomEvent<{ accountId?: string }>).detail?.accountId;
+      setOpen(accountId ? { step: 'connect', accountId } : { step: 'connect' });
+    };
     window.addEventListener(OPEN_CLAUDE_CONNECT_EVENT, onOpen);
     return () => {
       window.clearInterval(t);
@@ -56,61 +69,51 @@ export function ClaudeOnboarding() {
   if (!state?.enabled) return null;
 
   const close = () => {
-    // Closing the welcome in any way counts as having seen it; it is not
-    // shown again, and the reminder (below) is what remains.
+    // Closing the welcome in any way counts as having seen it. It is not
+    // shown again, and nothing replaces it.
     if (state.onboarded === false) void markWelcomed().then(refresh, refresh);
     else refresh();
     setOpen(null);
   };
 
-  return (
-    <>
-      {open ? (
-        <OnboardingDialog
-          start={open}
-          state={state}
-          onClose={close}
-          onConnected={() => {
-            refresh();
-          }}
-        />
-      ) : state.prompt ? (
-        <ReconnectBanner
-          kind={state.prompt}
-          onOpen={() => setOpen('connect')}
-          onDismiss={() => void dismissPrompt().then(refresh, refresh)}
-        />
-      ) : null}
-    </>
-  );
+  const dead = (state.accounts ?? []).filter((a) => a.health.state === 'signed_out');
+  return open ? (
+    <OnboardingDialog open={open} state={state} onClose={close} onConnected={refresh} />
+  ) : state.prompt === 'signed_out' && dead.length ? (
+    <ReconnectBanner
+      accounts={dead}
+      onOpen={() => setOpen({ step: 'connect', accountId: (dead[0] as OwnedAccount).id })}
+      onDismiss={() => void dismissPrompt().then(refresh, refresh)}
+    />
+  ) : null;
 }
 
-/** The persistent, dismissible reminder. Only ever about YOUR account. */
+/** The one reminder there is: a subscription YOU connected was signed out. */
 function ReconnectBanner({
-  kind,
+  accounts,
   onOpen,
   onDismiss,
 }: {
-  kind: 'never_connected' | 'signed_out';
+  accounts: OwnedAccount[];
   onOpen: () => void;
   onDismiss: () => void;
 }) {
   const text =
-    kind === 'signed_out'
-      ? 'Your Claude subscription was signed out of the team pool.'
-      : 'Your Claude subscription isn’t in the team pool yet.';
+    accounts.length === 1
+      ? `Your Claude subscription “${accounts[0]?.label}” was signed out of the team pool.`
+      : `${accounts.length} of your Claude subscriptions were signed out of the team pool.`;
   return (
     // biome-ignore lint/a11y/useSemanticElements: a live region announcing account state; same call as UpdateBanner.
-    <div className="claude-banner" role="status" aria-live="polite" data-kind={kind}>
+    <div className="claude-banner" role="status" aria-live="polite" data-kind="signed_out">
       <span className="claude-banner-text">{text}</span>
       <button type="button" className="claude-banner-action" onClick={onOpen}>
-        {kind === 'signed_out' ? 'Reconnect' : 'Connect'}
+        Reconnect
       </button>
       <button
         type="button"
         className="claude-banner-dismiss"
         aria-label="Dismiss"
-        title="Hide this. Connect any time from your name at the foot of the sidebar."
+        title="Hide this. Reconnect any time from Settings → General → Claude subscriptions."
         onClick={onDismiss}
       >
         ×
@@ -120,18 +123,18 @@ function ReconnectBanner({
 }
 
 function OnboardingDialog({
-  start,
+  open,
   state,
   onClose,
   onConnected,
 }: {
-  start: 'welcome' | 'connect';
+  open: NonNullable<Open>;
   state: MyClaude;
   onClose: () => void;
   onConnected: () => void;
 }) {
   const ref = useRef<HTMLDialogElement | null>(null);
-  const [step, setStep] = useState<'welcome' | 'connect'>(start);
+  const [step, setStep] = useState<'welcome' | 'connect'>(open.step);
   useEffect(() => {
     const el = ref.current;
     el?.showModal();
@@ -150,7 +153,12 @@ function OnboardingDialog({
       {step === 'welcome' ? (
         <Welcome onNext={() => setStep('connect')} onSkip={onClose} />
       ) : (
-        <Connect state={state} onClose={onClose} onConnected={onConnected} />
+        <Connect
+          state={state}
+          accountId={open.step === 'connect' ? open.accountId : undefined}
+          onClose={onClose}
+          onConnected={onConnected}
+        />
       )}
     </dialog>
   );
@@ -169,24 +177,23 @@ function Welcome({ onNext, onSkip }: { onNext: () => void; onSkip: () => void })
         <strong>Your chats are visible to the team by default.</strong> Anyone here can read them,
         and only you (or an admin) can act in them. You can make any chat private from its menu.
       </p>
-      <h3>One thing to set up: your Claude subscription</h3>
+      <h3>Optional: add your Claude subscription</h3>
       <p>
-        The agents here run on Claude subscriptions that people on the team contribute. muxpad keeps
-        them in one pool and moves work to the next subscription when one hits its usage limit.
-        Connecting yours adds it to that pool. It takes about a minute: you sign in to your own
-        Claude account and paste back a code.
+        Agents here run on a shared pool of Claude subscriptions. Adding yours gives everyone’s
+        agents more capacity, and when one subscription hits its usage limit the pool moves new work
+        to the next. It takes about a minute: you sign in to your own Claude account and paste back
+        a code.
       </p>
       <p className="claude-onb-note">
-        If you skip, you can still use muxpad. Your agents run on the subscriptions others have
-        connected, and a reminder stays at the top until you connect yours (or hide it). You can
-        connect any time from your name at the foot of the sidebar → <em>Claude subscription</em>.
+        You don’t need to. muxpad works the same either way, on the subscriptions the team already
+        has. You can add one later in Settings → General → Claude subscriptions.
       </p>
-      <div className="claude-onb-actions">
+      <div className="claude-onb-actions claude-onb-choice">
         <button type="button" className="claude-onb-secondary" onClick={onSkip}>
-          Skip for now
+          Skip
         </button>
         <button type="button" className="claude-onb-primary" onClick={onNext}>
-          Connect my subscription
+          Add my subscription
         </button>
       </div>
     </div>
@@ -202,10 +209,13 @@ type Phase =
 
 function Connect({
   state,
+  accountId,
   onClose,
   onConnected,
 }: {
   state: MyClaude;
+  /** Reconnect this account. Absent: add another. */
+  accountId: string | undefined;
   onClose: () => void;
   onConnected: () => void;
 }) {
@@ -213,11 +223,12 @@ function Connect({
     state.pending ? { at: 'code', ...state.pending } : { at: 'idle' },
   );
   const [code, setCode] = useState('');
-  const health = state.account?.health;
+  const target = accountId ? state.accounts?.find((a) => a.id === accountId) : undefined;
+  const already = state.accounts?.length ?? 0;
 
   const begin = () => {
     setPhase({ at: 'starting' });
-    startConnect()
+    startConnect(accountId)
       .then((s) => setPhase({ at: 'code', id: s.id, url: s.url }))
       .catch((e: Error) => setPhase({ at: 'failed', error: e.message }));
   };
@@ -242,14 +253,17 @@ function Connect({
 
   return (
     <div className="claude-onb-body">
-      <h2 id="claude-onb-title">Connect your Claude subscription</h2>
-      {state.account && health ? (
-        <p className="claude-onb-status" data-state={health.state}>
-          {health.state === 'signed_out'
-            ? `Your subscription (“${state.account.label}”) was signed out — its login expired or was revoked. Sign in again to put it back in the pool.`
-            : health.state === 'disabled'
-              ? 'Your subscription is in the pool but an admin has switched it off.'
-              : `Your subscription (“${state.account.label}”) is connected. Signing in again replaces its login.`}
+      <h2 id="claude-onb-title">
+        {target
+          ? `Reconnect “${target.label}”`
+          : already
+            ? 'Add another Claude subscription'
+            : 'Add your Claude subscription'}
+      </h2>
+      {target?.health.state === 'signed_out' ? (
+        <p className="claude-onb-status" data-state="signed_out">
+          Its login expired or was revoked. Sign in again with the same Claude account to put it
+          back in the pool.
         </p>
       ) : null}
 
@@ -267,10 +281,15 @@ function Connect({
       {(phase.at === 'idle' && !state.blocked) || phase.at === 'starting' ? (
         <>
           <p>
-            You will sign in to <strong>your own</strong> Claude account (Pro or Max) on Anthropic’s
-            site. Anthropic then shows you a code; you paste it here. muxpad never sees your
-            password.
+            You will sign in to a Claude account (Pro or Max) on Anthropic’s site. Anthropic then
+            shows you a code; you paste it here. muxpad never sees your password.
           </p>
+          {!target && already ? (
+            <p className="claude-onb-note">
+              Use a different Claude account from the {already === 1 ? 'one' : `${already}`} you
+              already added — signing the same account in twice adds no capacity.
+            </p>
+          ) : null}
           <div className="claude-onb-actions">
             <button type="button" className="claude-onb-secondary" onClick={abandon}>
               Not now
@@ -299,7 +318,7 @@ function Connect({
               >
                 Open the Claude sign-in page
               </a>{' '}
-              and sign in with your own account.
+              and sign in.
             </li>
             <li>Approve access. Anthropic shows a code.</li>
             <li>
@@ -341,8 +360,8 @@ function Connect({
       {phase.at === 'done' ? (
         <>
           <p className="claude-onb-ok">
-            Connected. Your subscription is in the team pool as “{phase.label}”. If its login ever
-            stops working, you’ll see a note here asking you to reconnect.
+            Connected. It is in the team pool as “{phase.label}”. If its login ever stops working,
+            you’ll see a note asking you to reconnect it.
           </p>
           <div className="claude-onb-actions">
             <button type="button" className="claude-onb-primary" onClick={onClose}>
@@ -365,6 +384,72 @@ function Connect({
           </div>
         </>
       ) : null}
+    </div>
+  );
+}
+
+/**
+ * Settings → General → Claude subscriptions: where somebody who skipped finds
+ * it later, and where an owner with several subscriptions manages them. A
+ * team server only; says nothing on a personal install.
+ */
+export function ClaudeAccountsSection() {
+  const [state, setState] = useState<MyClaude | null>(null);
+  useEffect(() => {
+    if (!isTeamShell()) return;
+    let live = true;
+    const load = () =>
+      fetchMyClaude()
+        .then((s) => live && setState(s))
+        .catch(() => {});
+    void load();
+    // The dialog lives in ClaudeOnboarding; re-read when it might have changed.
+    const again = () => window.setTimeout(load, 1_000);
+    window.addEventListener('focus', again);
+    return () => {
+      live = false;
+      window.removeEventListener('focus', again);
+    };
+  }, []);
+  if (!state?.enabled) return null;
+  const accounts = state.accounts ?? [];
+  return (
+    <div className="settings-claude" aria-label="Claude subscriptions">
+      <h3>Claude subscriptions</h3>
+      <p className="settings-claude-note">
+        Optional. Subscriptions you add join the team’s pool: everyone’s agents get more capacity,
+        and work moves to the next subscription when one hits its usage limit.
+      </p>
+      {accounts.length ? (
+        <ul className="settings-claude-list">
+          {accounts.map((a) => (
+            <li key={a.id} data-state={a.health.state}>
+              <span>{a.label}</span>
+              <span className="settings-claude-state">
+                {a.health.state === 'ok'
+                  ? 'connected'
+                  : a.health.state === 'full'
+                    ? 'connected · at its usage limit for now'
+                    : a.health.state === 'signed_out'
+                      ? 'signed out'
+                      : 'switched off by an admin'}
+              </span>
+              {a.health.state === 'signed_out' ? (
+                <button type="button" onClick={() => openClaudeConnect(a.id)}>
+                  Reconnect
+                </button>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {state.blocked ? (
+        <p className="settings-claude-note">{state.blocked}</p>
+      ) : (
+        <button type="button" onClick={() => openClaudeConnect()}>
+          {accounts.length ? 'Add another subscription' : 'Add a subscription'}
+        </button>
+      )}
     </div>
   );
 }

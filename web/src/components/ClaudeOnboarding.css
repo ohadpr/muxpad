@@ -156,3 +156,41 @@ body:has(.update-banner) .claude-banner {
   font-size: 1.1rem;
   cursor: pointer;
 }
+
+/* Skip and Add are the same size: skipping is a real choice, not a footnote. */
+.claude-onb-choice > button {
+  flex: 1;
+  max-width: 220px;
+}
+
+/* Settings → General → Claude subscriptions */
+.settings-claude {
+  margin: 4px 0 16px;
+}
+.settings-claude h3 {
+  margin: 0 0 4px;
+  font-size: 0.9rem;
+}
+.settings-claude-note {
+  margin: 0 0 8px;
+  color: var(--fg-dim);
+  font-size: 0.82rem;
+}
+.settings-claude-list {
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+.settings-claude-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 0;
+  font-size: 0.85rem;
+}
+.settings-claude-state {
+  color: var(--fg-dim);
+}
+.settings-claude-list li[data-state="signed_out"] .settings-claude-state {
+  color: var(--status-blocked, var(--fg));
+}

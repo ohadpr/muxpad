@@ -6,7 +6,8 @@ import { req } from '../api';
  * Everything here is about the SIGNED-IN PERSON's own account. The server
  * never answers /api/me/claude with anybody else's.
  */
-export type PromptKind = 'never_connected' | 'signed_out';
+/** The only prompt: a subscription you connected was signed out. */
+export type PromptKind = 'signed_out';
 
 export type AccountHealth =
   | { state: 'ok' }
@@ -22,10 +23,18 @@ export interface QuotaUse {
   updatedAt: number;
 }
 
+export interface OwnedAccount {
+  id: string;
+  label: string;
+  health: AccountHealth;
+  usage: QuotaUse[];
+}
+
 export interface MyClaude {
   enabled: boolean;
   onboarded?: boolean;
-  account?: { id: string; label: string; health: AccountHealth; usage: QuotaUse[] } | null;
+  /** Every subscription this person contributed: none, one or several. */
+  accounts?: OwnedAccount[];
   needs?: PromptKind | null;
   prompt?: PromptKind | null;
   pending?: { id: string; url: string } | null;
@@ -57,16 +66,19 @@ const json = (body: unknown): RequestInit => ({
 export const fetchMyClaude = () => req<MyClaude>('/api/me/claude');
 export const markWelcomed = () => req('/api/me/claude/welcome', json({}));
 export const dismissPrompt = () => req('/api/me/claude/dismiss', json({}));
-export const startConnect = () =>
-  req<{ id: string; url: string }>('/api/me/claude/connect', json({}));
+/** `accountId`: reconnect that account of yours. Absent: add another. */
+export const startConnect = (accountId?: string) =>
+  req<{ id: string; url: string }>('/api/me/claude/connect', json(accountId ? { accountId } : {}));
 export const submitCode = (id: string, code: string) =>
   req<ConnectResult>(`/api/me/claude/connect/${encodeURIComponent(id)}/code`, json({ code }));
 export const cancelConnect = () => req('/api/me/claude/connect', { method: 'DELETE' });
 
 /** "Claude subscription" in the identity menu opens the connect flow. */
 export const OPEN_CLAUDE_CONNECT_EVENT = 'muxpad:open-claude-connect';
-export function openClaudeConnect(): void {
-  window.dispatchEvent(new CustomEvent(OPEN_CLAUDE_CONNECT_EVENT));
+export function openClaudeConnect(accountId?: string): void {
+  window.dispatchEvent(
+    new CustomEvent(OPEN_CLAUDE_CONNECT_EVENT, { detail: accountId ? { accountId } : {} }),
+  );
 }
 
 /** Window names, as a person reads them. */

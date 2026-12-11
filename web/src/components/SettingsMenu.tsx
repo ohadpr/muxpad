@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { api } from '../api';
 import { OPEN_SETTINGS_EVENT, isTeamShell } from '../lib/team';
 import { AccountSection } from './AccountSection';
+import { ClaudeAccountsSection } from './ClaudeOnboarding';
 import { TeamSection, useIsTeamAdmin } from './TeamSection';
 
 import { type PushState, disablePush, enablePush, getPushState, sendTestPush } from '../lib/push';
@@ -181,6 +182,7 @@ export function SettingsMenu() {
                 </section>
                 <section hidden={section !== 'general'} aria-label="General settings">
                   <AccountSection />
+                  <ClaudeAccountsSection />
                   <ThemePicker chosen={themeInForce(settings)} />
                 </section>
                 {teamAdmin && (

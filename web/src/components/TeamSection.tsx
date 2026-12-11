@@ -221,7 +221,7 @@ interface PoolView {
     health: AccountHealth;
     usage: QuotaUse[];
   }[];
-  people: { id: string; name: string | null; email: string; account: string | null }[];
+  people: { id: string; name: string | null; email: string; accounts: string[] }[];
   conversion?: ConversionPlan;
 }
 
@@ -256,7 +256,7 @@ function ClaudePool() {
     load();
   }, [load]);
   if (!pool) return null;
-  const missing = pool.people.filter((p) => !p.account);
+  const missing = pool.people.filter((p) => !p.accounts?.length);
   const plan = pool.conversion;
   // EXPLICIT, AND ONLY AFTER READING. The repair rewrites links in profiles
   // somebody set up by hand; the consequences are listed and confirmed first.
@@ -345,7 +345,7 @@ function ClaudePool() {
       </table>
       {missing.length ? (
         <p className="settings-team-note">
-          Not connected yet: {missing.map((p) => p.name || p.email).join(', ')}
+          No subscription added (optional): {missing.map((p) => p.name || p.email).join(', ')}
         </p>
       ) : null}
     </>
