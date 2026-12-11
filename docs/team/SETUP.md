@@ -18,6 +18,14 @@ all of them go in `~muxpad/.config/muxpad/env` on the VM (see `LINUX.md`), then
 | 8. Cost caps | an admin | `MUXPAD_COST_CAP_*` |
 | 9. The agent CLIs | VM admin | a chat that can actually start |
 
+**Check it from Settings → Installation** (admins only). Every step that ends in
+a value can be checked there against the real thing: the publish domain (DNS,
+certificate, whether muxpad's public server answers, same bytes as here), the
+remote browser provider (and whether it hands back a real Chrome), msgvault's
+declaration and draft settings, and the env vars above as the server read them
+(secrets show only "set"). Env vars are shown, not edited: they are read at
+startup, and changing them is still the edit-and-restart above.
+
 ---
 
 ## 0b. The agent CLIs are not optional, and nothing warns you
