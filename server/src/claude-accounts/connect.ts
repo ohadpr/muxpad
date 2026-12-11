@@ -164,6 +164,23 @@ const EXCHANGE_WAIT_MS = 90_000;
 
 const exitOf = (s: Session) => s.exited;
 
+/** SIGN-INS DO NOT OUTLIVE THE SERVER. With stdin a pipe, the CLI does not
+ *  give up when its stdin closes (it only does that on a tty), so a server
+ *  that exits mid-sign-in would leave it waiting, listener open, for ever.
+ *  A synchronous 'exit' hook covers every exit Node gets to run; a SIGKILL
+ *  of the server is not covered. */
+const live = new Set<ChildProcessWithoutNullStreams>();
+let hooked = false;
+function reapOnExit(child: ChildProcessWithoutNullStreams): void {
+  live.add(child);
+  child.once('exit', () => live.delete(child));
+  if (hooked) return;
+  hooked = true;
+  process.once('exit', () => {
+    for (const c of live) c.kill('SIGTERM');
+  });
+}
+
 export class ClaudeConnector {
   private readonly sessions = new Map<string, Session>();
   constructor(
@@ -190,6 +207,7 @@ export class ClaudeConnector {
   private end(s: Session): void {
     clearTimeout(s.timer);
     this.sessions.delete(s.id);
+    live.delete(s.child);
     if (!s.exited) s.child.kill('SIGTERM');
   }
 
@@ -249,6 +267,7 @@ export class ClaudeConnector {
       poke();
     });
     this.sessions.set(id, s);
+    reapOnExit(child);
     const url = await this.until(
       s,
       () => authUrlFrom(s.stdout) ?? (s.exited ? false : null),
@@ -318,12 +337,27 @@ export class ClaudeConnector {
         error: lastComplaint(s.stderr) || 'Claude Code could not complete the sign-in.',
         retry: false,
       };
-    const account = enrollOwnedAccount(this.dir, {
-      id: s.accountId,
-      configDir: s.configDir,
-      owner: s.owner.id,
-      label: s.owner.name?.trim() || s.owner.email.split('@')[0] || s.owner.email,
-    });
+    let account: Account;
+    try {
+      account = enrollOwnedAccount(this.dir, {
+        id: s.accountId,
+        configDir: s.configDir,
+        owner: s.owner.id,
+        label: s.owner.name?.trim() || s.owner.email.split('@')[0] || s.owner.email,
+      });
+    } catch (error) {
+      // SIGNED IN, BUT NOT ENROLLED — say exactly that. The usual cause is a
+      // pool that is already broken (another account's profile missing its
+      // shared history), which only an admin can fix; a retry by the person
+      // would sign in again and fail the same way.
+      const why = error instanceof Error ? error.message : String(error);
+      console.error(`[claude-accounts] ${s.owner.email} signed in but was not enrolled: ${why}`);
+      return {
+        ok: false,
+        error: `You signed in, but muxpad could not add the account to the pool (${why}). Ask an admin.`,
+        retry: false,
+      };
+    }
     // A FRESH LOGIN IS A HEALTHY ACCOUNT. Clear any signed-out mark now,
     // rather than waiting for the next turn on this account to prove it —
     // the person was just told it worked, and their prompt should go away.

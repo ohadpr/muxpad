@@ -232,6 +232,30 @@ describe('connecting a subscription with no terminal', () => {
     expect(existsSync(join(taken, 'fake-env.json'))).toBe(false);
   });
 
+  it('signed in but the pool refuses it: said plainly, nothing enrolled', async () => {
+    // Another (unowned) account whose profile has no shared history: the pool
+    // is already broken, and assertSharedHistory refuses any write to it.
+    const stray = join(root, 'stray');
+    mkdirSync(join(stray, 'projects'), { recursive: true });
+    writeFileSync(
+      join(root, 'claude-accounts.json'),
+      JSON.stringify({
+        version: 1,
+        preferred: 'primary',
+        accounts: [
+          { id: 'primary', label: 'Primary', configDir: join(root, 'primary'), priority: 0 },
+          { id: 'stray', label: 'Stray', configDir: stray, priority: 1 },
+        ],
+      }),
+    );
+    const c = connector();
+    const s = await c.start(alice);
+    const r = await c.submit(s.id, alice.id, GOOD);
+    expect(r).toMatchObject({ ok: false, retry: false });
+    expect(r.ok === false && r.error).toMatch(/^You signed in, but muxpad could not add/);
+    expect(readAccountConfig(root)?.accounts.map((a) => a.id)).toEqual(['primary', 'stray']);
+  });
+
   it('an accounts file written before owners existed still reads', () => {
     writeFileSync(
       join(root, 'claude-accounts.json'),

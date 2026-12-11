@@ -126,6 +126,10 @@
   font-family: var(--chrome-font);
   font-size: 0.8125rem;
 }
+/* Both pills at once would sit on top of each other; ours steps down. */
+body:has(.update-banner) .claude-banner {
+  top: calc(env(safe-area-inset-top) + var(--chrome-h) + 56px);
+}
 .claude-banner[data-kind="signed_out"] {
   border-color: var(--status-blocked, var(--accent));
 }
