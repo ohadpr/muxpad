@@ -398,7 +398,9 @@ describe('the sections are named for what is in them', () => {
       await open();
       expect(navLabels().slice(0, 2)).toEqual(['Account', 'Theme']);
       expect(navLabels()).not.toContain('General');
-      expect(document.querySelector<HTMLElement>('section[aria-label="Account"]')?.hidden).toBe(false);
+      expect(document.querySelector<HTMLElement>('section[aria-label="Account"]')?.hidden).toBe(
+        false,
+      );
     } finally {
       delete document.documentElement.dataset.team;
     }
