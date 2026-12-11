@@ -3317,9 +3317,13 @@ export const ChatPane = memo(function ChatPane({
 
   const answerQuestion = (qid: string, answers: Array<{ question: string; answers: string[] }>) => {
     wsRef.current?.send(JSON.stringify({ t: 'answer', qid, answers }));
-    // Optimistic dismiss; the server's question-done broadcast confirms it
-    // (and clears it on every other device's view too).
-    setQuestion((q) => (q?.qid === qid ? null : q));
+    // NOT optimistic — the same rule as dismiss (lib/question-sending). This
+    // used to drop the card on click, so an answer lost to a socket blip, or
+    // one that followed an unconfirmed dismiss to a runner that ignored it,
+    // left the worker blocked with no card to retry from until a reload. The
+    // card goes on the server's question-done, which also clears it on every
+    // other device.
+    setQSend((s) => markSending(s, cardKey(qid), 'answer', Date.now()));
   };
   /**
    * Close a question WITHOUT answering. The agent is told, explicitly, that

@@ -183,10 +183,41 @@ describe('dismissing a question', () => {
       tool_name: 'Bash',
       tool_input: { command: 'git push' },
       tool_use_id: 'toolu_gate',
-    }) as Promise<{ hookSpecificOutput?: { permissionDecision?: string } }>;
+    }) as Promise<{
+      hookSpecificOutput?: { permissionDecision?: string; permissionDecisionReason?: string };
+    }>;
     await fx.tick();
     fx.backend.dismiss?.(fx.qid());
-    expect((await pending).hookSpecificOutput?.permissionDecision).toBe('deny');
+    const d = await pending;
+    expect(d.hookSpecificOutput?.permissionDecision).toBe('deny');
+    // …and SAYS it was a dismissal, not a refusal: the two used to share
+    // "The user declined this action."
+    const why = d.hookSpecificOutput?.permissionDecisionReason ?? '';
+    expect(why.startsWith(ASK_DISMISSED_TAG)).toBe(true);
+    expect(why).not.toMatch(/declined/i);
+    await fx.stop();
+  });
+
+  it('a gate question withdrawn by Stop says WITHDRAWN — not declined, not dismissed', async () => {
+    const fx = boot(true);
+    fx.session.push(sdk.text('working'));
+    await fx.session.settle();
+    await fx.tick();
+    const pending = fakeHook('PreToolUse')({
+      hook_event_name: 'PreToolUse',
+      tool_name: 'Bash',
+      tool_input: { command: 'git push' },
+      tool_use_id: 'toolu_gate',
+    }) as Promise<{
+      hookSpecificOutput?: { permissionDecision?: string; permissionDecisionReason?: string };
+    }>;
+    await fx.tick();
+    fx.backend.stop();
+    const d = await pending;
+    expect(d.hookSpecificOutput?.permissionDecision).toBe('deny');
+    const why = d.hookSpecificOutput?.permissionDecisionReason ?? '';
+    expect(why.startsWith(ASK_WITHDRAWN_TAG)).toBe(true);
+    expect(why).not.toMatch(/declined|dismissed/i);
     await fx.stop();
   });
 });

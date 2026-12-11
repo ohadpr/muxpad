@@ -47,15 +47,24 @@ async function boot() {
   const root = chat('root chat');
   const mid = chat('mid coordinator', root.tabId);
   const deep = chat('schema worker', mid.tabId);
+  const other = chat('another root');
   const http = createServer();
-  attachWsServer({ http, db, ptyd: ptyd.client, cache: new PtydCache(), events: new EventBus() });
+  const events = new EventBus();
+  attachWsServer({ http, db, ptyd: ptyd.client, cache: new PtydCache(), events });
   await new Promise<void>((r) => http.listen(0, r));
   const port = (http.address() as AddressInfo).port;
   cleanup = async () => {
     await ptyd.cleanup();
     await new Promise<void>((r) => http.close(() => r()));
   };
-  return { port, root, mid, deep };
+  /** What tab-retire.ts / routes/tabs.ts announce after changing the tree. */
+  const treeChanged = (tabId: string, removed = false) =>
+    events.emit(
+      (removed
+        ? { type: 'tab.removed', id: tabId }
+        : { type: 'tab.updated', tab: tabs.getById(tabId) }) as never,
+    );
+  return { port, root, mid, deep, other, tabs, treeChanged };
 }
 
 type Frame = Record<string, unknown>;
@@ -236,5 +245,83 @@ describe('a sub-chat question over the wire', () => {
     expect(rootChat.frames.some((f) => f.t === 'worker-question')).toBe(false);
     expect(midChat.frames.some((f) => f.t === 'worker-question')).toBe(false);
     for (const s of [runner, rootChat, midChat]) s.sock.close();
+  });
+});
+
+describe('an open question when the tree changes under it', () => {
+  const answers = [{ question: 'Which database?', answers: ['Postgres'] }];
+
+  it('root RETIRES while open → card moves to the next live ancestor, which can answer', async () => {
+    const { port, root, mid, deep, tabs, treeChanged } = await boot();
+    const rootChat = await openSock(`ws://127.0.0.1:${port}/ws/chat/${root.paneId}`);
+    const midChat = await openSock(`ws://127.0.0.1:${port}/ws/chat/${mid.paneId}`);
+    await settle();
+    const runner = await askingWorker(port, deep.paneId);
+    await rootChat.next((f) => f.t === 'worker-question');
+
+    tabs.retire(root.tabId, 'archived');
+    treeChanged(root.tabId);
+    await rootChat.next((f) => f.t === 'worker-question-done');
+    await midChat.next((f) => f.t === 'worker-question' && f.qid === 'q1');
+
+    rootChat.send({ t: 'dismiss', qid: 'q1', pane: deep.paneId });
+    await settle();
+    expect(runner.frames.some((f) => f.t === 'dismiss')).toBe(false);
+    midChat.send({ t: 'answer', qid: 'q1', pane: deep.paneId, answers });
+    expect(await runner.next((f) => f.t === 'answer')).toEqual({ t: 'answer', qid: 'q1', answers });
+    for (const s of [runner, rootChat, midChat]) s.sock.close();
+  });
+
+  it('root is DELETED while open → card moves', async () => {
+    const { port, root, mid, deep, tabs, treeChanged } = await boot();
+    const midChat = await openSock(`ws://127.0.0.1:${port}/ws/chat/${mid.paneId}`);
+    await settle();
+    const runner = await askingWorker(port, deep.paneId);
+    tabs.delete(root.tabId);
+    treeChanged(root.tabId, true);
+    await midChat.next((f) => f.t === 'worker-question' && f.qid === 'q1');
+    for (const s of [runner, midChat]) s.sock.close();
+  });
+
+  it('worker REPARENTED → the new root gets card and control, the old loses both', async () => {
+    const { port, root, other, deep, tabs, treeChanged } = await boot();
+    const rootChat = await openSock(`ws://127.0.0.1:${port}/ws/chat/${root.paneId}`);
+    const otherChat = await openSock(`ws://127.0.0.1:${port}/ws/chat/${other.paneId}`);
+    await settle();
+    const runner = await askingWorker(port, deep.paneId);
+    await rootChat.next((f) => f.t === 'worker-question');
+
+    tabs.setSpawnedBy(deep.tabId, other.tabId);
+    treeChanged(deep.tabId);
+    await rootChat.next((f) => f.t === 'worker-question-done');
+    await otherChat.next((f) => f.t === 'worker-question' && f.qid === 'q1');
+
+    rootChat.send({ t: 'answer', qid: 'q1', pane: deep.paneId, answers });
+    await settle();
+    expect(runner.frames.some((f) => f.t === 'answer')).toBe(false);
+    otherChat.send({ t: 'answer', qid: 'q1', pane: deep.paneId, answers });
+    expect(await runner.next((f) => f.t === 'answer')).toEqual({ t: 'answer', qid: 'q1', answers });
+    for (const s of [runner, rootChat, otherChat]) s.sock.close();
+  });
+
+  it('a REPLACED runner takes its cards with it — root and own chat both', async () => {
+    const { port, root, deep } = await boot();
+    const rootChat = await openSock(`ws://127.0.0.1:${port}/ws/chat/${root.paneId}`);
+    const deepChat = await openSock(`ws://127.0.0.1:${port}/ws/chat/${deep.paneId}`);
+    await settle();
+    const first = await askingWorker(port, deep.paneId);
+    await rootChat.next((f) => f.t === 'worker-question');
+    await deepChat.next((f) => f.t === 'question');
+
+    // A successor connects BEFORE the first one has closed, holding no call.
+    const second = await openSock(`ws://127.0.0.1:${port}/ws/agent-runner/${deep.paneId}`);
+    second.send({ t: 'hello', sid: SID, cwd: '/tmp', pid: 2, turnActive: false });
+    await rootChat.next((f) => f.t === 'worker-question-done' && f.qid === 'q1');
+    await deepChat.next((f) => f.t === 'question-done' && f.qid === 'q1');
+    // …and the root can no longer send clicks into a call nobody holds.
+    rootChat.send({ t: 'dismiss', qid: 'q1', pane: deep.paneId });
+    await settle();
+    expect(second.frames.some((f) => f.t === 'dismiss')).toBe(false);
+    for (const s of [first, second, rootChat, deepChat]) s.sock.close();
   });
 });

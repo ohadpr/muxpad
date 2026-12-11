@@ -54,6 +54,7 @@ import { agentPaneHasMessages } from './chat/has-messages.js';
 import {
   QuestionRoutes,
   presentRouted,
+  reconcileRoutes,
   resolveQuestionAction,
   storeLookup,
   workerQuestionDoneFrame,
@@ -1069,6 +1070,29 @@ export function attachWsServer(deps: {
   // `isMachineMessage` owns the list so the next injected type cannot miss it.
   const isHumanMessage = (text: string) => !isMachineMessage(text);
   const agentRunners = new Map<string, AgentRunnerConn>();
+  /**
+   * The tree changed — a chat retired, was deleted, or moved under another.
+   * Every open question is routed again (chat/question-route.ts
+   * `reconcileRoutes`): a card shown in a chat that just left the live view,
+   * or that is no longer this worker's root, moves to the one that is.
+   */
+  const reconcileQuestionRoutes = () => {
+    const open: Array<{ asker: string; qid: string; questions: AgentQuestion[] }> = [];
+    for (const [asker, c] of agentRunners) {
+      const front = frontQuestion(c);
+      if (front) open.push({ asker, qid: front.qid, questions: front.questions });
+    }
+    if (open.length === 0 && questionRoutes.all().length === 0) return;
+    reconcileRoutes(open, {
+      lookup: routeLookup,
+      routes: questionRoutes,
+      describe: describeAsker,
+      send: bcastToPane,
+    });
+  };
+  deps.events.subscribe((e) => {
+    if (e.type === 'tab.updated' || e.type === 'tab.removed') reconcileQuestionRoutes();
+  });
   /**
    * TURN ENDS WAITING TO SEE WHETHER THE RUNNER COMES BACK.
    *
@@ -2350,6 +2374,16 @@ export function attachWsServer(deps: {
           // socket that (re)connects while the NEW runner is mid-turn renders
           // the corpse's partial text as the live stream.
           streamBufs.delete(paneId);
+          // ITS QUESTIONS DIE WITH IT. The displaced conn's teardown is a
+          // no-op by design (it is no longer the registered runner), so its
+          // open cards — here AND routed up to a root chat — were left on
+          // screen, answerable, with clicks going to a successor that holds
+          // no such call. A reload filtered them out, which hid the bug from
+          // anyone who looked twice. Withdraw them now; whatever the new
+          // runner is genuinely still waiting on, its onConnected re-emits.
+          for (const qid of prev.pendingQuestions.keys())
+            bcastToPane(paneId, { t: 'question-done', qid });
+          withdrawRouted(paneId);
           const stale = prev.ws;
           try {
             stale.close(CLOSE_RUNNER_DISPLACED, 'replaced by a newer runner for this pane');

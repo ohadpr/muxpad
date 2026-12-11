@@ -49,7 +49,7 @@ import type { AgentMode, AgentQuestion, NotifyStatus, RunnerFrame } from '../pro
 import { ReplyBlockTracker, replyToolUseId } from '../reply-stream.js';
 import {
   classifyAction,
-  denialNote,
+  gateDenyReason,
   gateEnabled,
   gateQuestion,
   isApproval,
@@ -1675,22 +1675,21 @@ export function createClaudeBackend(host: RunnerHost, opts: BackendOptions): Age
                     log(
                       `${bold('⛔ gate')} ${action.verb} — ${dim(action.detail)} ${dim('(waiting for you; this will not time out)')}`,
                     );
-                    const answers = await Promise.race([
-                      // Only an ANSWER can approve. Dismissed and withdrawn
-                      // both read as null here, which denies — closing the
-                      // card is not consent.
-                      askUser([gateQuestion(action)]).then((o) =>
-                        o.kind === 'answered' ? o.answers : null,
-                      ),
+                    const outcome: AskOutcome = await Promise.race([
+                      askUser([gateQuestion(action)]),
                       // If the SDK ever DOES abort a hook, it has stopped
                       // waiting for our decision — so there is no decision left
                       // to make except the safe one.
-                      new Promise<null>((resolve) => {
-                        if (signal.aborted) resolve(null);
-                        else signal.addEventListener('abort', () => resolve(null), { once: true });
+                      new Promise<AskOutcome>((resolve) => {
+                        const gone = () => resolve({ kind: 'withdrawn', reason: 'interrupted' });
+                        if (signal.aborted) gone();
+                        else signal.addEventListener('abort', gone, { once: true });
                       }),
                     ]);
-                    if (isApproval(answers)) {
+                    // Only an ANSWER can approve. Dismissed and withdrawn both
+                    // deny — closing the card is not consent — but each says
+                    // which it was (gateDenyReason).
+                    if (outcome.kind === 'answered' && isApproval(outcome.answers)) {
                       log(dim(`gate: approved — ${action.detail}`));
                       return {
                         hookSpecificOutput: {
@@ -1700,18 +1699,12 @@ export function createClaudeBackend(host: RunnerHost, opts: BackendOptions): Age
                         },
                       };
                     }
-                    // The user's own words, when they typed instead of tapping
-                    // ("not to main — use a branch"), reach the model as the
-                    // reason. A correction is worth more than a refusal.
-                    const note = denialNote(answers);
-                    log(dim(`gate: declined — ${action.detail}${note ? ` (${note})` : ''}`));
+                    log(dim(`gate: denied (${outcome.kind}) — ${action.detail}`));
                     return {
                       hookSpecificOutput: {
                         hookEventName: 'PreToolUse' as const,
                         permissionDecision: 'deny' as const,
-                        permissionDecisionReason: note
-                          ? `The user declined this and said: ${note}. Do not retry it as-is; follow what they said, or tell them what you need.`
-                          : 'The user declined this action. Do not retry it. Tell them it was declined and what you would do instead.',
+                        permissionDecisionReason: gateDenyReason(outcome),
                       },
                     };
                   },

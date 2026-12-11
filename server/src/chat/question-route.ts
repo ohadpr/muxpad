@@ -123,6 +123,14 @@ export class QuestionRoutes {
     return m ? [...m].map(([qid, dest]) => ({ qid, dest })) : [];
   }
 
+  /** Every route, as a snapshot (safe to release while iterating). */
+  all(): Array<{ asker: string; qid: string; dest: string }> {
+    const out: Array<{ asker: string; qid: string; dest: string }> = [];
+    for (const [asker, m] of this.byAsker)
+      for (const [qid, dest] of m) out.push({ asker, qid, dest });
+    return out;
+  }
+
   /** Every open routed question showing in `dest`, for a (re)connecting client. */
   shownAt(dest: string): Array<{ asker: string; qid: string }> {
     const out: Array<{ asker: string; qid: string }> = [];
@@ -224,4 +232,60 @@ export function workerQuestionDoneFrame(
   qid: string,
 ): { t: 'worker-question-done'; qid: string; paneId: string } {
   return { t: 'worker-question-done', qid, paneId: asker };
+}
+
+/**
+ * RE-DECIDE WHERE EVERY OPEN QUESTION BELONGS, and move the ones that moved.
+ *
+ * `presentRouted` decides once, when a question reaches the front of its
+ * queue. The tree does not hold still while a worker waits:
+ *
+ *   · the ROOT IT WAS SHOWN IN RETIRES OR IS DELETED — its card leaves the
+ *     live view with it, and a worker waiting on a card nobody can see is
+ *     the failure this module exists to prevent;
+ *   · the worker is REPARENTED — the chat it now belongs to has no card and
+ *     cannot answer, while the one it left still can;
+ *   · a top-level chat is adopted under another (it becomes a sub-chat), or a
+ *     sub-chat's parents all retire (it becomes a top-level row itself).
+ *
+ * So whenever the tree changes, every open front question is routed again
+ * with the same rule, and a changed destination is a MOVE: withdrawn from the
+ * old chat (which also revokes its right to answer — authorisation reads the
+ * route) and presented in the new one. Routes whose question is no longer
+ * open are withdrawn too. Idempotent: an unchanged tree sends nothing.
+ */
+export function reconcileRoutes(
+  open: Iterable<{ asker: string; qid: string; questions: AgentQuestion[] }>,
+  deps: {
+    lookup: RouteLookup;
+    routes: QuestionRoutes;
+    describe: (paneId: string) => QuestionAsker | null;
+    send: (
+      destPaneId: string,
+      frame: ReturnType<typeof workerQuestionFrame> | ReturnType<typeof workerQuestionDoneFrame>,
+    ) => void;
+  },
+): void {
+  const live = new Set<string>();
+  for (const { asker, qid, questions } of open) {
+    live.add(`${asker}\u0000${qid}`);
+    const want = questionDestination(asker, deps.lookup);
+    const from = want ? deps.describe(asker) : null;
+    const target = want && from ? want : null;
+    const cur = deps.routes.destOf(asker, qid) ?? null;
+    if (cur === target) continue;
+    if (cur) {
+      deps.routes.release(asker, qid);
+      deps.send(cur, workerQuestionDoneFrame(asker, qid));
+    }
+    if (target && from) {
+      deps.routes.route(asker, qid, target);
+      deps.send(target, workerQuestionFrame(qid, questions, from));
+    }
+  }
+  for (const { asker, qid, dest } of deps.routes.all()) {
+    if (live.has(`${asker}\u0000${qid}`)) continue;
+    deps.routes.release(asker, qid);
+    deps.send(dest, workerQuestionDoneFrame(asker, qid));
+  }
 }

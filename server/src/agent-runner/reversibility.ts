@@ -68,6 +68,9 @@
  * muxpad's panes have always been full-privilege shells. What is lost is the
  * accident case for TYPED chat, where the composer already covers it.
  */
+
+import { ASK_DISMISSED_TAG, ASK_WITHDRAWN_TAG, type AskOutcome } from './ask-outcome.js';
+
 export function gateEnabled(
   mode: string,
   env: Record<string, string | undefined> = process.env,
@@ -549,4 +552,26 @@ export function denialNote(
   const first = picked[0];
   if (!first || first === GATE_YES || first === GATE_NO) return null;
   return first.slice(0, 300);
+}
+
+/**
+ * WHY A GATED ACTION WAS DENIED, in words that say WHICH kind of no.
+ *
+ * Every non-approval denies — closing the card is not consent, and neither is
+ * a Stop — but they are different facts and the model was told the same thing
+ * for all three ("The user declined this action"). A dismissal is the user
+ * choosing not to decide; a withdrawal is nobody deciding at all (the turn was
+ * stopped, or the SDK gave up on the hook). Only a real refusal is "declined".
+ */
+export function gateDenyReason(outcome: AskOutcome): string {
+  if (outcome.kind === 'dismissed') {
+    return `${ASK_DISMISSED_TAG} The user dismissed this approval without choosing — that is not consent. Do not run it. Say plainly that it is waiting on their approval, or do something that does not need it.`;
+  }
+  if (outcome.kind === 'withdrawn') {
+    return `${ASK_WITHDRAWN_TAG} The approval request was cancelled before the user decided (${outcome.reason === 'interrupted' ? 'the turn was stopped' : 'the agent is shutting down'}). Nobody approved it; do not run it.`;
+  }
+  const note = denialNote(outcome.answers);
+  return note
+    ? `The user declined this and said: ${note}. Do not retry it as-is; follow what they said, or tell them what you need.`
+    : 'The user declined this action. Do not retry it. Tell them it was declined and what you would do instead.';
 }

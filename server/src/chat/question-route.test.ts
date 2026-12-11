@@ -31,6 +31,7 @@ import {
   QuestionRoutes,
   presentRouted,
   questionDestination,
+  reconcileRoutes,
   resolveQuestionAction,
   storeLookup,
   workerQuestionDoneFrame,
@@ -313,5 +314,133 @@ describe('a worker two levels deep asks; the root answers', () => {
     const result = await call;
     expect(result.content[0]?.text.startsWith(ASK_DISMISSED_TAG)).toBe(true);
     await worker.stop();
+  });
+});
+
+describe('an OPEN question follows the tree when it changes', () => {
+  // The decision used to be made once, when the question was presented. These
+  // cases all change the tree AFTER that — the order the earlier retire test
+  // never covered.
+  const QS = [
+    {
+      question: 'Which database?',
+      header: 'DB',
+      multiSelect: false,
+      options: [{ label: 'Postgres' }, { label: 'SQLite' }],
+    },
+  ];
+  function rig() {
+    const routes = new QuestionRoutes();
+    const sent: Array<{ dest: string; t: unknown }> = [];
+    const deps = {
+      lookup: lookup(),
+      routes,
+      describe: (p: string) => {
+        const tab = tabs.getById(panes.getById(p)?.tab_id ?? '');
+        return tab ? { paneId: p, tabId: tab.id, name: tab.name } : null;
+      },
+      send: (dest: string, f: { t: unknown }) => void sent.push({ dest, t: f.t }),
+    };
+    const present = (asker: string) => presentRouted(asker, 'q1', QS, deps);
+    const reconcile = (asker: string) =>
+      reconcileRoutes([{ asker, qid: 'q1', questions: QS }], deps);
+    const canAnswer = (chatPane: string, asker: string) =>
+      resolveQuestionAction(chatPane, { t: 'dismiss', qid: 'q1', pane: asker }, routes) !== null;
+    return { routes, sent, present, reconcile, canAnswer };
+  }
+
+  it('root RETIRES while the question is open → it moves to the next live ancestor', () => {
+    const root = chat('root');
+    const mid = chat('mid', root);
+    const deep = chat('deep', mid);
+    const r = rig();
+    expect(r.present(deep.paneId)).toBe(root.paneId);
+    tabs.retire(root.tabId, 'archived');
+    r.sent.length = 0;
+    r.reconcile(deep.paneId);
+    expect(r.sent).toEqual([
+      { dest: root.paneId, t: 'worker-question-done' },
+      { dest: mid.paneId, t: 'worker-question' },
+    ]);
+    expect(r.canAnswer(mid.paneId, deep.paneId)).toBe(true);
+    expect(r.canAnswer(root.paneId, deep.paneId)).toBe(false);
+  });
+
+  it('root is DELETED while the question is open → it moves too', () => {
+    const root = chat('root');
+    const mid = chat('mid', root);
+    const deep = chat('deep', mid);
+    const r = rig();
+    r.present(deep.paneId);
+    tabs.delete(root.tabId);
+    r.sent.length = 0;
+    r.reconcile(deep.paneId);
+    expect(r.sent).toContainEqual({ dest: mid.paneId, t: 'worker-question' });
+    expect(r.routes.destOf(deep.paneId, 'q1')).toBe(mid.paneId);
+  });
+
+  it('every ancestor retires → the card leaves them; the worker is its own row now', () => {
+    const root = chat('root');
+    const kid = chat('kid', root);
+    const r = rig();
+    r.present(kid.paneId);
+    tabs.retire(root.tabId, 'archived');
+    r.sent.length = 0;
+    r.reconcile(kid.paneId);
+    expect(r.sent).toEqual([{ dest: root.paneId, t: 'worker-question-done' }]);
+    expect(r.routes.all()).toEqual([]);
+  });
+
+  it('the worker is REPARENTED → the new root gets the card and the control, the old loses both', () => {
+    const a = chat('A');
+    const b = chat('B');
+    const kid = chat('kid', a);
+    const r = rig();
+    expect(r.present(kid.paneId)).toBe(a.paneId);
+    tabs.setSpawnedBy(kid.tabId, b.tabId);
+    r.sent.length = 0;
+    r.reconcile(kid.paneId);
+    expect(r.sent).toEqual([
+      { dest: a.paneId, t: 'worker-question-done' },
+      { dest: b.paneId, t: 'worker-question' },
+    ]);
+    expect(r.canAnswer(b.paneId, kid.paneId)).toBe(true);
+    expect(r.canAnswer(a.paneId, kid.paneId)).toBe(false);
+  });
+
+  it('a top-level chat ADOPTED under another starts showing there', () => {
+    const a = chat('A');
+    const b = chat('B');
+    const r = rig();
+    expect(r.present(a.paneId)).toBeNull();
+    tabs.setSpawnedBy(a.tabId, b.tabId);
+    r.reconcile(a.paneId);
+    expect(r.sent).toEqual([{ dest: b.paneId, t: 'worker-question' }]);
+  });
+
+  it('an unchanged tree sends nothing', () => {
+    const root = chat('root');
+    const kid = chat('kid', root);
+    const r = rig();
+    r.present(kid.paneId);
+    r.sent.length = 0;
+    r.reconcile(kid.paneId);
+    r.reconcile(kid.paneId);
+    expect(r.sent).toEqual([]);
+  });
+
+  it('a route whose question is no longer open is withdrawn', () => {
+    const root = chat('root');
+    const kid = chat('kid', root);
+    const r = rig();
+    r.present(kid.paneId);
+    r.sent.length = 0;
+    reconcileRoutes([], {
+      lookup: lookup(),
+      routes: r.routes,
+      describe: () => null,
+      send: (dest, f) => void r.sent.push({ dest, t: f.t }),
+    });
+    expect(r.sent).toEqual([{ dest: root.paneId, t: 'worker-question-done' }]);
   });
 });
