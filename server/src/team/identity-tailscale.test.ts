@@ -239,7 +239,7 @@ describe('tailscale mode: boot', () => {
   });
 
   it('refuses to boot bound anywhere but loopback — the headers would be forgeable', () => {
-    for (const host of ['127.0.0.1', '::1', '[::1]', '127.0.0.2'])
+    for (const host of ['127.0.0.1', '127.0.0.2', '127.255.255.255'])
       expect(teamAuthStartupError({ MUXPAD_AUTH_MODE: 'tailscale', MUXPAD_HOST: host })).toBeNull();
     // `localhost` is a NAME: /etc/hosts decides what it binds, so it is no
     // guarantee and is refused (review: codex/antigravity #3).
@@ -247,7 +247,6 @@ describe('tailscale mode: boot', () => {
       'localhost',
       'LOCALHOST',
       '0.0.0.0',
-      '::',
       '',
       '100.118.83.18',
       'dt-mac-mini.west-hydra.ts.net',
@@ -257,6 +256,18 @@ describe('tailscale mode: boot', () => {
         host,
       ).toMatch(/loopback/);
     expect(isLoopbackHost('127.0.0.1.evil.com')).toBe(false);
+    expect(isLoopbackHost('127.0.0.256')).toBe(false);
+  });
+
+  it('refuses an IPv6 loopback bind as UNSUPPORTED, not as approved', () => {
+    // It is loopback, but listen() rejects '[::1]' and the server builds
+    // http://127.0.0.1:<port> / http://::1:<port> elsewhere — a bind the gate
+    // approved and the server then half-ran on (review correction to #3).
+    for (const host of ['::1', '[::1]', '0:0:0:0:0:0:0:1', '::ffff:127.0.0.1', '::'])
+      expect(
+        teamAuthStartupError({ MUXPAD_AUTH_MODE: 'tailscale', MUXPAD_HOST: host }),
+        host,
+      ).toMatch(/IPv6 binds are not supported/);
   });
 });
 

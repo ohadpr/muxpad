@@ -92,9 +92,14 @@ not assumed.
    `X-Forwarded-For` was also overwritten with the real tailnet address.
 
 2. **The server only listens on loopback, and it enforces that.** If
-   `MUXPAD_HOST` is not a literal loopback address (`127.x.x.x` or `::1`),
+   `MUXPAD_HOST` is not a literal IPv4 loopback address (`127.x.x.x`),
    `MUXPAD_AUTH_MODE=tailscale` refuses to boot. `localhost` is refused too:
-   it is a name, and `/etc/hosts` decides what it resolves to. Bound to the tailnet IP or `0.0.0.0`, any tailnet peer or
+   it is a name, and `/etc/hosts` decides what it resolves to. IPv6 binds,
+   loopback included (`::1`, `[::1]`), are refused as *not supported*. The
+   rest of the server cannot run on them: `listen` rejects `[::1]`, and other
+   code builds `http://127.0.0.1:<port>`, or `http://::1:<port>`, which is not
+   a valid URL. Approving a bind the server then only half-runs on would be
+   worse than refusing it. Bound to the tailnet IP or `0.0.0.0`, any tailnet peer or
    LAN host could connect directly and send `tailscale-user-login: <admin>`.
    On loopback, only two kinds of caller can reach the server: `tailscale serve`,
    and processes on this machine.

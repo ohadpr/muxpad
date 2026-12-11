@@ -120,17 +120,24 @@ export function teamAuthConfig(env: NodeJS.ProcessEnv = process.env): TeamAuthCo
   };
 }
 
-/** Is MUXPAD_HOST a LITERAL loopback address? A name — `localhost`
- *  included — is refused: what it resolves to is /etc/hosts' decision, not a
- *  guarantee, and this check is what keeps the identity headers unforgeable
- *  from the network. An empty or wildcard host is every interface. */
+/** Is MUXPAD_HOST a LITERAL IPv4 loopback address (127.0.0.0/8)?
+ *
+ * A name — `localhost` included — is refused: what it resolves to is
+ * /etc/hosts' decision, not a guarantee, and this check is what keeps the
+ * identity headers unforgeable from the network. An empty or wildcard host
+ * is every interface.
+ *
+ * IPv6 loopback (`::1`, `[::1]`) is refused too, though it IS loopback: the
+ * rest of the server cannot run on it. `listen` rejects the bracketed form,
+ * and with the bare form index.ts still builds http://127.0.0.1:<port> and
+ * PaneRuntime builds http://::1:<port> (not a URL). A check that approves a
+ * bind the server then half-runs on is worse than a refusal. */
 export function isLoopbackHost(host: string): boolean {
-  const h = host
-    .trim()
-    .toLowerCase()
-    .replace(/^\[|\]$/g, '');
-  return h === '::1' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h);
+  const m = /^127\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host.trim());
+  return !!m && m.slice(1).every((o) => Number(o) <= 255);
 }
+
+const isIpv6 = (host: string) => host.includes(':');
 
 /**
  * Why this configuration must not boot, or null. Called before the server
@@ -146,6 +153,8 @@ export function teamAuthStartupError(env: NodeJS.ProcessEnv = process.env): stri
     // loopback, the paths are `tailscale serve` (which strips forgeries) and
     // processes on this machine (the documented same-box residual). Bound to
     // a tailnet or LAN address, ANY peer could send `tailscale-user-login`.
+    if (isIpv6(cfg.host))
+      return `MUXPAD_AUTH_MODE=tailscale: IPv6 binds are not supported (MUXPAD_HOST="${cfg.host}"). Use MUXPAD_HOST=127.0.0.1 and \`tailscale serve --https=<port> http://127.0.0.1:<port>\`.`;
     if (!isLoopbackHost(cfg.host))
       return `MUXPAD_AUTH_MODE=tailscale needs the server bound to loopback (MUXPAD_HOST=127.0.0.1, got "${cfg.host}"): it trusts the tailscale-user-* headers, which only \`tailscale serve\` may set, and anything that can reach the port directly could forge them. Publish it with \`tailscale serve --https=<port> http://127.0.0.1:<port>\` instead (docs/team/TAILSCALE-AUTH.md).`;
     return null;
