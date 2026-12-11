@@ -58,6 +58,7 @@ import { orderedTabsForWorkspace } from './tab-list.js';
 import { installPaneOwnerEnv, installPaneOwnerResolver } from './team/access.js';
 import { viewerWorkspaceFilter } from './team/access.js';
 import { auditMutations } from './team/audit-hooks.js';
+import { teamClaudeRoutes } from './team/claude-onboarding.js';
 import { teamGuard } from './team/guard.js';
 import { principalOf, principalUser, teamAuth, teamAuthConfig } from './team/identity.js';
 import { teamListFilter } from './team/list-filter.js';
@@ -354,6 +355,9 @@ export function createApp(deps: AppDeps): Hono {
     '/api',
     teamUserRoutes({ db: resolved.db, events: resolved.events, cache: resolved.cache }),
   );
+  // Onboarding: the welcome, and each person connecting their own Claude
+  // subscription to the account pool (team/claude-onboarding.ts).
+  app.route('/api', teamClaudeRoutes({ db: resolved.db }));
   // M5: the team's bot connectors (no approval for safe actions) and owner
   // approval for risky ones — through ONE door, because the personal Slack
   // connector claims the same namespace and they must never both answer it.

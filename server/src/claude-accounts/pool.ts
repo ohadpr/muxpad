@@ -10,6 +10,10 @@ const accountSchema = z.object({
   configDir: z.string().refine(isAbsolute, 'configDir must be absolute'),
   priority: z.number().int().nonnegative(),
   enabled: z.boolean().default(true),
+  /** TEAM: the person (users.id) who contributed this subscription. Absent on
+   *  accounts added with the CLI, and on every file written before team
+   *  onboarding existed — those stay valid and simply belong to nobody. */
+  owner: z.string().min(1).optional(),
 });
 export const configSchema = z
   .object({

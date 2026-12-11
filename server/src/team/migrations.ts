@@ -277,6 +277,19 @@ export const TEAM_MIGRATIONS: TeamMigration[] = [
       db.exec('CREATE INDEX IF NOT EXISTS message_authors_tab ON message_authors(tab_id, at)');
     },
   },
+  {
+    version: 12,
+    // Onboarding (team/claude-onboarding.ts): when this person finished or
+    // skipped the welcome, and which "connect your Claude subscription"
+    // prompt they dismissed. The dismissal names its KIND, so dismissing
+    // "you never connected one" does not also silence "your login died".
+    apply: (db) => {
+      if (!hasColumn(db, 'users', 'onboarded_at'))
+        db.exec('ALTER TABLE users ADD COLUMN onboarded_at INTEGER');
+      if (!hasColumn(db, 'users', 'claude_prompt_dismissed'))
+        db.exec('ALTER TABLE users ADD COLUMN claude_prompt_dismissed TEXT');
+    },
+  },
 ];
 
 export function runTeamMigrations(db: Database.Database): void {

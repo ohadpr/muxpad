@@ -65,6 +65,10 @@ const RULES: Rule[] = [
   { method: 'PUT', re: /^\/api\/publish\/base$/, verb: 'publish.base' },
   { method: 'DELETE', re: /^\/api\/publish\/base$/, verb: 'publish.base' },
   { method: 'PATCH', re: new RegExp(`^/api/users/${ID}$`), verb: 'user.role' },
+  // Onboarding. The code's body is hashed like every other body here and the
+  // hash is all that is kept: the code itself is single-use and PKCE-bound.
+  { method: 'POST', re: /^\/api\/me\/claude\/connect$/, verb: 'claude.connect.start' },
+  { method: 'POST', re: new RegExp(`^/api/me/claude/connect/${ID}/code$`), verb: 'claude.connect' },
 ];
 
 export function auditRuleFor(

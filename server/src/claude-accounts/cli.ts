@@ -15,25 +15,24 @@
  * half-working pool. Doing them by hand is how this repo's own second account
  * was set up; this exists so nobody has to do it twice.
  */
-import {
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  realpathSync,
-  renameSync,
-  rmdirSync,
-  symlinkSync,
-  unlinkSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import {
+  type AccountConfig,
+  assertProjectsJoinable,
+  defaultAccount,
+  realpathOr,
+  shareProfile,
+  unlinkShared,
+  withConfigLock,
+  writeConfig,
+} from './enroll.js';
 import {
   type Account,
   AccountPool,
   accountDataDir,
   assertSharedHistory,
-  configSchema,
   readAccountConfig,
 } from './pool.js';
 
@@ -45,7 +44,6 @@ const positional = argv.filter((a) => !a.startsWith('--'));
 const [verb = 'status', id] = positional;
 const json = flags.has('--json');
 const dir = accountDataDir();
-const configPath = join(dir, 'claude-accounts.json');
 
 const USAGE = `muxpad claude-account — run Claude Code chats across more than one subscription
 
@@ -59,111 +57,9 @@ const USAGE = `muxpad claude-account — run Claude Code chats across more than 
 With no accounts file muxpad uses your ordinary Claude Code login and nothing
 else — one account, no failover, nothing to configure. 'add' is the step up.`;
 
-/** The login every Claude Code user already has. It is implicit — there is no
- *  row for it anywhere until `add` writes one — so it is reconstructed here
- *  from the same environment variable the runner would use. */
-function defaultAccount(): Account {
-  return {
-    id: 'primary',
-    label: 'Primary',
-    configDir: process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'),
-    priority: 0,
-    enabled: true,
-  };
-}
-
-/** VALIDATED BEFORE IT REPLACES THE FILE, not when something later reads it.
- *  `--label=` wrote an empty label happily, and every subsequent command —
- *  status, and the runner's own pool startup — then failed schema validation
- *  on a file this command had just written. The write path owes the read path
- *  a file it can parse. */
-function write(config: { version: 1; preferred: string; accounts: Account[] }): void {
-  configSchema.parse(config);
-  const tmp = `${configPath}.${process.pid}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
-  renameSync(tmp, configPath);
-}
-
-/** SHARE IT IF THE FIRST ACCOUNT HAS IT AND THE NEW ONE DOES NOT.
- *
- * `projects` is the load-bearing one: both profiles must resolve to a single
- * transcript root or a failover mid-conversation cannot resume the session,
- * and `assertSharedHistory` refuses to run at all. The rest are shared because
- * a second subscription is the same person doing the same work — it would be a
- * surprise for their skills and settings to vanish when a quota flipped.
- *
- * `.claude.json` is deliberately NOT in this list. It carries the account
- * identity; linking it would make the two profiles one login again. */
-const SHARED = ['projects', 'skills', 'plugins', 'commands', 'settings.json'];
-
-/** WHERE A PATH ACTUALLY IS. Two accounts whose configDirs differ as strings
- *  can be one directory — `--dir=/tmp/link` where /tmp/link points at
- *  ~/.claude passed the string comparison, shared history "correctly" because
- *  it IS the same history, and enrolled a second account on the first
- *  account's credentials. Following the printed login line would then have
- *  replaced the login it was supposed to sit beside. Compare resolved paths;
- *  an unresolvable path is new, so it cannot collide with anything. */
-function realpathOr(path: string): string {
-  try {
-    return realpathSync(path);
-  } catch {
-    return path;
-  }
-}
-
-function shareProfile(from: string, to: string): string[] {
-  const linked: string[] = [];
-  for (const name of SHARED) {
-    const src = join(from, name);
-    const dst = join(to, name);
-    if (name === 'projects') mkdirSync(src, { recursive: true });
-    if (!existsSync(src)) continue;
-    // lstat, not exists: a dangling symlink is "there" for the purpose of not
-    // clobbering it, and existsSync follows the link and says no.
-    try {
-      lstatSync(dst);
-      continue;
-    } catch {
-      /* not present — link it */
-    }
-    symlinkSync(src, dst);
-    linked.push(name);
-  }
-  return linked;
-}
-
-/** ONE `add` AT A TIME. The config is a read-modify-write of a whole file, so
- *  two concurrent adds each read the same accounts, each append their own, and
- *  the second rename wins — both commands report success and one account is
- *  gone, its profile directory orphaned on disk. mkdir is the atomic primitive
- *  POSIX gives for this, and the lock is held for the few milliseconds the
- *  read-modify-write takes. */
-function withLock<T>(run: () => T): T {
-  const lock = `${configPath}.lock`;
-  const deadline = Date.now() + 5_000;
-  for (;;) {
-    try {
-      mkdirSync(lock);
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      if (Date.now() > deadline)
-        throw new Error(`Another muxpad claude-account command holds ${lock}`);
-      // Synchronous sleep: this file is one short-lived command, and an async
-      // rewrite of it would buy nothing but a chance to interleave.
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
-    }
-  }
-  try {
-    return run();
-  } finally {
-    try {
-      rmdirSync(lock);
-    } catch {
-      /* already gone */
-    }
-  }
-}
+/** Shared with the server's team onboarding — see enroll.ts. */
+const write = (config: AccountConfig) => writeConfig(dir, config);
+const withLock = <T>(run: () => T): T => withConfigLock(dir, run);
 
 /** A path the user can paste back into a shell. A profile directory with a
  *  space in it printed `CLAUDE_CONFIG_DIR=/tmp/Claude Backup claude auth
@@ -194,18 +90,7 @@ function add(): void {
     // first and `assertSharedHistory` second, so a destination with its own
     // `projects` failed the command AFTER linking the first account's settings
     // into it — a profile left half-merged with one it was never joined to.
-    const ourProjects = join(configDir, 'projects');
-    let present = true;
-    try {
-      lstatSync(ourProjects);
-    } catch {
-      present = false;
-    }
-    if (present && realpathOr(ourProjects) !== realpathOr(join(first.configDir, 'projects')))
-      throw new Error(
-        `${ourProjects} already exists and is not ${first.id}'s transcript history. Move it aside, or point --dir somewhere empty.`,
-      );
-
+    assertProjectsJoinable(configDir, first);
     mkdirSync(configDir, { recursive: true, mode: 0o700 });
     const linked = shareProfile(first.configDir, configDir);
     const account: Account = {
@@ -221,13 +106,7 @@ function add(): void {
       write({ version: 1, preferred: existing?.preferred ?? first.id, accounts });
     } catch (error) {
       // Nothing was enrolled, so leave nothing behind either.
-      for (const name of linked) {
-        try {
-          unlinkSync(join(configDir, name));
-        } catch {
-          /* best effort */
-        }
-      }
+      unlinkShared(configDir, linked);
       throw error;
     }
 
