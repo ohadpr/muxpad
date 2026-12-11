@@ -88,15 +88,17 @@ export function teamClaudeRoutes(deps: {
       deps.db.prepare('UPDATE users SET claude_prompt_dismissed = NULL WHERE id = ?').run(me.id);
       dismissed = null;
     }
-    const why = blocked();
     return c.json({
       enabled: true,
       onboarded: !!row.onboarded_at,
-      account: state.account,
+      accounts: state.accounts,
       needs: state.needs,
-      // Nothing to ask of a person who cannot act on it.
-      prompt: !why && state.needs && state.needs !== dismissed ? state.needs : null,
-      blocked: why,
+      // ONLY a subscription this person connected that has since failed.
+      // Somebody who never connected one is never prompted.
+      prompt: state.needs && state.needs !== dismissed ? state.needs : null,
+      // Why connecting is not possible right now, for the Settings section
+      // and the welcome — information, never a prompt.
+      blocked: blocked(),
       pending: connector.pending(me.id),
     });
   });
@@ -131,7 +133,11 @@ export function teamClaudeRoutes(deps: {
         403,
       );
     try {
-      const s = await connector.start({ id: me.id, email: me.email, name: me.name });
+      // `accountId`: reconnect one of MY accounts. Absent: add another —
+      // a person may contribute several.
+      const body = (await c.req.json().catch(() => null)) as { accountId?: unknown } | null;
+      const accountId = typeof body?.accountId === 'string' ? body.accountId : undefined;
+      const s = await connector.start({ id: me.id, email: me.email, name: me.name }, accountId);
       return c.json({ id: s.id, url: s.url });
     } catch (error) {
       if (error instanceof PersonalProfileShared)
@@ -214,7 +220,7 @@ export function teamClaudeRoutes(deps: {
             id: u.id,
             name: u.name,
             email: u.email,
-            account: config?.accounts.find((a) => a.owner === u.id)?.id ?? null,
+            accounts: (config?.accounts ?? []).filter((a) => a.owner === u.id).map((a) => a.id),
           })),
       })),
     );

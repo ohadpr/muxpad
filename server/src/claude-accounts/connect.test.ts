@@ -192,21 +192,55 @@ describe('connecting a subscription with no terminal', () => {
     await expect(connector({ bin: null }).start(alice)).rejects.toThrow(/not installed/);
   });
 
-  it('reconnecting keeps the same row and clears the signed-out mark', async () => {
+  it('reconnecting names the account, keeps its row, and clears the signed-out mark', async () => {
     const c = connector();
     let s = await c.start(alice);
     await c.submit(s.id, alice.id, GOOD);
     const pool = AccountPool.open(root) as AccountPool;
     pool.markCredential('alice', 'dead', 'OAuth session expired');
     expect(pool.credential('alice').state).toBe('dead');
-    s = await c.start({ ...alice, name: 'Alice N.' });
+    s = await c.start(alice, 'alice');
     expect(await c.submit(s.id, alice.id, GOOD)).toMatchObject({
       ok: true,
-      account: { id: 'alice', label: 'Alice N.' },
+      account: { id: 'alice', label: 'Alice Ng' },
     });
     expect(pool.credential('alice').state).toBe('ok');
     pool.close();
     expect(readAccountConfig(root)?.accounts.filter((a) => a.owner === 'U_ALICE')).toHaveLength(1);
+  });
+
+  it('ONE PERSON, SEVERAL SUBSCRIPTIONS: adding another never replaces the first', async () => {
+    const c = connector();
+    for (let i = 0; i < 3; i++) {
+      const s = await c.start(alice);
+      expect(await c.submit(s.id, alice.id, GOOD)).toMatchObject({ ok: true });
+    }
+    const mine = (readAccountConfig(root)?.accounts ?? []).filter((a) => a.owner === 'U_ALICE');
+    expect(mine.map((a) => [a.id, a.label, a.priority])).toEqual([
+      ['alice', 'Alice Ng', 0],
+      ['alice-2', 'Alice Ng (2)', 1],
+      ['alice-3', 'Alice Ng (3)', 2],
+    ]);
+    // Three profiles, one pool root — failover between one person's logins
+    // resumes exactly as it does between two people's.
+    const roots = new Set(mine.map((a) => realpathSync(join(a.configDir, 'projects'))));
+    expect(roots.size).toBe(1);
+    // Reconnecting the second touches only the second.
+    const pool = AccountPool.open(root) as AccountPool;
+    pool.markCredential('alice-2', 'dead', 'expired');
+    const s = await c.start(alice, 'alice-2');
+    await c.submit(s.id, alice.id, GOOD);
+    expect(pool.credential('alice-2').state).toBe('ok');
+    pool.close();
+    expect(readAccountConfig(root)?.accounts).toHaveLength(3);
+  });
+
+  it('nobody can reconnect an account that is not theirs', async () => {
+    const c = connector();
+    const s = await c.start(alice);
+    await c.submit(s.id, alice.id, GOOD);
+    await expect(c.start(bob, 'alice')).rejects.toThrow(/No account "alice" of yours/);
+    await expect(c.start(bob, 'nope')).rejects.toThrow(/No account "nope" of yours/);
   });
 
   it('two people get two profiles that resolve to ONE pool root; the history check holds unchanged', async () => {

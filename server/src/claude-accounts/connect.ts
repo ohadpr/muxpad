@@ -57,6 +57,7 @@ type Session = {
   owner: ConnectOwner;
   accountId: string;
   configDir: string;
+  label: string;
   child: ChildProcessWithoutNullStreams;
   stdout: string;
   stderr: string;
@@ -219,12 +220,16 @@ export class ClaudeConnector {
   }
 
   /** Start a sign-in into this person's profile and return the link to show. */
-  async start(owner: ConnectOwner): Promise<{ id: string; url: string; accountId: string }> {
+  /** `accountId`: reconnect that (owned) account. Absent: add another. */
+  async start(
+    owner: ConnectOwner,
+    accountId?: string,
+  ): Promise<{ id: string; url: string; accountId: string }> {
     const previous = this.forOwner(owner.id);
     if (previous) this.end(previous);
     const bin = this.opts.bin === undefined ? findClaudeBin() : this.opts.bin;
     if (!bin) throw new Error('Claude Code is not installed on this server (no `claude` found)');
-    const plan = planOwnedAccount(this.dir, owner);
+    const plan = planOwnedAccount(this.dir, owner, accountId);
     prepareOwnedProfile(this.dir, plan.configDir, owner.id);
     const spawn = this.opts.spawn ?? (nodeSpawn as unknown as SpawnLogin);
     const child = spawn(bin, ['auth', 'login', '--claudeai'], {
@@ -237,6 +242,7 @@ export class ClaudeConnector {
       owner,
       accountId: plan.id,
       configDir: plan.configDir,
+      label: plan.label,
       child,
       stdout: '',
       stderr: '',
@@ -343,7 +349,7 @@ export class ClaudeConnector {
         id: s.accountId,
         configDir: s.configDir,
         owner: s.owner.id,
-        label: s.owner.name?.trim() || s.owner.email.split('@')[0] || s.owner.email,
+        label: s.label,
       });
     } catch (error) {
       // SIGNED IN, BUT NOT ENROLLED — say exactly that. The usual cause is a

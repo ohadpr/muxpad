@@ -131,31 +131,23 @@ function legacyPool() {
 }
 
 describe('first run', () => {
-  it('a new person has not been welcomed and is asked to connect', async () => {
+  it('a new person has not been welcomed — and is NOT asked for anything', async () => {
     const { a } = app();
     const { body } = await mine(a, ALICE);
     expect(body).toMatchObject({
       enabled: true,
       onboarded: false,
-      account: null,
-      needs: 'never_connected',
-      prompt: 'never_connected',
+      accounts: [],
+      needs: null,
+      prompt: null,
     });
   });
 
-  it('finishing or skipping the welcome is remembered; the ask is still there until dismissed', async () => {
+  it('skipping is remembered, and a person who skipped is never prompted', async () => {
     const { a } = app();
     await call(a, 'POST', '/api/me/claude/welcome', ALICE);
-    expect((await mine(a, ALICE)).body).toMatchObject({
-      onboarded: true,
-      prompt: 'never_connected',
-    });
-    await call(a, 'POST', '/api/me/claude/dismiss', ALICE);
-    expect((await mine(a, ALICE)).body).toMatchObject({
-      onboarded: true,
-      needs: 'never_connected',
-      prompt: null,
-    });
+    const { body } = await mine(a, ALICE);
+    expect(body).toMatchObject({ onboarded: true, accounts: [], needs: null, prompt: null });
   });
 
   it('single-user mode has no onboarding at all', async () => {
@@ -175,7 +167,7 @@ describe('falling out, and being told', () => {
       reason: 'five_hour usage limit',
     });
     const { body } = await mine(a, ALICE);
-    expect(body.account.health.state).toBe('full');
+    expect(body.accounts[0].health.state).toBe('full');
     expect(body.needs).toBeNull();
     expect(body.prompt).toBeNull();
     p.close();
@@ -188,11 +180,12 @@ describe('falling out, and being told', () => {
     expect((await mine(a, ALICE)).body).toMatchObject({
       needs: 'signed_out',
       prompt: 'signed_out',
-      account: { id: 'alice', health: { state: 'signed_out', retrying: false } },
+      accounts: [{ id: 'alice', health: { state: 'signed_out', retrying: false } }],
     });
-    // Bob is asked about HIS account (he has none), never about Alice's.
+    // Bob has no account and nothing broken: he is told nothing, and certainly
+    // nothing about Alice's.
     const bob = (await mine(a, BOB)).body;
-    expect(bob.needs).toBe('never_connected');
+    expect(bob).toMatchObject({ accounts: [], needs: null, prompt: null });
     expect(JSON.stringify(bob)).not.toContain('alice');
     p.close();
   });
@@ -204,14 +197,13 @@ describe('falling out, and being told', () => {
     p.db.prepare('UPDATE credentials SET updated_at = 0').run();
     expect((await mine(a, ALICE)).body).toMatchObject({
       prompt: 'signed_out',
-      account: { health: { state: 'signed_out', retrying: true } },
+      accounts: [{ health: { state: 'signed_out', retrying: true } }],
     });
     p.close();
   });
 
-  it('dismissing "never connected" does not silence "your login died", and a recovery resets it', async () => {
+  it('a dismissal lasts while the login is dead, and a recovery resets it', async () => {
     const { a } = app();
-    await call(a, 'POST', '/api/me/claude/dismiss', ALICE);
     const p = pool(await idOf(a, ALICE));
     p.markCredential('alice', 'dead', 'expired');
     expect((await mine(a, ALICE)).body.prompt).toBe('signed_out');
@@ -236,7 +228,10 @@ describe('who may connect', () => {
     });
     expect(stub.start).toHaveBeenLastCalledWith(
       expect.objectContaining({ email: 'alice@example.com', name: 'Alice' }),
+      undefined,
     );
+    await call(a, 'POST', '/api/me/claude/connect', ALICE, { accountId: 'alice-2' });
+    expect(stub.start).toHaveBeenLastCalledWith(expect.anything(), 'alice-2');
   });
 
   it('an agent acting for a person cannot — the link and the code stay out of agent context', async () => {
@@ -296,11 +291,11 @@ describe('the admin view', () => {
       preferred: true,
       health: { state: 'signed_out' },
     });
-    const people = Object.fromEntries(body.people.map((u: any) => [u.email, u.account]));
+    const people = Object.fromEntries(body.people.map((u: any) => [u.email, u.accounts]));
     expect(people).toEqual({
-      'alice@example.com': 'alice',
-      'bob@example.com': null,
-      'boss@example.com': null,
+      'alice@example.com': ['alice'],
+      'bob@example.com': [],
+      'boss@example.com': [],
     });
     expect(JSON.stringify(body)).not.toContain(dir);
     expect(JSON.stringify(body)).not.toMatch(/configDir|token/i);
@@ -313,8 +308,9 @@ describe('a pool that still shares one person’s profile', () => {
     const { a } = app();
     legacyPool();
     const { body } = await mine(a, ALICE);
-    expect(body.needs).toBe('never_connected');
     expect(body.prompt).toBeNull();
+    const r = await call(a, 'POST', '/api/me/claude/connect', ALICE);
+    expect(r.status).toBe(200); // the stub connector; the real one refuses (connect.test.ts)
     expect(body.blocked).toMatch(/admin has to move it/);
   });
 
@@ -357,6 +353,6 @@ describe('a pool that still shares one person’s profile', () => {
       transcripts: 1,
     });
     expect(readAccountConfig(dir)?.shared).toBe('pool');
-    expect((await mine(a, ALICE)).body).toMatchObject({ blocked: null, prompt: 'never_connected' });
+    expect((await mine(a, ALICE)).body).toMatchObject({ blocked: null, prompt: null });
   });
 });

@@ -48,15 +48,23 @@ export function accountHealth(pool: AccountPool | null, a: Account, now = Date.n
   return { state: 'ok' } as AccountHealth;
 }
 
-export type PromptKind = 'never_connected' | 'signed_out';
+/**
+ * The ONE thing a person is ever asked about: a subscription THEY connected
+ * whose login has since failed. Not having connected one is not a problem —
+ * contributing is optional, and somebody who skipped has nothing broken.
+ */
+export type PromptKind = 'signed_out';
+
+export type OwnedAccount = {
+  id: string;
+  label: string;
+  health: AccountHealth;
+  usage: QuotaUse[];
+};
 
 export type PersonClaudeState = {
-  account: {
-    id: string;
-    label: string;
-    health: AccountHealth;
-    usage: QuotaUse[];
-  } | null;
+  /** Every account this person contributed — none, one, or several. */
+  accounts: OwnedAccount[];
   /** What this person should be asked to do, if anything. */
   needs: PromptKind | null;
 };
@@ -66,12 +74,18 @@ export function personClaudeState(
   pool: AccountPool | null,
   userId: string,
 ): PersonClaudeState {
-  const mine = accounts.find((a) => a.owner === userId);
-  if (!mine) return { account: null, needs: 'never_connected' };
-  const health = accountHealth(pool, mine);
+  const mine = accounts
+    .filter((a) => a.owner === userId)
+    .sort((a, b) => a.priority - b.priority)
+    .map((a) => ({
+      id: a.id,
+      label: a.label,
+      health: accountHealth(pool, a),
+      usage: pool?.usage(a.id) ?? [],
+    }));
   return {
-    account: { id: mine.id, label: mine.label, health, usage: pool?.usage(mine.id) ?? [] },
+    accounts: mine,
     // Disabled by an admin is an admin's decision, not a thing to nag about.
-    needs: health.state === 'signed_out' ? 'signed_out' : null,
+    needs: mine.some((a) => a.health.state === 'signed_out') ? 'signed_out' : null,
   };
 }

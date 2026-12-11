@@ -234,18 +234,40 @@ export function ownedAccountId(email: string, taken: ReadonlySet<string>): strin
   for (let n = 2; ; n++) if (!taken.has(`${base}-${n}`)) return `${base}-${n}`;
 }
 
-/** Where a person's profile goes, and under which id — the existing row's if
- *  they already have one (a reconnect signs the same profile in again). */
+/**
+ * Where a sign-in lands, and under which id.
+ *
+ * ONE PERSON, SEVERAL SUBSCRIPTIONS is a normal state — it is what the pool
+ * was built for (one human, several logins), and an owner may simply buy more
+ * for the machine. So:
+ *  - `accountId` given: RECONNECT that account. It must exist and be this
+ *    person's; its row, id, label and place in the list are kept.
+ *  - no `accountId`: ADD another. A fresh id and profile, labelled with the
+ *    person's name, numbered from the second one ("Ana (2)").
+ */
 export function planOwnedAccount(
   dir: string,
-  owner: { id: string; email: string },
-): { id: string; configDir: string; existing: boolean } {
+  owner: { id: string; email: string; name?: string | null },
+  accountId?: string,
+): { id: string; configDir: string; label: string; existing: boolean } {
   const config = readAccountConfig(dir);
-  const mine = config?.accounts.find((a) => a.owner === owner.id);
-  if (mine) return { id: mine.id, configDir: mine.configDir, existing: true };
-  const taken = new Set((config?.accounts ?? [defaultAccount()]).map((a) => a.id));
+  const accounts = config?.accounts ?? [];
+  if (accountId !== undefined) {
+    const row = accounts.find((a) => a.id === accountId);
+    if (!row || row.owner !== owner.id)
+      throw new Error(`No account "${accountId}" of yours to reconnect`);
+    return { id: row.id, configDir: row.configDir, label: row.label, existing: true };
+  }
+  const taken = new Set([...accounts.map((a) => a.id), defaultAccount().id]);
   const id = ownedAccountId(owner.email, taken);
-  return { id, configDir: join(dir, 'claude-accounts', id), existing: false };
+  const base = owner.name?.trim() || owner.email.split('@')[0] || owner.email;
+  const n = accounts.filter((a) => a.owner === owner.id).length;
+  return {
+    id,
+    configDir: join(dir, 'claude-accounts', id),
+    label: n === 0 ? base : `${base} (${n + 1})`,
+    existing: false,
+  };
 }
 
 /**
@@ -293,7 +315,9 @@ export function enrollOwnedAccount(
     if (existing && existing.shared !== 'pool')
       throw new PersonalProfileShared(sharedProfileRoot(existing, dir) ?? '(unknown)');
     const accounts = existing ? [...existing.accounts] : [];
-    const prior = accounts.findIndex((x) => x.owner === a.owner || x.id === a.id);
+    // By ID, never by owner: a person may own several accounts, and adding
+    // another must not overwrite the first.
+    const prior = accounts.findIndex((x) => x.id === a.id);
     let account: Account;
     if (prior >= 0) {
       const row = accounts[prior] as Account;
@@ -301,7 +325,7 @@ export function enrollOwnedAccount(
         throw new Error(`Account "${row.id}" belongs to someone else`);
       if (realpathOr(row.configDir) !== realpathOr(a.configDir))
         throw new Error(`Account "${row.id}" uses a different directory`);
-      account = { ...row, label: a.label, owner: a.owner, enabled: true };
+      account = { ...row, owner: a.owner, enabled: true };
       accounts[prior] = account;
     } else {
       const real = realpathOr(a.configDir);
