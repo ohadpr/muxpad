@@ -89,6 +89,6 @@ export function useTeamMe(): Me | null {
 
 /** Ask the Settings dialog to open on a section (it listens for this). */
 export const OPEN_SETTINGS_EVENT = 'muxpad:open-settings';
-export function openSettings(section: 'general' = 'general'): void {
+export function openSettings(section: 'account' = 'account'): void {
   window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_EVENT, { detail: { section } }));
 }

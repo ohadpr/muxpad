@@ -113,7 +113,7 @@ function ReconnectBanner({
         type="button"
         className="claude-banner-dismiss"
         aria-label="Dismiss"
-        title="Hide this. Reconnect any time from Settings → General → Claude subscriptions."
+        title="Hide this. Reconnect any time from Settings → Account → Claude subscriptions."
         onClick={onDismiss}
       >
         ×
@@ -186,7 +186,7 @@ function Welcome({ onNext, onSkip }: { onNext: () => void; onSkip: () => void })
       </p>
       <p className="claude-onb-note">
         You don’t need to. muxpad works the same either way, on the subscriptions the team already
-        has. You can add one later in Settings → General → Claude subscriptions.
+        has. You can add one later in Settings → Account → Claude subscriptions.
       </p>
       <div className="claude-onb-actions claude-onb-choice">
         <button type="button" className="claude-onb-secondary" onClick={onSkip}>
@@ -389,7 +389,7 @@ function Connect({
 }
 
 /**
- * Settings → General → Claude subscriptions: where somebody who skipped finds
+ * Settings → Account → Claude subscriptions: where somebody who skipped finds
  * it later, and where an owner with several subscriptions manages them. A
  * team server only; says nothing on a personal install.
  */

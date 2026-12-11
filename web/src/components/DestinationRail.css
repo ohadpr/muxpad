@@ -192,11 +192,10 @@
    auto margin collapses first, so a short window loses the gap rather than
    the gear.
 
-   POSITIONED, because `.themeswitch-pop` anchors to its offset parent and
-   opens upward — it was anchored to `.sidenav-footer`, which was the full
-   width of the chat list. At 60px of usable rail the popover's
-   `width: max(272px, 100%)` resolves to 272 and spills rightward over the
-   list, which is the same direction it always spilled. */
+   POSITIONED, because ThemeSwitch reads the popover's place off its offset
+   parent — this foot. The popover itself is `position: fixed`: the rail's
+   `overflow-x: clip` (above) clipped an absolute one to 68px, which is the
+   "theme switcher cropped" report. */
 /* ─── ROOM, BUT NOT AS MUCH AS AN ENTRY ────────────────────────────────
    First pass packed all three into about 50px: two 28px buttons touching,
    and a 10px date immediately under them. "A bit less dense — don't turn it

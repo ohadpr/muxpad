@@ -90,7 +90,10 @@ describe('the rail’s theme switch', () => {
 
   it('anchors to the rail’s footer, not to its own 20px button', () => {
     // At `position: relative` on the button the 272px popover rendered from
-    // x = -32 and the tiles were half off the screen.
+    // x = -32 and the tiles were half off the screen. The footer is still the
+    // anchor — but it is READ (offsetParent's rect), because the popover is
+    // `position: fixed`: the rail is a 68px scroll container and clipped an
+    // absolute popover to its own width ("theme switcher cropped").
     const css = readFileSync(join(HERE, 'SettingsMenu.css'), 'utf8').replace(
       /\/\*[\s\S]*?\*\//g,
       '',
@@ -98,7 +101,15 @@ describe('the rail’s theme switch', () => {
     const wrap = /\.themeswitch\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
     expect(wrap).not.toMatch(/position:\s*relative/);
     const pop = /\.themeswitch-pop\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
-    expect(pop).toMatch(/left:\s*0/);
-    expect(pop).toMatch(/bottom:\s*calc\(100%/);
+    expect(pop).toMatch(/position:\s*fixed/);
+    const src = readFileSync(join(HERE, 'ThemeSwitch.tsx'), 'utf8');
+    expect(src).toMatch(/offsetParent/);
+  });
+
+  it('places itself above the footer it opens from', async () => {
+    await open();
+    const pop = host.querySelector<HTMLElement>('.themeswitch-pop');
+    expect(pop?.style.bottom).toMatch(/px$/);
+    expect(pop?.style.left).toMatch(/px$/);
   });
 });

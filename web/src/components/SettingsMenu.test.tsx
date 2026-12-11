@@ -81,7 +81,7 @@ it('opens a named modal, navigates sections, cancels with Escape and restores fo
   expect(dialog.getAttribute('aria-labelledby')).toBe('settings-title');
   expect(dialog.contains(document.activeElement)).toBe(true);
   expect(document.body.style.overflow).toBe('hidden');
-  await click('General');
+  await click('Theme');
   expect(visible()).toContain('Theme');
   expect(document.querySelector('#font-size')).toBeNull();
   await act(async () => dialog.dispatchEvent(new Event('cancel', { cancelable: true })));
@@ -210,9 +210,9 @@ it('keeps notifications in their own section, not under the theme grid', async (
   // what the app LOOKS like, and this is a permission a browser grants to a
   // device.
   await open();
-  const general = document.querySelector('[aria-label="General settings"]');
-  expect(general?.textContent).toContain('Theme');
-  expect(general?.textContent).not.toContain('Notifications');
+  const theme = document.querySelector('section[aria-label="Theme"]');
+  expect(theme?.textContent).toContain('Theme');
+  expect(theme?.textContent).not.toContain('Notifications');
 
   const notifications = document.querySelector('[aria-label="Notification settings"]');
   expect(notifications).not.toBeNull();
@@ -366,5 +366,104 @@ describe('Installation', () => {
     } finally {
       document.documentElement.removeAttribute('data-team');
     }
+  });
+});
+
+/**
+ * NO "GENERAL" THAT IS ONLY THEMES.
+ *
+ * General held the account line and Claude subscriptions — both team-only,
+ * both empty on a personal install — and the theme grid. So a personal
+ * install showed a section called General with nothing in it but themes.
+ * Theme is its own section; Account exists only where there is one.
+ */
+describe('the sections are named for what is in them', () => {
+  const navLabels = () =>
+    [...document.querySelectorAll('.settings-sidebar nav button')].map((b) => b.textContent);
+
+  it('a personal install opens on Theme and has no General and no Account', async () => {
+    await open();
+    expect(navLabels()[0]).toBe('Theme');
+    expect(navLabels()).not.toContain('General');
+    expect(navLabels()).not.toContain('Account');
+    expect(document.querySelector('section[aria-label="Account"]')).toBeNull();
+    const current = document.querySelector('.settings-sidebar nav button[aria-current]');
+    expect(current?.textContent).toBe('Theme');
+    expect(visible()).toContain('Theme');
+  });
+
+  it('a team install opens on Account, with Theme beside it', async () => {
+    document.documentElement.dataset.team = '1';
+    try {
+      await open();
+      expect(navLabels().slice(0, 2)).toEqual(['Account', 'Theme']);
+      expect(navLabels()).not.toContain('General');
+      expect(document.querySelector<HTMLElement>('section[aria-label="Account"]')?.hidden).toBe(false);
+    } finally {
+      delete document.documentElement.dataset.team;
+    }
+  });
+});
+
+/**
+ * HOVER AND SELECTED ARE DIFFERENT STATES, AND HOVER MUST NOT ERASE SELECTED.
+ *
+ * The dialog-wide `.settings-dialog button:hover:not(:disabled)` was (0,3,1)
+ * and outranked the nav's `button[aria-current]` (0,2,2): pointing at the
+ * section you were on repainted it with the sidebar's own colour and the
+ * selection vanished. These hold the layering that fixed it.
+ */
+describe('the settings nav keeps its selection under the pointer', () => {
+  const CSS = readFileSync(
+    join(dirname(fileURLToPath(import.meta.url)), 'SettingsMenu.css'),
+    'utf8',
+  ).replace(/\/\*[\s\S]*?\*\//g, '');
+  const rule = (selector: string) => {
+    const at = CSS.indexOf(`${selector} {`);
+    expect(at, selector).toBeGreaterThanOrEqual(0);
+    return CSS.slice(at, CSS.indexOf('}', at));
+  };
+
+  it('the dialog-wide button hover weighs no more than the base button rule', () => {
+    // `:where()` zeroes the pseudo-classes: (0,1,1), the same as
+    // `.settings-dialog button`. Any rule that styles a button by class or
+    // context outranks it — which is what stops it painting over them.
+    expect(CSS).toContain('.settings-dialog button:where(:hover:not(:disabled)) {');
+    expect(CSS).not.toMatch(/\.settings-dialog button:hover/);
+  });
+
+  it('has a distinct hover, a selected, and a selected-while-hovered step', () => {
+    const hover = rule('.settings-sidebar nav button:hover');
+    const current = rule('.settings-sidebar nav button[aria-current]');
+    const both = rule('.settings-sidebar nav button[aria-current]:hover');
+    const pct = (r: string) => Number(/var\(--fg\) (\d+)%/.exec(r)?.[1]);
+    // Hover is lighter than selected, and hovering the selected one goes
+    // DEEPER, never back to a plain hover.
+    expect(pct(hover)).toBeLessThan(pct(current));
+    expect(pct(both)).toBeGreaterThan(pct(current));
+    expect(current).toMatch(/font-weight: 600/);
+    // Declared AFTER the selected rule, so it is the one that applies when
+    // both match (they are the same weight otherwise).
+    expect(CSS.indexOf(both)).toBeGreaterThan(CSS.indexOf(current));
+  });
+});
+
+/**
+ * THE RAIL'S THEME POPOVER IS NOT CLIPPED BY THE RAIL.
+ *
+ * `.dest-rail` is a 68px scroll container; an absolutely positioned 272px
+ * popover inside it was cut at the rail's edge ("theme switcher cropped").
+ */
+describe('the theme popover escapes the rail', () => {
+  const CSS = readFileSync(
+    join(dirname(fileURLToPath(import.meta.url)), 'SettingsMenu.css'),
+    'utf8',
+  );
+  it('is fixed, at a fixed width', () => {
+    const at = CSS.indexOf('.themeswitch-pop {');
+    const body = CSS.slice(at, CSS.indexOf('}', at));
+    expect(body).toMatch(/position: fixed;/);
+    // `100%` of a fixed box is the viewport.
+    expect(body).not.toMatch(/width:[^;]*100%/);
   });
 });

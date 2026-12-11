@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { themeInForce, useSettings } from '../settings';
 import { ThemePicker } from './SettingsMenu';
 import './SettingsMenu.css';
@@ -19,6 +19,36 @@ export function ThemeSwitch() {
   const settings = useSettings();
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLDivElement | null>(null);
+  const [place, setPlace] = useState<CSSProperties | undefined>(undefined);
+
+  // ── FIXED, BECAUSE THE RAIL CLIPS ───────────────────────────────────────
+  // The popover was `position: absolute` inside `.dest-rail`, which is a
+  // scroll container (`overflow-y: auto; overflow-x: clip`) 68px wide. A
+  // scroll container clips every descendant whose containing block is inside
+  // it, so a 272px popover showed its first 68px and the rest was cut —
+  // reported as "sidebar theme switcher cropped": tiles sliced in half,
+  // "Acme Da…" running into the edge. `fixed` takes the containing block out
+  // to the viewport, which no overflow on the way up can clip (nothing above
+  // it sets transform/filter/contain — checked live). The position is read
+  // off the foot it used to be anchored to, so it opens exactly where it did.
+  useLayoutEffect(() => {
+    if (!open) return;
+    const measure = () => {
+      const anchor = (wrap.current?.offsetParent as HTMLElement | null) ?? wrap.current;
+      if (!anchor) return;
+      const r = anchor.getBoundingClientRect();
+      // A short window scrolls the popover rather than pushing its top off
+      // the screen, where nothing could reach it.
+      setPlace({
+        left: Math.max(0, r.left),
+        bottom: window.innerHeight - r.top + 6,
+        maxHeight: Math.max(160, r.top - 18),
+      });
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -56,7 +86,7 @@ export function ThemeSwitch() {
           anywhere, and the picker inside is already a labelled radiogroup —
           `role="dialog"` would promise a modal that does not exist. */}
       {open && (
-        <div className="themeswitch-pop" aria-label="Theme">
+        <div className="themeswitch-pop" aria-label="Theme" style={place}>
           {/* Its own radio GROUP. Two pickers sharing `name="theme"` are one
               group to the browser, so the dialog's checked radio and this
               one's fight over a single selection and arrow-keys walk between

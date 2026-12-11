@@ -41,15 +41,32 @@ export function SettingsMenu() {
   // and this is a permission the browser grants to a device. Its own section
   // also gives the push state somewhere to explain itself (see PushSection),
   // which a one-line row never had room for.
+  //
+  // ── THERE IS NO "GENERAL" ─────────────────────────────────────────────
+  // General was three things: who you are signed in as and your Claude
+  // subscriptions — both TEAM-ONLY, both render nothing on a personal install
+  // — and the theme grid. So on a personal install it was the theme grid
+  // under a heading that promised more ("weird that general settings is just
+  // themes"). Each part is named for what it is now: Theme for everyone,
+  // Account where there is an account to show. A team install opens on
+  // Account, which is what General was opening to there.
+  const team = isTeamShell();
   const [section, setSection] = useState<
-    'general' | 'notifications' | 'secrets' | 'integrations' | 'machines' | 'installation' | 'team'
-  >('general');
+    | 'account'
+    | 'theme'
+    | 'notifications'
+    | 'secrets'
+    | 'integrations'
+    | 'machines'
+    | 'installation'
+    | 'team'
+  >(team ? 'account' : 'theme');
   const teamAdmin = useIsTeamAdmin();
-  // team-muxpad (identity batch): the sidebar's "who you are" opens General.
+  // team-muxpad (identity batch): the sidebar's "who you are" opens Account.
   useEffect(() => {
     const onOpen = (e: Event) => {
       const want = (e as CustomEvent<{ section?: string }>).detail?.section;
-      if (want === 'general') setSection('general');
+      if (want === 'account') setSection(isTeamShell() ? 'account' : 'theme');
       setOpenedOnce(true);
       setOpen(true);
     };
@@ -156,7 +173,8 @@ export function SettingsMenu() {
                       (routes/install.ts); hiding it is courtesy, not the lock. */}
                   {(teamAdmin
                     ? ([
-                        'general',
+                        'account',
+                        'theme',
                         'notifications',
                         'secrets',
                         'machines',
@@ -164,9 +182,9 @@ export function SettingsMenu() {
                         'team',
                       ] as const)
                     : isTeamShell()
-                      ? (['general', 'notifications', 'secrets', 'machines'] as const)
+                      ? (['account', 'theme', 'notifications', 'secrets', 'machines'] as const)
                       : ([
-                          'general',
+                          'theme',
                           'notifications',
                           'secrets',
                           'integrations',
@@ -193,9 +211,13 @@ export function SettingsMenu() {
                 <section hidden={section !== 'machines'} aria-label="Machines">
                   <MachinesSettings />
                 </section>
-                <section hidden={section !== 'general'} aria-label="General settings">
-                  <AccountSection />
-                  <ClaudeAccountsSection />
+                {team && (
+                  <section hidden={section !== 'account'} aria-label="Account">
+                    <AccountSection />
+                    <ClaudeAccountsSection />
+                  </section>
+                )}
+                <section hidden={section !== 'theme'} aria-label="Theme">
                   <ThemePicker chosen={themeInForce(settings)} />
                 </section>
                 {teamAdmin && (

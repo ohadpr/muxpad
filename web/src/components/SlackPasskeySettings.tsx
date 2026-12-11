@@ -24,7 +24,8 @@ export function SlackPasskeySettings({
    * this component is not rendered at all.
    */
   section?:
-    | 'general'
+    | 'account'
+    | 'theme'
     | 'notifications'
     | 'secrets'
     | 'integrations'
@@ -353,7 +354,7 @@ export function SlackPasskeySettings({
         </div>
         <p className="settings-note">Slack requests in any workspace use this passkey.</p>
       </section>
-      {section !== 'general' && error && (
+      {section !== 'account' && section !== 'theme' && error && (
         <p className="settings-error" role="alert">
           {error}
         </p>

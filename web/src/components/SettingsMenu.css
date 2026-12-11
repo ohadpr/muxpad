@@ -127,7 +127,21 @@
   cursor: pointer;
   font-weight: 500;
 }
-.settings-dialog button:hover:not(:disabled) {
+.settings-dialog button:where(:hover:not(:disabled)) {
+  /* ─── A BASE HOVER WEIGHS WHAT THE BASE DOES ──────────────────────────
+     This was `.settings-dialog button:hover:not(:disabled)` — (0,3,1), which
+     outranks every component rule in the dialog that styles a button by
+     class or by context. So it painted over the nav's selected pill
+     (`nav button[aria-current]`, (0,2,2)) and the section you were on
+     appeared to vanish the moment the pointer touched it; over the nav's own
+     transparent ground, where --settings-soft IS the sidebar colour, so
+     hovering any other section showed nothing at all; over the close glyph
+     and the setup-status button. Two rules had already escalated past it
+     (`.settings-text-button:hover`, `.settings-primary:hover`) — the arms
+     race this ends.
+     `:where()` makes the hover exactly as heavy as `.settings-dialog button`
+     above it, so it restyles a PLAIN button and nothing else. Anything that
+     sets its own background owns its own hover. */
   background: var(--settings-soft);
 }
 .settings-dialog button:disabled {
@@ -155,6 +169,15 @@
   border: 0;
   touch-action: manipulation;
 }
+/* Its own hover, now the base one no longer reaches it. Pointer-only: on the
+   touch arm the control has a filled plate, and a sticky hover after the tap
+   would repaint it. */
+@media (hover: hover) {
+  .settings-dialog .settings-close:hover {
+    color: var(--fg);
+    background: var(--settings-soft);
+  }
+}
 .settings-sidebar nav button {
   text-align: left;
   padding: 9px 12px;
@@ -164,10 +187,28 @@
   background: transparent;
   border: 0;
 }
+.settings-sidebar nav button {
+  transition-property: background-color, color;
+  transition-duration: 120ms;
+}
+/* ─── THREE STATES, AND THE FOURTH IS BOTH ──────────────────────────────
+   Hover is "you could go here", selected is "you are here". They are
+   different facts, so they must look different — and when they coincide
+   (pointer on the section you are already in) it has to STILL read as
+   selected, a shade deeper, never as a plain hover. Every step is the same
+   ink over the sidebar's own ground, so the ladder holds in every theme. The
+   selected step also keeps its weight, which no hover takes away. */
+.settings-sidebar nav button:hover {
+  color: var(--fg);
+  background: color-mix(in srgb, var(--fg) 5%, transparent);
+}
 .settings-sidebar nav button[aria-current] {
   color: var(--fg);
-  background: color-mix(in srgb, var(--fg) 8%, transparent);
+  background: color-mix(in srgb, var(--fg) 9%, transparent);
   font-weight: 600;
+}
+.settings-sidebar nav button[aria-current]:hover {
+  background: color-mix(in srgb, var(--fg) 12%, transparent);
 }
 .settings-body {
   min-width: 0;
@@ -218,6 +259,26 @@
 .settings-themes legend {
   padding: 0;
   font-weight: 500;
+}
+/* IN THE DIALOG, THE NAV IS THE HEADING. Theme is its own section now, so a
+   visible "Theme" legend would print the selected nav item back at you — the
+   repetition the dialog already refuses for every other section. The legend
+   stays for the radiogroup's accessible name; only the paint goes. The
+   rail's popover keeps it visible: there it is the popover's only title. */
+.settings-dialog .settings-themes {
+  padding-top: 0;
+  border-bottom: 0;
+}
+.settings-dialog .settings-themes legend {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.settings-dialog .settings-themes .theme-grid {
+  margin-top: 0;
 }
 /* The way back to the default. Quiet — it is the exception, not the action
    you came for — and full width so it reads as belonging to the grid above
@@ -444,7 +505,6 @@
 }
 .settings-dialog .settings-text-button:hover:not(:disabled) {
   color: var(--fg);
-  background: transparent;
   text-decoration: underline;
 }
 .settings-details {
@@ -836,6 +896,9 @@
   padding: 5px 9px;
   background: transparent;
 }
+.settings-setup-status > button:hover:not(:disabled) {
+  background: var(--settings-soft);
+}
 .settings-setup-command {
   margin: 0 0 16px;
   padding: 16px;
@@ -946,13 +1009,22 @@
   display: inline-flex;
   height: 100%;
 }
+/* FIXED, and placed by ThemeSwitch.tsx from the foot's rect: the rail is a
+   68px scroll container and clipped this to its own width ("theme switcher
+   cropped"). The two offsets below are only the first frame's fallback.
+   A FIXED WIDTH, because `100%` of a fixed box is the viewport. 300, not 272:
+   at 272 the three columns left a 67px label box and "GitHub Light" — the
+   longest name — ellipsed. */
 .themeswitch-pop {
-  position: absolute;
-  bottom: calc(100% + 6px);
+  position: fixed;
+  bottom: 70px;
   left: 0;
   z-index: 60;
-  width: max(272px, 100%);
+  width: 300px;
   max-width: calc(100vw - 24px);
+  box-sizing: border-box;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 4px 12px 10px;
   color: var(--fg);
   background: var(--bg-elev);

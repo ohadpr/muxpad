@@ -163,7 +163,7 @@ body:has(.update-banner) .claude-banner {
   max-width: 220px;
 }
 
-/* Settings → General → Claude subscriptions */
+/* Settings → Account → Claude subscriptions */
 .settings-claude {
   margin: 4px 0 16px;
 }

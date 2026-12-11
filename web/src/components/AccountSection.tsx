@@ -1,7 +1,7 @@
 import { displayName, useMe } from '../lib/me';
 
 /**
- * Settings → General: who you are signed in as (team-muxpad). Shows nothing
+ * Settings → Account: who you are signed in as (team-muxpad). Shows nothing
  * on an install with team sign-in off, where there is nobody to name.
  */
 export function AccountSection() {

@@ -534,7 +534,7 @@ export async function createWorkspaceAndGo(
 
 /**
  * team-muxpad (identity batch): WHO YOU ARE, at the foot of the sidebar — a
- * chip and a name that open Settings → General, and Sign out. Nothing on a
+ * chip and a name that open Settings → Account, and Sign out. Nothing on a
  * single-user install, where there is nobody to name.
  */
 export function IdentityFoot() {

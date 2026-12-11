@@ -89,7 +89,7 @@ describe('the welcome suggests, never requires', () => {
     expect(text).toMatch(/more capacity/);
     expect(text).toMatch(/usage limit the pool moves new work to the next/);
     expect(text).toMatch(/You don’t need to/);
-    expect(text).toContain('Settings → General → Claude subscriptions');
+    expect(text).toContain('Settings → Account → Claude subscriptions');
   });
 
   it('Skip is a real button, the same kind and size as the other choice', async () => {
