@@ -773,7 +773,7 @@ const SPEC = {
       `delete event ${p.event} from ${p.calendar} (${p.account}) — this occurrence only`,
   },
   'msgvault.draft-compose': {
-    validate: (p) => {
+    validate: (p, cfg) => {
       const to = Array.isArray(p.to) ? p.to : p.to ? [p.to] : [];
       if (!to.length) fail('Give at least one recipient');
       if (to.length > 20) fail('Too many recipients for one draft');
@@ -784,13 +784,22 @@ const SPEC = {
       // The mailbox is the BROKER's, never the payload's: an `account` an
       // agent sent is not read. It rides in the payload only so the dialog
       // shows it and the fingerprint binds it.
-      const sourceId = ownerDraftSourceId();
+      // THE CONFIG IS AN ARGUMENT, not a file read from in here. Both forms
+      // of the destination are legitimate — `--source-id` when the owner's
+      // `[[gmail.drafts]]` grant is keyed by one, `--account` otherwise — and
+      // which one this machine uses decided whether three tests passed. They
+      // asserted the `--account` form, so they were green on a machine
+      // configured by address and red on the machine that needs a source id,
+      // which is a suite reporting on the host rather than on the code. The
+      // same file already learned this once, for `--source-id` two tests
+      // below; this is the rest of that lesson.
+      const sourceId = pickDraftSourceId(cfg);
       return {
         to: to.map(String),
         subject: p.subject,
         body: p.body,
         sourceId,
-        account: sourceId ? null : ownerDraftAccount(),
+        account: sourceId ? null : pickDraftAccount(cfg),
       };
     },
     argv: (p) => [
@@ -878,10 +887,10 @@ export function msgvaultHelp(command) {
   return help;
 }
 
-export function validateMsgvault(action, raw) {
+export function validateMsgvault(action, raw, cfg = integrations()) {
   const spec = SPEC[action];
   if (!spec) fail('Unsupported action');
-  return spec.validate(raw && typeof raw === 'object' ? raw : {});
+  return spec.validate(raw && typeof raw === 'object' ? raw : {}, cfg);
 }
 
 export function describeMsgvault(action, payload) {

@@ -266,11 +266,19 @@ test('composing a new email names its recipients, and still cannot send', () => 
   //
   // What must still hold is the premise the whole approval model rests on:
   // a draft is created, never sent.
-  const p = validateMsgvault('msgvault.draft-compose', {
-    to: ['a@b.com', 'c@d.com'],
-    subject: 'Hello',
-    body: 'Text',
-  });
+  // BY ADDRESS, declared here rather than read off this machine — see
+  // BY_ADDRESS. The destination has two legitimate forms and the host's
+  // config decided which one ran, so this asserted whichever the author's
+  // laptop happened to use.
+  const p = validateMsgvault(
+    'msgvault.draft-compose',
+    {
+      to: ['a@b.com', 'c@d.com'],
+      subject: 'Hello',
+      body: 'Text',
+    },
+    BY_ADDRESS,
+  );
   const { args } = msgvaultArgv('msgvault.draft-compose', p, INSTALL);
   assert.deepEqual(args.slice(6), [
     'draft-compose',
@@ -610,6 +618,14 @@ test('the dialog says what will appear in the calendar, and that nobody is told'
 });
 
 /**
+ * The two shapes `/Library/muxpad/integrations.json` can take for a draft
+ * destination. Passed in explicitly so these tests describe the CODE and not
+ * the machine running them.
+ */
+const BY_ADDRESS = { draftAccount: 'me@example.com' };
+const BY_SOURCE = { draftAccount: 'me@example.com', draftSourceId: 4 };
+
+/**
  * WHICH MAILBOX A DRAFT GOES TO.
  *
  * A reply was found in a mailbox the owner had not looked in, and the dialog
@@ -624,14 +640,27 @@ test('a new email is drafted in the owner’s default mailbox, and the dialog na
   // constant here is what made the installed broker and the repo permanently
   // different files, and therefore what kept every fix from landing.
   assert.equal(OWNER_DRAFT_ACCOUNT, 'me@example.com');
-  const p = validateMsgvault('msgvault.draft-compose', {
-    to: ['a@b.com'],
-    subject: 'Hi',
-    body: 'Text',
-  });
-  const args = msgvaultArgv('msgvault.draft-compose', p, INSTALL).args;
-  assert.equal(args[args.indexOf('--account') + 1], 'me@example.com');
-  assert.match(describeMsgvault('msgvault.draft-compose', p), /in the me@example\.com mailbox/);
+  const compose = { to: ['a@b.com'], subject: 'Hi', body: 'Text' };
+
+  // BY ADDRESS — no `[[gmail.drafts]]` source id configured.
+  const byAddress = validateMsgvault('msgvault.draft-compose', compose, BY_ADDRESS);
+  const addressArgs = msgvaultArgv('msgvault.draft-compose', byAddress, INSTALL).args;
+  assert.equal(addressArgs[addressArgs.indexOf('--account') + 1], 'me@example.com');
+  assert.ok(!addressArgs.includes('--source-id'));
+  assert.match(
+    describeMsgvault('msgvault.draft-compose', byAddress),
+    /in the me@example\.com mailbox/,
+  );
+
+  // BY SOURCE ID — the form THIS machine is configured for, and the form the
+  // three tests here used to fail on. `--account` is deliberately absent: the
+  // grant msgvault gates on is keyed by the number, and naming the mailbox
+  // twice in two vocabularies is the bug documented at pickDraftSourceId.
+  const bySource = validateMsgvault('msgvault.draft-compose', compose, BY_SOURCE);
+  const sourceArgs = msgvaultArgv('msgvault.draft-compose', bySource, INSTALL).args;
+  assert.equal(sourceArgs[sourceArgs.indexOf('--source-id') + 1], '4');
+  assert.ok(!sourceArgs.includes('--account'));
+  assert.equal(bySource.account, null);
 });
 
 test('an agent cannot choose the mailbox or identity of a draft', () => {
@@ -660,8 +689,22 @@ test('an agent cannot choose the mailbox or identity of a draft', () => {
     assert.ok(given === -1 || args[given + 1] !== '7', action);
     assert.ok(!JSON.stringify(p).includes('someone-else'), action);
   }
-  const c = validateMsgvault('msgvault.draft-compose', sneaky);
-  assert.equal(c.account, ownerDraftAccount());
+  // Whichever form the destination takes, it comes from CONFIG and never from
+  // the payload. Both are asserted, so this says the same thing on every
+  // machine.
+  assert.equal(
+    validateMsgvault('msgvault.draft-compose', sneaky, BY_ADDRESS).account,
+    'me@example.com',
+  );
+  const viaSource = validateMsgvault('msgvault.draft-compose', sneaky, BY_SOURCE);
+  assert.equal(viaSource.account, null);
+  assert.equal(viaSource.sourceId, 4);
+  // And the live config, whichever this machine uses, agrees with one of them.
+  const live = validateMsgvault('msgvault.draft-compose', sneaky);
+  assert.ok(
+    live.sourceId ? live.account === null : live.account === ownerDraftAccount(),
+    'the live config resolved to neither form',
+  );
 });
 
 test('a reply goes to the mailbox its message came in to — and the dialog says so', () => {
