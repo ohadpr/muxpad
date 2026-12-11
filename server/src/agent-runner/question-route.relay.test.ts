@@ -21,7 +21,15 @@ import { spawnPtyd } from '../test-helpers/spawnPtyd.js';
 import { attachWsServer } from '../ws.js';
 
 let cleanup: (() => Promise<void>) | null = null;
+/**
+ * Every socket a test opened, terminated before the server closes. A test
+ * that FAILS mid-way never reaches its own `close()` calls, and `http.close`
+ * waits for open connections — so a failure used to surface as a 180 s hook
+ * timeout instead of the assertion that actually broke.
+ */
+const opened: WebSocket[] = [];
 afterEach(async () => {
+  for (const s of opened.splice(0)) s.terminate();
   if (cleanup) await cleanup();
   cleanup = null;
 });
@@ -70,6 +78,7 @@ async function boot() {
 type Frame = Record<string, unknown>;
 async function openSock(url: string) {
   const sock = new WebSocket(url);
+  opened.push(sock);
   const frames: Frame[] = [];
   const waiters: Array<{ pred: (f: Frame) => boolean; resolve: (f: Frame) => void }> = [];
   sock.on('message', (data) => {
