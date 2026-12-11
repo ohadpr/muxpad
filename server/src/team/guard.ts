@@ -138,6 +138,9 @@ export const API_POLICY: Record<string, Rule> = {
   crons: 'scoped',
   apps: 'scoped',
   nodes: 'admin',
+  // Settings → Installation (routes/install.ts): the install's own config.
+  // The handlers check again — this is not the only lock on it.
+  install: 'admin',
   // team/routes.ts — who am I, the people list, audit (admin-checked inside),
   // usage (per-viewer), visibility changes (owner-checked inside).
   me: 'team',

@@ -85,7 +85,7 @@ import { Hono } from 'hono';
  * while blocking it would break the ordinary "publish it, then open the link
  * in a muxpad URL pane" loop, which is an iframe.
  */
-const SANDBOX =
+export const SANDBOX =
   'sandbox allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads';
 
 /**

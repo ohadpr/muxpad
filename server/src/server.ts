@@ -32,6 +32,7 @@ import { allCardsRoutes, cardsRoutes } from './routes/cards.js';
 import { chatActionsRoutes } from './routes/chat-actions.js';
 import { cronsRoutes } from './routes/crons.js';
 import { eventsRoutes } from './routes/events.js';
+import { installRoutes } from './routes/install.js';
 import { nodesRoutes } from './routes/nodes.js';
 import { openRoutes } from './routes/open.js';
 import { paneIoRoutes } from './routes/pane-io.js';
@@ -536,6 +537,17 @@ export function createApp(deps: AppDeps): Hono {
   // not a transcript. A team server needs that more than a laptop does.
   // See routes/secrets.ts for what it deliberately is not (a vault).
   app.route('/api/secrets', secretsRoutes({ dataDir: resolved.dataDir }));
+  // Settings → Installation: the hand-edited config files, with checks that
+  // ask the real thing. Admin-only in team mode, enforced inside as well as by
+  // the guard (routes/install.ts).
+  app.route(
+    '/api/install',
+    installRoutes({
+      db: resolved.db,
+      dataDir: resolved.dataDir,
+      publicPort: resolved.publish?.publicPort ?? 7778,
+    }),
+  );
   app.route('/api/agent-launch', agentLaunchRoutes(resolved));
   // Durable schedules (`muxpad cron`). See docs/plans/2026-08-14-muxpad-cron.md.
   app.route(
