@@ -42,6 +42,7 @@ import {
   parseReportMarker,
 } from '../lib/chat-mention';
 import { fireTime } from '../lib/chat-voice';
+import { type SendKind, unconfirmedNote } from '../lib/question-sending';
 import type { SpawnWork } from '../lib/spawn-work';
 import { HighlightedText, Markdown } from './ChatMarkdown';
 import { ChatMentionCard, ChatMentionPill } from './ChatMentionPicker';
@@ -1518,6 +1519,8 @@ export function QuestionCard({
   onDismiss,
   from,
   onOpenFrom,
+  sending = null,
+  unconfirmed = null,
 }: {
   pending: PendingQuestion;
   onAnswer: (answers: Array<{ question: string; answers: string[] }>) => void;
@@ -1532,19 +1535,29 @@ export function QuestionCard({
   from?: QuestionAsker;
   /** Open the asking worker (its drawer card, or a navigation). */
   onOpenFrom?: () => void;
+  /**
+   * An answer or dismissal is in flight and awaiting the server's done frame.
+   * The card STAYS (see lib/question-sending) with its controls disabled.
+   */
+  sending?: SendKind | null;
+  /** The last send was never confirmed — controls are back, with this note. */
+  unconfirmed?: SendKind | null;
 }) {
   const qs = pending.questions;
   const [sel, setSel] = useState<Record<number, string[]>>({});
   const [otherOpen, setOtherOpen] = useState<Record<number, boolean>>({});
   const [otherText, setOtherText] = useState<Record<number, string>>({});
   const instant = qs.length === 1 && !qs[0]?.multiSelect;
+  // In flight: every control is off until the server confirms or the send
+  // times out. The card itself stays — see lib/question-sending.
+  const busy = sending !== null;
 
   const buildAnswers = (s: Record<number, string[]>) =>
     qs.map((q, i) => ({ question: q.question, answers: s[i] ?? [] }));
 
   const pick = (i: number, label: string) => {
     const q = qs[i];
-    if (!q) return;
+    if (!q || busy) return;
     let next: Record<number, string[]>;
     if (q.multiSelect) {
       const cur = sel[i] ?? [];
@@ -1611,7 +1624,10 @@ export function QuestionCard({
     // answered and the card is gone) resolves to no row and falls back exactly
     // as any other removed row does.
     <div className="chat-turn chat-turn-arrive chat-turn-assistant" data-eid={`q:${pending.qid}`}>
-      <div className={`chat-question${from ? ' -routed' : ''}`}>
+      <div
+        className={`chat-question${from ? ' -routed' : ''}${sending ? ' -sending' : ''}`}
+        aria-busy={sending ? true : undefined}
+      >
         {from ? (
           <div className="chat-question-from">
             {onOpenFrom ? (
@@ -1643,6 +1659,7 @@ export function QuestionCard({
                     key={o.label}
                     type="button"
                     className={`chat-question-option${on ? ' selected' : ''}`}
+                    disabled={busy}
                     onClick={() => pick(i, o.label)}
                     title={o.description ?? o.label}
                   >
@@ -1659,6 +1676,7 @@ export function QuestionCard({
                   // biome-ignore lint/a11y/noAutofocus: opened by an explicit tap on "Other…"
                   autoFocus
                   placeholder="Type your answer…"
+                  disabled={busy}
                   value={otherText[i] ?? ''}
                   onChange={(e) => setOtherText((t) => ({ ...t, [i]: e.target.value }))}
                   onKeyDown={(e) => {
@@ -1670,6 +1688,7 @@ export function QuestionCard({
                 <button
                   type="button"
                   className="chat-question-option chat-question-other"
+                  disabled={busy}
                   onClick={() => setOtherOpen((o) => ({ ...o, [i]: true }))}
                 >
                   <span className="chat-question-option-label">Other…</span>
@@ -1678,26 +1697,33 @@ export function QuestionCard({
             </div>
           </div>
         ))}
-        {instant && !onDismiss ? null : (
+        {unconfirmed && !busy ? (
+          <output className="chat-question-note">{unconfirmedNote(unconfirmed)}</output>
+        ) : null}
+        {instant && !onDismiss && !busy ? null : (
           <div className="chat-question-foot">
+            {instant && sending === 'answer' ? (
+              <output className="chat-question-status">Sending…</output>
+            ) : null}
             {onDismiss ? (
               <button
                 type="button"
                 className="chat-question-dismiss"
+                disabled={busy}
                 onClick={onDismiss}
                 title="Close without answering — the agent is told you dismissed it"
               >
-                Dismiss
+                {sending === 'dismiss' ? 'Dismissing…' : 'Dismiss'}
               </button>
             ) : null}
             {instant ? null : (
               <button
                 type="button"
                 className="chat-question-submit"
-                disabled={!complete}
+                disabled={!complete || busy}
                 onClick={() => onAnswer(buildAnswers(withPendingOther()))}
               >
-                {qs.length > 1 ? 'Send answers' : 'Send answer'}
+                {sending === 'answer' ? 'Sending…' : qs.length > 1 ? 'Send answers' : 'Send answer'}
               </button>
             )}
           </div>

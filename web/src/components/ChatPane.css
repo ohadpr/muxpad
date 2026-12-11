@@ -2185,6 +2185,27 @@ button.chat-question-from-name:hover {
   border-color: var(--chat-accent);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--chat-accent) 18%, transparent);
 }
+/* IN FLIGHT: the card stays, its controls rest until the server confirms. */
+.chat-question.-sending .chat-question-option,
+.chat-question.-sending .chat-question-other-input {
+  opacity: 0.6;
+  cursor: default;
+}
+.chat-question-status {
+  margin-right: auto;
+  font-size: 0.75rem;
+  color: var(--chat-dim);
+}
+.chat-question-note {
+  font-size: 0.75rem;
+  line-height: 1.4;
+  color: var(--chat-dim);
+  text-wrap: pretty;
+}
+.chat-question-dismiss:disabled {
+  cursor: default;
+  background: transparent;
+}
 .chat-question-foot {
   display: flex;
   align-items: center;

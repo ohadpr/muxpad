@@ -129,6 +129,14 @@ import { showFolderChip } from '../lib/nav-row-affordances';
 import { type WorkspaceTabs, paneIndex } from '../lib/nav-search';
 import { type SendGuard, freshGuard, isDoubleFire } from '../lib/one-send';
 import {
+  type SendingState,
+  cardKey,
+  emptySending,
+  expire,
+  markSending,
+  settled,
+} from '../lib/question-sending';
+import {
   type HighlightRun,
   highlightRuns,
   queryTerms,
@@ -2232,6 +2240,16 @@ export const ChatPane = memo(function ChatPane({
   const [question, setQuestion] = useState<PendingQuestion | null>(null);
   // Questions this chat's sub-chats are waiting on — see `worker-question`.
   const [workerQuestions, setWorkerQuestions] = useState<WorkerQuestion[]>([]);
+  // Cards whose answer/dismiss is awaiting the server's confirmation. A card is
+  // removed by the server's done frame, never by the click — see
+  // lib/question-sending for the stale-runner hang that rule prevents.
+  const [qSend, setQSend] = useState<SendingState>(emptySending);
+  const qSendLive = Object.keys(qSend.sending).length > 0;
+  useEffect(() => {
+    if (!qSendLive) return;
+    const t = setInterval(() => setQSend((s) => expire(s, Date.now())), 1000);
+    return () => clearInterval(t);
+  }, [qSendLive]);
   // Live per-task subagent progress, keyed by the Task tool-use id.
   const [subagents, setSubagents] = useState<Record<string, SubagentProgress>>({});
   /** Background shell commands running right now (not sub-agents — see the
@@ -2418,6 +2436,8 @@ export const ChatPane = memo(function ChatPane({
     setNotice(null);
     setOptimisticUser(null);
     setQuestion(null);
+    setWorkerQuestions([]);
+    setQSend(emptySending());
     setSubagents({});
     setHasMoreOlder(true);
     setLoadingOlder(false);
@@ -2522,6 +2542,9 @@ export const ChatPane = memo(function ChatPane({
         }
         setQuestion(msg.question ?? null);
         setWorkerQuestions(msg.workerQuestions ?? []);
+        // A fresh snapshot is the authority on what is still open: anything
+        // listed comes back with live controls, anything settled is gone.
+        setQSend(emptySending());
         // Mirror the hello exactly: no status means no live runner status —
         // a stale chip would keep offering controls that go nowhere.
         setAgentStatus(msg.status ?? null);
@@ -2757,6 +2780,7 @@ export const ChatPane = memo(function ChatPane({
         setQuestion({ qid: msg.qid, questions: msg.questions });
       } else if (msg.t === 'question-done') {
         setQuestion((q) => (q?.qid === msg.qid ? null : q));
+        setQSend((s) => settled(s, cardKey(msg.qid)));
       } else if (msg.t === 'worker-question') {
         const wq: WorkerQuestion = { qid: msg.qid, questions: msg.questions, from: msg.from };
         // Upsert: a worker's reconnecting runner re-emits the same qid.
@@ -2768,6 +2792,7 @@ export const ChatPane = memo(function ChatPane({
         setWorkerQuestions((list) =>
           list.filter((w) => !(w.qid === msg.qid && w.from.paneId === msg.paneId)),
         );
+        setQSend((s) => settled(s, cardKey(msg.qid, msg.paneId)));
       } else if (msg.t === 'queue') {
         // The server-owned pending queue changed (a send parked, drained, or was
         // cancelled — possibly from another device). Render it verbatim.
@@ -3302,11 +3327,13 @@ export const ChatPane = memo(function ChatPane({
    * can carry on with a safe default or stop and say what it needs. `pane` is
    * set for a sub-chat's routed question: the frame goes to THAT worker.
    */
+  //
+  // NOT OPTIMISTIC. The card is marked sending and stays until the server's
+  // done frame: a runner on an older build ignores `dismiss`, and removing the
+  // card on click would have hidden a question the worker is still blocked on.
   const dismissQuestion = (qid: string, pane?: string) => {
     wsRef.current?.send(JSON.stringify({ t: 'dismiss', qid, ...(pane ? { pane } : {}) }));
-    if (pane)
-      setWorkerQuestions((list) => list.filter((w) => !(w.qid === qid && w.from.paneId === pane)));
-    else setQuestion((q) => (q?.qid === qid ? null : q));
+    setQSend((s) => markSending(s, cardKey(qid, pane), 'dismiss', Date.now()));
   };
   const answerWorkerQuestion = (
     wq: WorkerQuestion,
@@ -3315,9 +3342,10 @@ export const ChatPane = memo(function ChatPane({
     wsRef.current?.send(
       JSON.stringify({ t: 'answer', qid: wq.qid, answers, pane: wq.from.paneId }),
     );
-    setWorkerQuestions((list) =>
-      list.filter((w) => !(w.qid === wq.qid && w.from.paneId === wq.from.paneId)),
-    );
+    // Same rule as dismiss: the root is relaying to a runner it cannot see,
+    // and the server drops an answer it cannot route. Only its done frame
+    // proves the worker got it.
+    setQSend((s) => markSending(s, cardKey(wq.qid, wq.from.paneId), 'answer', Date.now()));
   };
 
   // File picker → upload via the same attachments endpoint the TUI composer
@@ -6369,6 +6397,8 @@ export const ChatPane = memo(function ChatPane({
                 }
                 onAnswer={(answers) => answerWorkerQuestion(wq, answers)}
                 onDismiss={() => dismissQuestion(wq.qid, wq.from.paneId)}
+                sending={qSend.sending[cardKey(wq.qid, wq.from.paneId)]?.kind ?? null}
+                unconfirmed={qSend.unconfirmed[cardKey(wq.qid, wq.from.paneId)] ?? null}
               />
             ))}
             {question ? (
@@ -6377,6 +6407,8 @@ export const ChatPane = memo(function ChatPane({
                 pending={question}
                 onAnswer={(answers) => answerQuestion(question.qid, answers)}
                 onDismiss={() => dismissQuestion(question.qid)}
+                sending={qSend.sending[cardKey(question.qid)]?.kind ?? null}
+                unconfirmed={qSend.unconfirmed[cardKey(question.qid)] ?? null}
               />
             ) : null}
             {/* Work this chat DIRECTED at another one. Furniture at the foot of

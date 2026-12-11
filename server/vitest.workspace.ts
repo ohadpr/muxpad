@@ -36,6 +36,7 @@ const SERIAL = [
   'src/agent-runner/auth-recovery.test.ts',
   'src/agent-runner/notify.test.ts',
   'src/agent-runner/relay.test.ts',
+  'src/agent-runner/question-route.relay.test.ts',
   'src/agent-runner/subagent-leak.test.ts',
   'src/agent-runner/subagent-mirror.test.ts',
   'src/cli-spawn.test.ts',
