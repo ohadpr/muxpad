@@ -18,8 +18,36 @@ const SAFE_ERRORS = new Set([
 // Only errors created here can carry an allowlisted diagnostic into the broker.
 // Never retain Slack body/message/scopes/headers or a fetch/JSON exception.
 const safeFailures = new WeakMap();
-function slackFailure(code, needed) {
+function slackFailure(code, needed, method) {
   const error = new Error('Slack request failed');
+  /**
+   * ── THE REASON WAS BEING DESTROYED, NOT JUST WITHHELD ─────────────────
+   *
+   * Only allowlisted codes reach the agent, which is right: a Slack response
+   * body can describe the workspace, and an agent is not entitled to it. But
+   * a code that is NOT on the list was dropped on the floor — not surfaced,
+   * not logged, gone. So "Slack request failed; inspect Slack before
+   * retrying" was the whole of what anybody got, the OWNER INCLUDED, and
+   * there was nothing in Slack to inspect that would explain it.
+   *
+   * This goes to the broker's own log, which runs under a root-owned account
+   * no agent can read. The code is a fixed vocabulary from Slack's API docs
+   * and is matched against a strict pattern before printing, so a hostile
+   * value cannot forge log lines. The BODY is still never touched.
+   */
+  const printable =
+    code === undefined
+      ? 'muxpad rejected the shape of the reply (not a Slack error)'
+      : typeof code === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(code)
+        ? code
+        : 'a code muxpad would not print';
+  const listed = typeof code === 'string' && SAFE_ERRORS.has(code);
+  const needs =
+    typeof needed === 'string' && /^[a-z][a-z0-9:._-]{0,80}$/.test(needed)
+      ? ` (needs ${needed})`
+      : '';
+  const hidden = listed ? '' : ' — withheld from the agent, which was told only that it failed';
+  console.error(`[slack] ${method ?? 'call'} failed: ${printable}${needs}${hidden}`);
   if (typeof code === 'string' && SAFE_ERRORS.has(code)) {
     // ── `missing_scope` ALONE IS NOT ACTIONABLE ──────────────────────────
     //
@@ -112,7 +140,8 @@ export function slackClient(token, team, channels = []) {
     } catch {
       throw slackFailure();
     }
-    if (!response.ok || result?.ok !== true) throw slackFailure(result?.error, result?.needed);
+    if (!response.ok || result?.ok !== true)
+      throw slackFailure(result?.error, result?.needed, method);
     return result;
   }
   return {

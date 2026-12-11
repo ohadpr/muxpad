@@ -1300,7 +1300,12 @@ export class Broker {
         const code = safeSlackErrorCode(error);
         r.error = code
           ? `Slack request failed (${code}); inspect Slack before retrying`
-          : 'Slack request failed; inspect Slack before retrying';
+          : // NOT "inspect Slack": the two ways to land here are a code muxpad
+            // does not pass through, and muxpad rejecting the shape of Slack's
+            // reply — and in the second there is nothing in Slack to find. The
+            // code itself is in the broker's log, which the owner can read and
+            // an agent cannot.
+            'Slack request failed for a reason muxpad does not pass through; the code is in the broker log. Do not retry blindly.';
       }
     } finally {
       this.uploads.delete(r.id);
