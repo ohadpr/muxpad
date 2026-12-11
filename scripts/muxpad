@@ -996,6 +996,10 @@ usage: muxpad msgvault <verb>
 
 read:
   search "<gmail-like query>" [--limit=N]   search your mail
+      A DATE FILTER ALONE DOES NOT MEAN MAIL: calendar events share the
+      index and an event's date is its sent_at, so newer_than:1d matches
+      a holiday in 2031. Add message_type:email (or meeting_transcript,
+      calendar_event, sms, mms, whatsapp, teams) to say which you mean.
   show-message <id>                         one message in full
   show-thread <id>                          the thread around a message
   attachment <content_hash> [--out=PATH]    save one attachment (hash from show-message)

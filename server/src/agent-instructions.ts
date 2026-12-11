@@ -428,6 +428,22 @@ export const INSTRUCTION_TOPICS: Readonly<Record<string, string>> = {
   Quote a query that contains spaces, exactly as you would for msgvault
   itself: \`muxpad msgvault search 'from:x@y.com newer_than:30d'\`.
 
+  **A DATE FILTER WITHOUT \`message_type:email\` DOES NOT MEAN MAIL.** The
+  archive holds calendar events in the same index as messages, and an event's
+  date is its \`sent_at\` — so \`newer_than:1d\` matches a holiday in 2031,
+  and a date-ordered page comes back full of them. Ask for the type you mean:
+
+      muxpad msgvault search 'newer_than:1d message_type:email'
+
+  \`message_type:\` takes email, meeting_transcript, calendar_event, sms,
+  mms, whatsapp, teams. It is an ALLOWLIST with no negation, which is why this
+  is a thing you write rather than a default here: defaulting to email would
+  silently answer "find the WhatsApp from Dana" with nothing.
+
+  Measured 2026-12-10: a stalled-sync report ("newest mail in the archive is
+  from yesterday") was this and nothing else. The sync was fine; the query was
+  reading 2031 calendar rows as the newest mail.
+
   CALENDAR — \`--account\` MUST NAME AN ACCOUNT THAT HAS CALENDAR CONTROL,
   and that is the whole rule. A mail address that happens to exist is not one.
 
