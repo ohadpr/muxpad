@@ -72,7 +72,9 @@ describe('the ask_user card’s density', () => {
   it('keeps the paddings and gaps that were measured, not the ones that felt right', () => {
     expect(rule('.chat-question')).toContain('gap: 10px');
     expect(rule('.chat-question-options')).toContain('gap: 4px');
-    expect(rule('.chat-question-option')).toContain('padding: 5px 10px');
+    // 5px 10px until the polish pass: that row was ~30px tall, under the 40px
+    // minimum hit area. The 40px is now the floor and the padding follows it.
+    expect(rule('.chat-question-option')).toContain('padding: 9px 12px');
   });
 });
 
@@ -127,5 +129,60 @@ describe('the second density pass', () => {
     // stacked 177px. The fill was the readability problem, not the position.
     expect(rule('.chat-question-head')).toContain('align-items: baseline');
     expect(rule('.chat-question-head')).not.toContain('flex-direction: column');
+  });
+});
+
+/**
+ * THE POLISH PASS, from a screenshot of a two-question card: the questions
+ * read as one run-on block, card and rows shared a corner radius, "Send
+ * answers" looked switched off, every label was bold, and the free-text input
+ * looked like a different control from the rows above it.
+ */
+describe('the polish pass', () => {
+  const px = (r: string, prop: string) =>
+    Number(new RegExp(`(?:^|;|\\n)\\s*${prop}:\\s*(\\d+)px`).exec(r)?.[1]);
+
+  it('nests the corners: card radius = row radius + card padding', () => {
+    const card = rule('.chat-question');
+    const row = rule('.chat-question-option');
+    expect(px(card, 'border-radius')).toBe(px(row, 'border-radius') + px(card, 'padding'));
+  });
+
+  it('separates stacked questions', () => {
+    const seam = rule('.chat-question-block ~ .chat-question-block');
+    expect(seam).toContain('padding-top');
+    expect(seam).toContain('box-shadow');
+  });
+
+  it('gives every control a 40px hit area', () => {
+    for (const sel of [
+      '.chat-question-option',
+      '.chat-question-other-input',
+      '.chat-question-submit',
+      '.chat-question-dismiss',
+      '.chat-question-from-name',
+    ]) {
+      expect(px(rule(sel), 'min-height'), sel).toBeGreaterThanOrEqual(40);
+    }
+  });
+
+  it('draws the free-text input at the same weight as the rows', () => {
+    const row = rule('.chat-question-option');
+    const input = rule('.chat-question-other-input');
+    expect(px(input, 'border-radius')).toBe(px(row, 'border-radius'));
+    expect(input).toContain('border: 1px solid var(--chat-border)');
+  });
+
+  it('does not bold every label — weight marks the selected one', () => {
+    expect(rule('.chat-question-option-label')).toContain('font-weight: 500');
+    expect(rule('.chat-question-option.selected .chat-question-option-label')).toContain(
+      'font-weight: 600',
+    );
+  });
+
+  it('makes disabled look disabled by colour, not by fading the primary', () => {
+    const off = rule('.chat-question-submit:disabled');
+    expect(off).not.toContain('opacity');
+    expect(off).toContain('background:');
   });
 });

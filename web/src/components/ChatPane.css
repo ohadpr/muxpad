@@ -1980,15 +1980,58 @@
   flex-direction: column;
   gap: 10px;
   max-width: 620px;
-  padding: 10px 12px;
+  padding: 12px;
   border: 1px solid color-mix(in srgb, var(--chat-accent) 35%, var(--chat-border));
-  border-radius: 12px;
+  /* CONCENTRIC: outer radius = inner radius + padding (8 + 12). Card and
+     option rows used to share one radius, so the corners did not nest. */
+  border-radius: 20px;
   background: color-mix(in srgb, var(--chat-accent) 6%, var(--chat-panel));
 }
 .chat-question-block {
   display: flex;
   flex-direction: column;
   gap: 5px;
+}
+/* TWO QUESTIONS ARE TWO QUESTIONS. Stacked with only the card gap between
+   them, the second header read as one more option of the first — one run-on
+   block. A hairline and a little air restore the seam; shadow, not border,
+   so it takes the card's tint instead of fighting it. */
+.chat-question-block ~ .chat-question-block {
+  margin-top: 4px;
+  padding-top: 12px;
+  box-shadow: 0 -1px 0 color-mix(in srgb, var(--chat-accent) 18%, var(--chat-border));
+}
+/* WHO IS ASKING — a sub-chat's question shown in its root chat. */
+.chat-question-from {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: -8px 0 -6px;
+  font-size: 0.75rem;
+  color: var(--chat-dim);
+}
+.chat-question-from-name {
+  /* 40px tall so it is a real target; the negative margin above keeps it
+     from adding that height to the card. */
+  min-height: 40px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--chat-fg);
+  font: inherit;
+  font-weight: 600;
+}
+button.chat-question-from-name {
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--chat-dim) 45%, transparent);
+  text-underline-offset: 3px;
+  transition: text-decoration-color 120ms ease;
+}
+button.chat-question-from-name:hover {
+  text-decoration-color: var(--chat-fg);
 }
 .chat-question-head {
   display: flex;
@@ -2023,6 +2066,7 @@
      smaller than the body text around it. */
   font-size: 0.90625rem;
   font-weight: 550;
+  text-wrap: pretty;
 }
 .chat-question-options {
   display: flex;
@@ -2051,7 +2095,7 @@
   /* A pill reads as one of a set at a glance, where a rounded rectangle the
      width of its text reads as a stray button. */
   border-radius: 999px;
-  padding: 5px 13px;
+  padding: 9px 14px;
 }
 /* …and "Other…" stops being a chip among the real answers. It is not one of
    them — it is the way out of them — so it is the quiet thing at the end of
@@ -2074,7 +2118,11 @@
    lets them share a line and wrap together. */
 .chat-question-option {
   display: block;
-  padding: 5px 10px;
+  /* 40px MINIMUM HIT AREA. At 5px it was ~30px, and rows 4px apart cannot be
+     grown with a pseudo-element without their targets overlapping — so the
+     row itself is the target. 9px + ~18px line + 2px border = 40px. */
+  min-height: 40px;
+  padding: 9px 12px;
   line-height: 1.38;
   border: 1px solid var(--chat-border);
   border-radius: 8px;
@@ -2093,6 +2141,11 @@
 }
 .chat-question-option-label {
   font-size: 0.8125rem;
+  /* 500, not 600: bold on EVERY label is no emphasis at all, and a column of
+     it read as shouting. Weight now marks the one you picked. */
+  font-weight: 500;
+}
+.chat-question-option.selected .chat-question-option-label {
   font-weight: 600;
 }
 .chat-question-option-desc {
@@ -2113,30 +2166,77 @@
   font-weight: 500;
 }
 .chat-question-other-input {
-  padding: 8px 11px;
-  border: 1px solid var(--chat-border-strong);
-  border-radius: 10px;
+  /* THE SAME WEIGHT AS THE ROWS ABOVE IT — same height, radius, border and
+     type. It had a stronger border and a bigger radius, so the free-text
+     answer looked like a different control bolted under the options. */
+  min-height: 40px;
+  padding: 9px 12px;
+  border: 1px solid var(--chat-border);
+  border-radius: 8px;
   background: var(--chat-panel);
   color: var(--chat-fg);
+  font: inherit;
   font-size: 0.8125rem;
+  line-height: 1.38;
   outline: none;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
 }
 .chat-question-other-input:focus {
   border-color: var(--chat-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--chat-accent) 18%, transparent);
+}
+.chat-question-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.chat-question-dismiss {
+  min-height: 40px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--chat-dim);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, scale 120ms ease;
+}
+.chat-question-dismiss:hover {
+  background: color-mix(in srgb, var(--chat-fg) 7%, transparent);
+  color: var(--chat-fg);
+}
+.chat-question-dismiss:active {
+  scale: 0.96;
 }
 .chat-question-submit {
-  align-self: flex-end;
-  padding: 7px 16px;
+  min-height: 40px;
+  padding: 0 18px;
   border: 0;
   border-radius: 999px;
   background: var(--chat-accent);
   color: var(--chat-accent-fg);
+  font: inherit;
   font-size: 0.8125rem;
   font-weight: 650;
   cursor: pointer;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--chat-accent) 30%, transparent), inset 0 1px 0
+    rgba(255, 255, 255, 0.14);
+  transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease, scale 120ms ease;
 }
+.chat-question-submit:active:not(:disabled) {
+  scale: 0.96;
+}
+/* DISABLED READS AS DISABLED, AND ENABLED AS ENABLED. A 45%-opacity accent
+   was a pale lavender that looked switched off even when it was live — and
+   when it really was off, it still looked like the primary action. Off is now
+   neutral; only an answer you can send wears the accent. */
 .chat-question-submit:disabled {
-  opacity: 0.45;
+  background: color-mix(in srgb, var(--chat-fg) 8%, var(--chat-panel));
+  color: var(--chat-dim);
+  box-shadow: none;
   cursor: default;
 }
 
