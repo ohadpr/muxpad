@@ -29,7 +29,10 @@ import {
 import { z } from 'zod';
 import { capsAllower, readAgentInstructions } from '../../agent-instructions.js';
 import { readChatModeOverlay, wrapModeNote } from '../../agent-modes.js';
-import { findTranscript } from '../../chat/TranscriptReader.js';
+// Every lookup here asks "can the SDK resume this session?", and under a
+// pooled account it can only resume from the pool root — so the lookup copies
+// a pre-pool transcript in first (see findTranscriptForResume).
+import { findTranscriptForResume as findTranscript } from '../../chat/TranscriptReader.js';
 import {
   type Account,
   AccountPool,

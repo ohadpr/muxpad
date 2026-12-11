@@ -5,7 +5,8 @@ import { Hono } from 'hono';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { initApiAuth, resetApiAuthForTest } from '../api-auth.js';
 import type { ClaudeConnector } from '../claude-accounts/connect.js';
-import { AccountPool } from '../claude-accounts/pool.js';
+import { ensurePoolRoot } from '../claude-accounts/enroll.js';
+import { AccountPool, readAccountConfig } from '../claude-accounts/pool.js';
 import { __resetPaneKeys, initPaneKeys, paneKeyFor } from '../pane-key.js';
 import { openDb } from '../store/db.js';
 import { teamClaudeRoutes } from './claude-onboarding.js';
@@ -87,9 +88,35 @@ const idOf = async (a: Hono, who: Record<string, string>) =>
 
 /** A pool with the install's own account and one person's. */
 function pool(ownerId: string) {
-  const acct = join(dir, 'claude-accounts', 'alice');
-  mkdirSync(acct, { recursive: true });
-  symlinkSync(join(dir, 'primary', 'projects'), join(acct, 'projects'));
+  // A POOL file: every account links to the muxpad-owned pool root. `spare`
+  // was added with the CLI and belongs to nobody.
+  const root = ensurePoolRoot(dir);
+  const link = (id: string) => {
+    const acct = join(dir, 'claude-accounts', id);
+    mkdirSync(acct, { recursive: true });
+    symlinkSync(join(root, 'projects'), join(acct, 'projects'));
+    return acct;
+  };
+  writeFileSync(
+    join(dir, 'claude-accounts.json'),
+    JSON.stringify({
+      version: 1,
+      shared: 'pool',
+      preferred: 'spare',
+      accounts: [
+        { id: 'spare', label: 'Spare', configDir: link('spare'), priority: 0 },
+        { id: 'alice', label: 'Alice', configDir: link('alice'), priority: 1, owner: ownerId },
+      ],
+    }),
+  );
+  return AccountPool.open(dir) as AccountPool;
+}
+
+/** What `muxpad claude-account add backup` writes on a solo install. */
+function legacyPool() {
+  const backup = join(dir, 'claude-accounts', 'backup');
+  mkdirSync(backup, { recursive: true });
+  symlinkSync(join(dir, 'primary', 'projects'), join(backup, 'projects'));
   writeFileSync(
     join(dir, 'claude-accounts.json'),
     JSON.stringify({
@@ -97,11 +124,10 @@ function pool(ownerId: string) {
       preferred: 'primary',
       accounts: [
         { id: 'primary', label: 'Primary', configDir: join(dir, 'primary'), priority: 0 },
-        { id: 'alice', label: 'Alice', configDir: acct, priority: 1, owner: ownerId },
+        { id: 'backup', label: 'Backup', configDir: backup, priority: 1 },
       ],
     }),
   );
-  return AccountPool.open(dir) as AccountPool;
 }
 
 describe('first run', () => {
@@ -255,7 +281,7 @@ describe('the admin view', () => {
       status: 'allowed',
       unifiedWindows: { five_hour: { utilization: 0.41, resetsAt: Date.now() / 1000 + 3600 } },
     });
-    p.markCredential('primary', 'dead', 'expired');
+    p.markCredential('spare', 'dead', 'expired');
     const { status, body } = await call(a, 'GET', '/api/team/claude-pool', BOSS);
     expect(status).toBe(200);
     const alice = body.accounts.find((x: any) => x.id === 'alice');
@@ -265,7 +291,7 @@ describe('the admin view', () => {
       health: { state: 'ok' },
       usage: [{ scope: 'five_hour', utilization: 41 }],
     });
-    expect(body.accounts.find((x: any) => x.id === 'primary')).toMatchObject({
+    expect(body.accounts.find((x: any) => x.id === 'spare')).toMatchObject({
       owner: null,
       preferred: true,
       health: { state: 'signed_out' },
@@ -279,5 +305,58 @@ describe('the admin view', () => {
     expect(JSON.stringify(body)).not.toContain(dir);
     expect(JSON.stringify(body)).not.toMatch(/configDir|token/i);
     p.close();
+  });
+});
+
+describe('a pool that still shares one person’s profile', () => {
+  it('nobody is nagged and nobody can connect until an admin moves it', async () => {
+    const { a } = app();
+    legacyPool();
+    const { body } = await mine(a, ALICE);
+    expect(body.needs).toBe('never_connected');
+    expect(body.prompt).toBeNull();
+    expect(body.blocked).toMatch(/admin has to move it/);
+  });
+
+  it('the admin sees the plan; members cannot see or run it', async () => {
+    const { a } = app();
+    await idOf(a, BOSS);
+    legacyPool();
+    const view = (await call(a, 'GET', '/api/team/claude-pool', BOSS)).body;
+    expect(view.conversion).toMatchObject({ needed: true, blocked: null });
+    expect(view.conversion.steps.map((s: any) => [s.id, s.action])).toEqual([
+      ['primary', 'disable'],
+      ['backup', 'relink'],
+    ]);
+    const r = await call(a, 'POST', '/api/team/claude-pool/convert', ALICE, { confirm: true });
+    expect(r.status).toBe(403);
+  });
+
+  it('converting needs an explicit confirm, then copies muxpad’s own chats', async () => {
+    const { a, db } = app();
+    await idOf(a, BOSS);
+    legacyPool();
+    mkdirSync(join(dir, 'primary', 'projects', '-repo'), { recursive: true });
+    writeFileSync(join(dir, 'primary', 'projects', '-repo', 'sid-1.jsonl'), 'chat');
+    writeFileSync(join(dir, 'primary', 'projects', '-repo', 'not-ours.jsonl'), 'private');
+    const pane = await seedPane(db);
+    db.prepare(
+      `INSERT INTO agent_sessions (id, pane_id, assistant, current_sid, lineage, created_at, updated_at)
+       VALUES ('as1', ?, 'claude', 'sid-1', '["sid-0"]', 0, 0)`,
+    ).run(pane);
+
+    const unconfirmed = await call(a, 'POST', '/api/team/claude-pool/convert', BOSS, {});
+    expect(unconfirmed.status).toBe(400);
+    expect(readAccountConfig(dir)?.shared).toBeUndefined();
+
+    const r = await call(a, 'POST', '/api/team/claude-pool/convert', BOSS, { confirm: true });
+    expect(r.body).toEqual({
+      ok: true,
+      relinked: ['backup'],
+      disabled: ['primary'],
+      transcripts: 1,
+    });
+    expect(readAccountConfig(dir)?.shared).toBe('pool');
+    expect((await mine(a, ALICE)).body).toMatchObject({ blocked: null, prompt: 'never_connected' });
   });
 });

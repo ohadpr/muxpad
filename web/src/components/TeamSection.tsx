@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { req } from '../api';
-import { type AccountHealth, type QuotaUse, windowName } from '../lib/claude-onboarding';
+import {
+  type AccountHealth,
+  type ConversionPlan,
+  type QuotaUse,
+  windowName,
+} from '../lib/claude-onboarding';
 import { type TeamUser, useMe } from '../lib/me';
 
 /**
@@ -217,6 +222,7 @@ interface PoolView {
     usage: QuotaUse[];
   }[];
   people: { id: string; name: string | null; email: string; account: string | null }[];
+  conversion?: ConversionPlan;
 }
 
 function healthText(h: AccountHealth): string {
@@ -239,17 +245,76 @@ function healthText(h: AccountHealth): string {
  */
 function ClaudePool() {
   const [pool, setPool] = useState<PoolView | null>(null);
-  useEffect(() => {
+  const [note, setNote] = useState<string | null>(null);
+  const load = useCallback(() => {
     req<PoolView>('/api/team/claude-pool')
-      // An older server answers something else (or nothing); draw nothing.
       .then((r) => setPool(Array.isArray(r?.accounts) && Array.isArray(r?.people) ? r : null))
       .catch(() => setPool(null));
   }, []);
+  // An older server answers something else (or nothing); `load` draws nothing then.
+  useEffect(() => {
+    load();
+  }, [load]);
   if (!pool) return null;
   const missing = pool.people.filter((p) => !p.account);
+  const plan = pool.conversion;
+  // EXPLICIT, AND ONLY AFTER READING. The repair rewrites links in profiles
+  // somebody set up by hand; the consequences are listed and confirmed first.
+  const convert = () => {
+    if (!plan?.needed || plan.blocked) return;
+    if (
+      !window.confirm(
+        `Move the Claude account pool to a muxpad-owned profile?\n\n${plan.consequences.map((c) => `• ${c}`).join('\n')}`,
+      )
+    )
+      return;
+    void req<{ ok: boolean; error?: string; transcripts?: number }>(
+      '/api/team/claude-pool/convert',
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ confirm: true }),
+      },
+    )
+      .then((r) =>
+        setNote(r.ok ? `Moved. ${r.transcripts ?? 0} chat transcripts copied.` : (r.error ?? '')),
+      )
+      .then(load)
+      .catch((e: Error) => setNote(e.message));
+  };
   return (
     <>
       <h3>Claude subscriptions</h3>
+      {plan?.needed ? (
+        <div className="settings-team-pool-convert">
+          <p className="settings-team-note">
+            <strong>This pool shares one person’s Claude profile</strong> ({plan.source}): its
+            history, skills, plugins, commands and settings are linked into every account. Nobody
+            can connect a subscription until it moves to a muxpad-owned profile.
+          </p>
+          <ul className="settings-team-note">
+            {plan.steps.map((s) => (
+              <li key={s.id}>
+                {s.label}:{' '}
+                {s.action === 'relink'
+                  ? 'relinked'
+                  : s.action === 'disable'
+                    ? 'leaves the pool'
+                    : 'unchanged'}{' '}
+                — {s.why}
+              </li>
+            ))}
+          </ul>
+          {plan.blocked ? (
+            <p className="settings-team-note">{plan.blocked}</p>
+          ) : (
+            <button type="button" onClick={convert}>
+              Move to a muxpad-owned profile…
+            </button>
+          )}
+        </div>
+      ) : null}
+      {note ? <p className="settings-team-note">{note}</p> : null}
       <p className="settings-team-note">
         Each person contributes their own subscription. New work goes to the preferred account and
         moves down the list when one hits a usage limit. Only the owner of a signed-out account is

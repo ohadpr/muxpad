@@ -29,7 +29,20 @@ export interface MyClaude {
   needs?: PromptKind | null;
   prompt?: PromptKind | null;
   pending?: { id: string; url: string } | null;
+  /** Why connecting is impossible right now (the pool still shares one
+   *  person's profile and an admin must move it). */
+  blocked?: string | null;
 }
+
+export type ConversionPlan =
+  | { needed: false }
+  | {
+      needed: true;
+      source: string;
+      steps: { id: string; label: string; action: 'relink' | 'disable' | 'keep'; why: string }[];
+      consequences: string[];
+      blocked: string | null;
+    };
 
 export type ConnectResult =
   | { ok: true; account: { id: string; label: string } }

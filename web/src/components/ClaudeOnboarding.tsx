@@ -253,7 +253,18 @@ function Connect({
         </p>
       ) : null}
 
-      {phase.at === 'idle' || phase.at === 'starting' ? (
+      {state.blocked && phase.at === 'idle' ? (
+        <>
+          <p className="claude-onb-error">{state.blocked}</p>
+          <div className="claude-onb-actions">
+            <button type="button" className="claude-onb-secondary" onClick={onClose}>
+              Close
+            </button>
+          </div>
+        </>
+      ) : null}
+
+      {(phase.at === 'idle' && !state.blocked) || phase.at === 'starting' ? (
         <>
           <p>
             You will sign in to <strong>your own</strong> Claude account (Pro or Max) on Anthropic’s

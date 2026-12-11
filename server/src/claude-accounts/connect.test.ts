@@ -5,7 +5,9 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   readlinkSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -14,8 +16,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClaudeConnector, authUrlFrom, loginEnv } from './connect.js';
-import { ownedAccountId } from './enroll.js';
-import { AccountPool, readAccountConfig } from './pool.js';
+import { PersonalProfileShared, SHARED, ensurePoolRoot, ownedAccountId } from './enroll.js';
+import { AccountPool, assertSharedHistory, poolProfileRoot, readAccountConfig } from './pool.js';
 
 /**
  * A stand-in for `claude auth login`, behaving as the real 2.1.337 does when
@@ -128,16 +130,30 @@ describe('connecting a subscription with no terminal', () => {
       account: { id: 'alice', label: 'Alice Ng', owner: 'U_ALICE' },
     });
     const config = readAccountConfig(root);
-    expect(config?.preferred).toBe('primary');
+    // A POOL FILE, and the install's own default login is NOT a member.
+    expect(config?.shared).toBe('pool');
+    expect(config?.preferred).toBe('alice');
     expect(config?.accounts.map((a) => [a.id, a.owner, a.priority])).toEqual([
-      ['primary', undefined, 0],
-      ['alice', 'U_ALICE', 1],
+      ['alice', 'U_ALICE', 0],
     ]);
-    // Joined to the pool's shared history, so failover can resume a session.
-    const dir = join(root, 'claude-accounts', 'alice');
-    expect(lstatSync(join(dir, 'projects')).isSymbolicLink()).toBe(true);
-    expect(readlinkSync(join(dir, 'projects'))).toBe(join(root, 'primary', 'projects'));
     expect(c.pending(alice.id)).toBeNull();
+  });
+
+  it('a pooled account never resolves ANY shared entry inside a personal profile', async () => {
+    const c = connector();
+    const s = await c.start(alice);
+    await c.submit(s.id, alice.id, GOOD);
+    const dir = join(root, 'claude-accounts', 'alice');
+    const personal = realpathSync(join(root, 'primary'));
+    const pool = realpathSync(poolProfileRoot(root));
+    for (const name of SHARED) {
+      expect(lstatSync(join(dir, name)).isSymbolicLink()).toBe(true);
+      const real = realpathSync(join(dir, name));
+      expect(real.startsWith(`${personal}/`)).toBe(false);
+      expect(real).toBe(join(pool, name));
+    }
+    // And the personal profile was not written to.
+    expect(readdirSync(join(root, 'primary')).sort()).toEqual(['projects', 'settings.json']);
   });
 
   it('a malformed paste is refused before the CLI sees it, and the sign-in stays open', async () => {
@@ -193,7 +209,7 @@ describe('connecting a subscription with no terminal', () => {
     expect(readAccountConfig(root)?.accounts.filter((a) => a.owner === 'U_ALICE')).toHaveLength(1);
   });
 
-  it('two people get two profiles; a person with no name is labelled by their address', async () => {
+  it('two people get two profiles that resolve to ONE pool root; the history check holds unchanged', async () => {
     const c = connector();
     const a = await c.start(alice);
     await c.submit(a.id, alice.id, GOOD);
@@ -202,24 +218,47 @@ describe('connecting a subscription with no terminal', () => {
       ok: true,
       account: { id: 'bob', label: 'bob', owner: 'U_BOB' },
     });
-    expect(readAccountConfig(root)?.accounts.map((x) => x.id)).toEqual(['primary', 'alice', 'bob']);
+    const config = readAccountConfig(root);
+    expect(config?.accounts.map((x) => x.id)).toEqual(['alice', 'bob']);
+    const roots = new Set(
+      (config?.accounts ?? []).map((x) => realpathSync(join(x.configDir, 'projects'))),
+    );
+    expect([...roots]).toEqual([realpathSync(join(poolProfileRoot(root), 'projects'))]);
+    expect(() => assertSharedHistory(config?.accounts ?? [])).not.toThrow();
+  });
+
+  it('a pool that still shares a personal profile is refused, never quietly repaired', async () => {
+    const backup = join(root, 'backup');
+    mkdirSync(backup);
+    symlinkSync(join(root, 'primary', 'projects'), join(backup, 'projects'));
+    const legacy = JSON.stringify({
+      version: 1,
+      preferred: 'primary',
+      accounts: [
+        { id: 'primary', label: 'Primary', configDir: join(root, 'primary'), priority: 0 },
+        { id: 'backup', label: 'Backup', configDir: backup, priority: 1 },
+      ],
+    });
+    writeFileSync(join(root, 'claude-accounts.json'), legacy);
+    await expect(connector().start(alice)).rejects.toBeInstanceOf(PersonalProfileShared);
+    expect(readFileSync(join(root, 'claude-accounts.json'), 'utf8')).toBe(legacy);
+    expect(readlinkSync(join(backup, 'projects'))).toBe(join(root, 'primary', 'projects'));
+    expect(existsSync(join(root, 'claude-accounts', 'alice'))).toBe(false);
   });
 
   it('never signs a person in over somebody else’s profile', async () => {
-    // A hand-written file where "alice"'s id is already taken by an unowned
-    // account in the place her profile would go.
+    // A pool file where "alice"'s id is already taken by an unowned account.
+    const pool = ensurePoolRoot(root);
     const taken = join(root, 'claude-accounts', 'alice');
     mkdirSync(taken, { recursive: true });
-    symlinkSync(join(root, 'primary', 'projects'), join(taken, 'projects'));
+    symlinkSync(join(pool, 'projects'), join(taken, 'projects'));
     writeFileSync(
       join(root, 'claude-accounts.json'),
       JSON.stringify({
         version: 1,
-        preferred: 'primary',
-        accounts: [
-          { id: 'primary', label: 'Primary', configDir: join(root, 'primary'), priority: 0 },
-          { id: 'alice', label: 'Alice (cli)', configDir: taken, priority: 1 },
-        ],
+        shared: 'pool',
+        preferred: 'alice',
+        accounts: [{ id: 'alice', label: 'Alice (cli)', configDir: taken, priority: 0 }],
       }),
     );
     // Her id is taken, so she gets another — and the unowned row is untouched.
@@ -233,19 +272,18 @@ describe('connecting a subscription with no terminal', () => {
   });
 
   it('signed in but the pool refuses it: said plainly, nothing enrolled', async () => {
-    // Another (unowned) account whose profile has no shared history: the pool
-    // is already broken, and assertSharedHistory refuses any write to it.
+    // Another (unowned) account whose profile is off the pool's history: the
+    // pool is already broken, and assertSharedHistory refuses any write to it.
+    ensurePoolRoot(root);
     const stray = join(root, 'stray');
     mkdirSync(join(stray, 'projects'), { recursive: true });
     writeFileSync(
       join(root, 'claude-accounts.json'),
       JSON.stringify({
         version: 1,
-        preferred: 'primary',
-        accounts: [
-          { id: 'primary', label: 'Primary', configDir: join(root, 'primary'), priority: 0 },
-          { id: 'stray', label: 'Stray', configDir: stray, priority: 1 },
-        ],
+        shared: 'pool',
+        preferred: 'stray',
+        accounts: [{ id: 'stray', label: 'Stray', configDir: stray, priority: 0 }],
       }),
     );
     const c = connector();
@@ -253,7 +291,7 @@ describe('connecting a subscription with no terminal', () => {
     const r = await c.submit(s.id, alice.id, GOOD);
     expect(r).toMatchObject({ ok: false, retry: false });
     expect(r.ok === false && r.error).toMatch(/^You signed in, but muxpad could not add/);
-    expect(readAccountConfig(root)?.accounts.map((a) => a.id)).toEqual(['primary', 'stray']);
+    expect(readAccountConfig(root)?.accounts.map((a) => a.id)).toEqual(['stray']);
   });
 
   it('an accounts file written before owners existed still reads', () => {

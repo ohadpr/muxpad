@@ -1,10 +1,15 @@
 import type Database from 'better-sqlite3';
 import { Hono } from 'hono';
 import { ClaudeConnector } from '../claude-accounts/connect.js';
+import {
+  PersonalProfileShared,
+  convertToPoolRoot,
+  planPoolConversion,
+} from '../claude-accounts/enroll.js';
 import { type PromptKind, accountHealth, personClaudeState } from '../claude-accounts/health.js';
 import { AccountPool, accountDataDir, readAccountConfigOrNull } from '../claude-accounts/pool.js';
 import { UserStore } from './UserStore.js';
-import { isAdmin, principalOf, teamAuthConfig } from './identity.js';
+import { isAdmin, isSignedInAdmin, principalOf, teamAuthConfig } from './identity.js';
 
 /**
  * TEAM ONBOARDING: the welcome, and each person contributing their own Claude
@@ -57,6 +62,14 @@ export function teamClaudeRoutes(deps: {
     }
   };
 
+  /** Why nobody can connect right now, if they cannot: the install's pool
+   *  still shares a personal profile (see enroll.ts PersonalProfileShared). */
+  const blocked = (): string | null => {
+    const config = readAccountConfigOrNull(dir());
+    if (!config || config.shared === 'pool') return null;
+    return 'Connecting is paused: this team’s account pool still shares one person’s Claude profile. An admin has to move it to a muxpad-owned profile first.';
+  };
+
   const stateFor = (userId: string) =>
     withPool((pool) =>
       personClaudeState(readAccountConfigOrNull(dir())?.accounts ?? [], pool, userId),
@@ -75,12 +88,15 @@ export function teamClaudeRoutes(deps: {
       deps.db.prepare('UPDATE users SET claude_prompt_dismissed = NULL WHERE id = ?').run(me.id);
       dismissed = null;
     }
+    const why = blocked();
     return c.json({
       enabled: true,
       onboarded: !!row.onboarded_at,
       account: state.account,
       needs: state.needs,
-      prompt: state.needs && state.needs !== dismissed ? state.needs : null,
+      // Nothing to ask of a person who cannot act on it.
+      prompt: !why && state.needs && state.needs !== dismissed ? state.needs : null,
+      blocked: why,
       pending: connector.pending(me.id),
     });
   });
@@ -118,6 +134,11 @@ export function teamClaudeRoutes(deps: {
       const s = await connector.start({ id: me.id, email: me.email, name: me.name });
       return c.json({ id: s.id, url: s.url });
     } catch (error) {
+      if (error instanceof PersonalProfileShared)
+        return c.json(
+          { error: { code: 'pool_not_ready', message: blocked() ?? error.message } },
+          409,
+        );
       const message = error instanceof Error ? error.message : String(error);
       console.error(`[claude-onboarding] sign-in for ${me.email} could not start: ${message}`);
       return c.json({ error: { code: 'unavailable', message } }, 503);
@@ -184,6 +205,9 @@ export function teamClaudeRoutes(deps: {
             usage: pool?.usage(a.id) ?? [],
           };
         }),
+        // A pool that still shares a personal profile, and what moving it
+        // would do. Shown to admins; never done without their confirmation.
+        conversion: planPoolConversion(dir()),
         people: people
           .filter((u) => !u.disabled_at)
           .map((u) => ({
@@ -194,6 +218,47 @@ export function teamClaudeRoutes(deps: {
           })),
       })),
     );
+  });
+
+  /**
+   * MOVE THE POOL OFF A PERSONAL PROFILE — explicitly, by a signed-in admin
+   * who has been shown `conversion.consequences` and sends `confirm: true`.
+   * The transcripts of muxpad's own Claude chats are copied across so they
+   * can still resume; nothing else of the personal history is.
+   */
+  app.post('/team/claude-pool/convert', async (c) => {
+    const p = principalOf(c);
+    if (teamAuthConfig().mode === 'off' || !isSignedInAdmin(p))
+      return c.json({ error: { code: 'forbidden', message: 'a signed-in admin only' } }, 403);
+    const body = (await c.req.json().catch(() => null)) as { confirm?: unknown } | null;
+    if (body?.confirm !== true)
+      return c.json(
+        { error: { code: 'confirm', message: 'send {"confirm": true} after reading the plan' } },
+        400,
+      );
+    const sids = new Set<string>();
+    for (const row of deps.db
+      .prepare("SELECT current_sid, lineage FROM agent_sessions WHERE assistant = 'claude'")
+      .all() as { current_sid: string | null; lineage: string }[]) {
+      if (row.current_sid) sids.add(row.current_sid);
+      try {
+        for (const x of JSON.parse(row.lineage) as unknown[])
+          if (typeof x === 'string') sids.add(x);
+          else if (x && typeof x === 'object' && typeof (x as { sid?: unknown }).sid === 'string')
+            sids.add((x as { sid: string }).sid);
+      } catch {
+        /* no lineage */
+      }
+    }
+    try {
+      const done = convertToPoolRoot(dir(), { sids });
+      console.log(
+        `[claude-onboarding] pool moved to a muxpad-owned profile: relinked ${done.relinked.join(',') || '-'}, switched off ${done.disabled.join(',') || '-'}, ${done.transcripts} transcripts copied`,
+      );
+      return c.json({ ok: true, ...done });
+    } catch (error) {
+      return c.json({ ok: false, error: error instanceof Error ? error.message : String(error) });
+    }
   });
 
   return app;

@@ -1,6 +1,8 @@
 import {
   appendFileSync,
   closeSync,
+  copyFileSync,
+  existsSync,
   mkdirSync,
   openSync,
   readFileSync,
@@ -12,8 +14,9 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { type ChatEvent, expandChatEvent, normalizeTranscriptLine } from '@muxpad/shared';
+import { poolProjectsDir } from '../claude-accounts/pool.js';
 
 /**
  * muxpad-owned normalized transcript log — used by backends (Codex/Cursor) that
@@ -106,10 +109,18 @@ export function claudeProjectSlug(path: string): string {
   return `${slug.slice(0, 200)}-${Math.abs(hash).toString(36)}`;
 }
 
-/** ~/.claude/projects (or $CLAUDE_CONFIG_DIR/projects). */
-export function projectsDir(): string {
+/** ~/.claude/projects (or $CLAUDE_CONFIG_DIR/projects) — the server's own
+ *  login. Where transcripts are unless the account pool owns them. */
+export function ownProjectsDir(): string {
   const base = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude');
   return join(base, 'projects');
+}
+
+/** Where Claude transcripts are written: the muxpad pool profile's `projects`
+ *  when the account pool is in pool mode (claude-accounts/pool.ts
+ *  `poolProjectsDir`), otherwise the server's own login's. */
+export function projectsDir(): string {
+  return poolProjectsDir() ?? ownProjectsDir();
 }
 
 /**
@@ -120,7 +131,43 @@ export function projectsDir(): string {
  * opcode/CloudCLI hit the same wall). Returns null until the file exists
  * (Claude creates it on the first prompt, not at launch).
  */
-export function findTranscript(sid: string, dir = projectsDir()): string | null {
+export function findTranscript(sid: string, dir?: string): string | null {
+  if (dir !== undefined) return findTranscriptIn(sid, dir);
+  // A chat that started before the install moved to the pool wrote its file
+  // under the server's own login; one that started after, under the pool.
+  // Look where new files go first, then where old ones are.
+  const pool = poolProjectsDir();
+  return (pool && findTranscriptIn(sid, pool)) || findTranscriptIn(sid, ownProjectsDir());
+}
+
+/**
+ * `findTranscript`, for code about to RESUME the session under a pooled
+ * account.
+ *
+ * A pooled account's `projects` is the pool root, so the SDK resumes only
+ * from there. A chat that began before the install moved to the pool has its
+ * file under the server's own login instead: found, then not resumable — the
+ * session would fail or silently start empty. So the file is COPIED into the
+ * pool (same project slug, original left in place) and the pool path is
+ * returned. Only this session's file, and only when asked to resume it.
+ */
+export function findTranscriptForResume(sid: string): string | null {
+  const pool = poolProjectsDir();
+  const found = findTranscript(sid);
+  if (!pool || !found || found.startsWith(`${pool}/`)) return found;
+  try {
+    const slug = basename(dirname(found));
+    const destDir = join(pool, slug);
+    mkdirSync(destDir, { recursive: true, mode: 0o700 });
+    const dest = join(destDir, `${sid}.jsonl`);
+    if (!existsSync(dest)) copyFileSync(found, dest);
+    return dest;
+  } catch {
+    return found;
+  }
+}
+
+function findTranscriptIn(sid: string, dir: string): string | null {
   let entries: string[];
   try {
     entries = readdirSync(dir);
@@ -232,8 +279,7 @@ export class TranscriptTail {
   tick(): void {
     if (this.closed) return;
     if (!this.path) {
-      const locate =
-        this.opts.locate ?? ((sid) => findTranscript(sid, this.opts.dir ?? projectsDir()));
+      const locate = this.opts.locate ?? ((sid) => findTranscript(sid, this.opts.dir));
       this.path = locate(this.sid);
       if (!this.path) return; // file not created yet (no first prompt)
     }

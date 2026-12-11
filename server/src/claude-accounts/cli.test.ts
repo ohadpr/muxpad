@@ -48,6 +48,9 @@ beforeEach(() => {
 });
 
 function run(...args: string[]) {
+  return runWith({}, ...args);
+}
+function runWith(extra: Record<string, string>, ...args: string[]) {
   const r = spawnSync(TSX, [CLI, ...args], {
     encoding: 'utf8',
     // In the temp home, not the repo: a relative --dir is resolved against the
@@ -61,6 +64,9 @@ function run(...args: string[]) {
       // The runner reads this too; an inherited one would silently point every
       // test at the developer's own profile.
       CLAUDE_CONFIG_DIR: undefined as unknown as string,
+      // Solo unless a test says otherwise (see the pool-mode block below).
+      MUXPAD_AUTH_MODE: undefined as unknown as string,
+      ...extra,
     },
   });
   return { out: r.stdout ?? '', err: r.stderr ?? '', code: r.status ?? 0 };
@@ -312,5 +318,65 @@ describe('reset revives a signed-out account', () => {
     // credential is a sentence that describes nothing the user did.
     const src = readFileSync(join(import.meta.dirname, 'cli.ts'), 'utf8');
     expect(src).toContain('signed-out mark for');
+  });
+});
+
+describe('solo stays exactly as it was; team servers share a muxpad-owned profile', () => {
+  const personal = () => realpathSync(join(home, '.claude'));
+
+  it('SOLO: add shares the user’s own profile, and the file says nothing new', () => {
+    expect(run('add', 'backup').code).toBe(0);
+    const c = config();
+    expect(c).not.toHaveProperty('shared');
+    expect(c.accounts.map((a: { id: string }) => a.id)).toEqual(['primary', 'backup']);
+    const dir = join(data, 'claude-accounts', 'backup');
+    expect(realpathSync(join(dir, 'projects'))).toBe(join(personal(), 'projects'));
+    expect(existsSync(join(data, 'claude-pool'))).toBe(false);
+  });
+
+  it('a team server’s first add is a POOL: no default account, links into claude-pool', () => {
+    expect(runWith({ MUXPAD_AUTH_MODE: 'tailscale' }, 'add', 'alice').code).toBe(0);
+    const c = config();
+    expect(c.shared).toBe('pool');
+    expect(c.accounts.map((a: { id: string }) => a.id)).toEqual(['alice']);
+    expect(c.preferred).toBe('alice');
+    const dir = join(data, 'claude-accounts', 'alice');
+    const pool = realpathSync(join(data, 'claude-pool'));
+    for (const name of ['projects', 'skills', 'plugins', 'commands', 'settings.json']) {
+      const real = realpathSync(join(dir, name));
+      expect(real).toBe(join(pool, name));
+      expect(real.startsWith(`${personal()}/`)).toBe(false);
+    }
+  });
+
+  it('--pool does the same on a solo install, and a second add joins the same root', () => {
+    run('add', 'one', '--pool');
+    run('add', 'two');
+    const c = config();
+    expect(c.shared).toBe('pool');
+    expect(
+      new Set(
+        c.accounts.map((a: { configDir: string }) => realpathSync(join(a.configDir, 'projects'))),
+      ).size,
+    ).toBe(1);
+  });
+
+  it('an existing solo file stays solo even when read on a team server', () => {
+    run('add', 'backup');
+    expect(runWith({ MUXPAD_AUTH_MODE: 'tailscale' }, 'add', 'third').code).toBe(0);
+    const c = config();
+    expect(c).not.toHaveProperty('shared');
+    expect(realpathSync(join(data, 'claude-accounts', 'third', 'projects'))).toBe(
+      join(personal(), 'projects'),
+    );
+  });
+
+  it('use and remove keep the pool marking', () => {
+    run('add', 'one', '--pool');
+    run('add', 'two');
+    run('use', 'two');
+    expect(config()).toMatchObject({ shared: 'pool', preferred: 'two' });
+    run('remove', 'one');
+    expect(config()).toMatchObject({ shared: 'pool', preferred: 'two' });
   });
 });

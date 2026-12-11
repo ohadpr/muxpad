@@ -69,6 +69,7 @@ const RULES: Rule[] = [
   // hash is all that is kept: the code itself is single-use and PKCE-bound.
   { method: 'POST', re: /^\/api\/me\/claude\/connect$/, verb: 'claude.connect.start' },
   { method: 'POST', re: new RegExp(`^/api/me/claude/connect/${ID}/code$`), verb: 'claude.connect' },
+  { method: 'POST', re: /^\/api\/team\/claude-pool\/convert$/, verb: 'claude.pool.convert' },
 ];
 
 export function auditRuleFor(

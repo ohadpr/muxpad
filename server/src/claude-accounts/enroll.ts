@@ -9,21 +9,37 @@
  * way to get a half-working pool. So the rules moved here and both import them.
  */
 import {
+  copyFileSync,
+  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
+  readdirSync,
   realpathSync,
   renameSync,
   rmdirSync,
+  statSync,
   symlinkSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { type Account, assertSharedHistory, configSchema, readAccountConfig } from './pool.js';
+import {
+  type Account,
+  assertSharedHistory,
+  configSchema,
+  poolProfileRoot,
+  readAccountConfig,
+  sharedProfileRoot,
+} from './pool.js';
 
-export type AccountConfig = { version: 1; preferred: string; accounts: Account[] };
+export type AccountConfig = {
+  version: 1;
+  shared?: 'first-account' | 'pool' | undefined;
+  preferred: string;
+  accounts: Account[];
+};
 
 export const configPathFor = (dir: string) => join(dir, 'claude-accounts.json');
 
@@ -45,7 +61,11 @@ export function defaultAccount(): Account {
  *  status, and the runner's own pool startup — then failed schema validation
  *  on a file this command had just written. The write path owes the read path
  *  a file it can parse. */
-export function writeConfig(dir: string, config: AccountConfig): void {
+export function writeConfig(dir: string, input: AccountConfig): void {
+  // An absent `shared` is the legacy meaning: leave the key out entirely, so a
+  // solo file stays byte-for-byte the shape it always was.
+  const { shared, ...rest } = input;
+  const config: AccountConfig = shared === undefined ? rest : { ...rest, shared };
   configSchema.parse(config);
   const path = configPathFor(dir);
   const tmp = `${path}.${process.pid}.tmp`;
@@ -143,9 +163,11 @@ export function withConfigLock<T>(dir: string, run: () => T): T {
   }
 }
 
-/** Refuse a destination whose own `projects` is not the pool's — checked
- *  BEFORE anything is linked into it (see `add`'s history in cli.ts). */
-export function assertProjectsJoinable(configDir: string, first: Account): void {
+/** Refuse a destination whose own `projects` is not the shared root's —
+ *  checked BEFORE anything is linked into it (see `add`'s history in cli.ts).
+ *  `root` is the directory being shared FROM: the first account's profile, or
+ *  the muxpad-owned pool root. */
+export function assertProjectsJoinable(configDir: string, root: string, rootName: string): void {
   const ours = join(configDir, 'projects');
   let present = true;
   try {
@@ -153,10 +175,44 @@ export function assertProjectsJoinable(configDir: string, first: Account): void 
   } catch {
     present = false;
   }
-  if (present && realpathOr(ours) !== realpathOr(join(first.configDir, 'projects')))
+  if (present && realpathOr(ours) !== realpathOr(join(root, 'projects')))
     throw new Error(
-      `${ours} already exists and is not ${first.id}'s transcript history. Move it aside, or point --dir somewhere empty.`,
+      `${ours} already exists and is not ${rootName}'s transcript history. Move it aside, or point --dir somewhere empty.`,
     );
+}
+
+/**
+ * THE MUXPAD-OWNED POOL PROFILE: `<dataDir>/claude-pool`.
+ *
+ * Several PEOPLE's subscriptions must share one transcript root — a session
+ * that fails over mid-conversation is resumed from the same file, which is
+ * what `assertSharedHistory` guarantees. Sharing it from `accounts[0]` made
+ * that root one person's personal `~/.claude`: their history, and through
+ * SHARED also their skills, plugins, commands and settings.json, linked into
+ * every colleague's account. So the shared profile has a neutral owner:
+ * muxpad. Every entry of SHARED exists here, so every link resolves here.
+ */
+export function ensurePoolRoot(dir: string): string {
+  const root = poolProfileRoot(dir);
+  mkdirSync(root, { recursive: true, mode: 0o700 });
+  for (const name of SHARED) {
+    const path = join(root, name);
+    if (existsSync(path)) continue;
+    if (name.endsWith('.json')) writeFileSync(path, '{}\n', { mode: 0o600 });
+    else mkdirSync(path, { recursive: true, mode: 0o700 });
+  }
+  return root;
+}
+
+/** Thrown where a pool still shares a PERSON's profile. Never fixed silently:
+ *  `convertToPoolRoot` is the explicit repair. */
+export class PersonalProfileShared extends Error {
+  constructor(readonly source: string) {
+    super(
+      `This install's Claude accounts share ${source}, which is a personal Claude profile. Connecting another person here would link their account to it. An admin must first move the pool to a muxpad-owned profile (Settings → Team → Claude subscriptions).`,
+    );
+    this.name = 'PersonalProfileShared';
+  }
 }
 
 // ── ACCOUNTS THAT BELONG TO A PERSON ─────────────────────────────────────
@@ -192,31 +248,41 @@ export function planOwnedAccount(
   return { id, configDir: join(dir, 'claude-accounts', id), existing: false };
 }
 
-/** Make the profile directory and join it to the pool's shared history, so
- *  the login has somewhere to land. Nothing is written to the accounts file
- *  here: an account enters the rotation only once it is signed in. */
+/**
+ * Make the person's profile directory and join it to the POOL ROOT, so the
+ * login has somewhere to land. Nothing is written to the accounts file here:
+ * an account enters the rotation only once it is signed in.
+ *
+ * Only ever in pool mode. With no accounts file yet, the file this person's
+ * enrolment creates will be a pool file, so linking to the pool root is
+ * right. A file that shares a personal profile is refused, not repaired.
+ */
 export function prepareOwnedProfile(dir: string, configDir: string, ownerId: string): void {
   const config = readAccountConfig(dir);
-  const accounts = config?.accounts ?? [defaultAccount()];
-  const first = accounts[0];
-  if (!first) throw new Error('No first account to share history with');
+  if (config && config.shared !== 'pool')
+    throw new PersonalProfileShared(sharedProfileRoot(config, dir) ?? '(unknown)');
   // A login here REPLACES whatever login the directory holds. Only ever the
   // person's own profile — never the install's, never a colleague's.
   const real = realpathOr(configDir);
-  const holder = accounts.find((a) => realpathOr(a.configDir) === real);
+  const holder = config?.accounts.find((a) => realpathOr(a.configDir) === real);
   if (holder && holder.owner !== ownerId)
     throw new Error(`Refusing to sign in over account "${holder.id}", which is not yours`);
-  assertProjectsJoinable(configDir, first);
+  const root = ensurePoolRoot(dir);
+  if (real === realpathOr(root)) throw new Error('Refusing to sign in into the pool root itself');
+  assertProjectsJoinable(configDir, root, 'the muxpad pool');
   mkdirSync(configDir, { recursive: true, mode: 0o700 });
-  shareProfile(first.configDir, configDir);
+  shareProfile(root, configDir);
 }
 
 /**
  * Put a signed-in person's profile into the rotation (or refresh its label).
  *
- * A NEW ROW GOES LAST. Priority order is the failover order, and the install's
- * existing accounts keep their places; `preferred` is untouched. A person
- * who reconnects keeps their row, their id and their place.
+ * THE FIRST CONTRIBUTION CREATES A POOL FILE WITH NO DEFAULT ACCOUNT. The
+ * install's implicit login (CLAUDE_CONFIG_DIR or ~/.claude) is somebody's
+ * personal profile and is not a pool member; contributors supply credentials,
+ * muxpad supplies everything else. A NEW ROW GOES LAST: priority order is the
+ * failover order, and `preferred` is untouched. A person who reconnects keeps
+ * their row, their id and their place.
  */
 export function enrollOwnedAccount(
   dir: string,
@@ -224,9 +290,9 @@ export function enrollOwnedAccount(
 ): Account {
   return withConfigLock(dir, () => {
     const existing = readAccountConfig(dir);
-    const accounts = existing ? [...existing.accounts] : [defaultAccount()];
-    const first = accounts[0];
-    if (!first) throw new Error('No first account to share history with');
+    if (existing && existing.shared !== 'pool')
+      throw new PersonalProfileShared(sharedProfileRoot(existing, dir) ?? '(unknown)');
+    const accounts = existing ? [...existing.accounts] : [];
     const prior = accounts.findIndex((x) => x.owner === a.owner || x.id === a.id);
     let account: Account;
     if (prior >= 0) {
@@ -246,14 +312,195 @@ export function enrollOwnedAccount(
         id: a.id,
         label: a.label,
         configDir: a.configDir,
-        priority: Math.max(...accounts.map((x) => x.priority)) + 1,
+        priority: accounts.length ? Math.max(...accounts.map((x) => x.priority)) + 1 : 0,
         enabled: true,
         owner: a.owner,
       };
       accounts.push(account);
     }
+    // Unchanged, and now satisfied by construction: every enabled account's
+    // `projects` is the pool root's.
     assertSharedHistory(accounts);
-    writeConfig(dir, { version: 1, preferred: existing?.preferred ?? first.id, accounts });
+    writeConfig(dir, {
+      version: 1,
+      shared: 'pool',
+      preferred: existing?.preferred ?? account.id,
+      accounts,
+    });
     return account;
+  });
+}
+
+// ── MOVING AN EXISTING POOL OFF A PERSONAL PROFILE ───────────────────────
+//
+// A file written by `muxpad claude-account add` (or by hand) shares the first
+// account's directory — on most installs the operator's own ~/.claude. That
+// is right for one person and wrong for a team, but the links are somebody's
+// working setup, so nothing rewrites them on its own. `planPoolConversion`
+// says what would change and what it costs; `convertToPoolRoot` does it, and
+// only when an admin asks.
+
+export type ConversionStep = {
+  id: string;
+  label: string;
+  action: 'relink' | 'disable' | 'keep';
+  why: string;
+};
+export type ConversionPlan =
+  | { needed: false }
+  | {
+      needed: true;
+      source: string;
+      steps: ConversionStep[];
+      /** Sentences an admin must read before confirming. */
+      consequences: string[];
+      /** Why it cannot be done, if it cannot. */
+      blocked: string | null;
+    };
+
+/** Is any SHARED entry of this profile its OWN (not a link)? Then it is a
+ *  real, personal profile — it cannot be relinked without moving somebody's
+ *  files, so it leaves the pool instead. */
+function ownsSharedEntries(configDir: string): boolean {
+  return SHARED.some((name) => {
+    try {
+      return !lstatSync(join(configDir, name)).isSymbolicLink();
+    } catch {
+      return false;
+    }
+  });
+}
+
+export function planPoolConversion(dir: string): ConversionPlan {
+  const config = readAccountConfig(dir);
+  if (!config || config.shared === 'pool') return { needed: false };
+  const source = sharedProfileRoot(config, dir) ?? '';
+  const realSource = realpathOr(source);
+  const steps: ConversionStep[] = config.accounts.map((a) => {
+    if (!a.enabled)
+      return { id: a.id, label: a.label, action: 'keep', why: 'already switched off' };
+    if (realpathOr(a.configDir) === realSource || ownsSharedEntries(a.configDir))
+      return {
+        id: a.id,
+        label: a.label,
+        action: 'disable',
+        why: 'this is a personal Claude profile, not a login muxpad created; it leaves the pool (its files are not touched)',
+      };
+    return {
+      id: a.id,
+      label: a.label,
+      action: 'relink',
+      why: `its links to ${source} are replaced with links to the muxpad pool profile`,
+    };
+  });
+  const left = steps.filter((s) => s.action === 'relink');
+  return {
+    needed: true,
+    source,
+    steps,
+    consequences: [
+      `Accounts stop sharing ${source}. Its files are not moved, changed or deleted.`,
+      `Agents on the pool lose that profile's skills, plugins, commands and settings.json (hooks, permissions, env). The pool profile starts empty; put team-wide ones in ${poolProfileRoot(dir)} deliberately.`,
+      "Transcripts of muxpad's own Claude chats are COPIED into the pool profile so they can still resume. Nothing else from the personal history is copied.",
+      ...steps
+        .filter((s) => s.action === 'disable')
+        .map(
+          (s) =>
+            `"${s.label}" leaves the pool. If it is a person's subscription, they can contribute it again through Claude subscription in their menu.`,
+        ),
+      'New work starts on a different subscription from today’s, and the server must be restarted for the archive to follow the new history root.',
+    ],
+    blocked: left.length
+      ? null
+      : 'No account would remain in the pool. Every account is a personal profile; nothing can be relinked. Remove the accounts file (the install then runs on its default login) and let people contribute through onboarding.',
+  };
+}
+
+/** Copy `<from>/<slug>/<sid>.jsonl` (and a `<sid>/` sidecar directory, where
+ *  Claude keeps subagent transcripts) for exactly these sessions. Never
+ *  overwrites; never deletes the original. */
+export function copySessionTranscripts(
+  fromProjects: string,
+  toProjects: string,
+  sids: Iterable<string>,
+): number {
+  const want = new Set([...sids].filter((x) => /^[A-Za-z0-9-]+$/.test(x)));
+  if (!want.size) return 0;
+  let copied = 0;
+  let slugs: string[];
+  try {
+    slugs = readdirSync(fromProjects);
+  } catch {
+    return 0;
+  }
+  for (const slug of slugs) {
+    const src = join(fromProjects, slug);
+    for (const sid of want) {
+      const file = join(src, `${sid}.jsonl`);
+      if (!existsSync(file)) continue;
+      const destDir = join(toProjects, slug);
+      mkdirSync(destDir, { recursive: true, mode: 0o700 });
+      const dest = join(destDir, `${sid}.jsonl`);
+      if (!existsSync(dest)) {
+        copyFileSync(file, dest);
+        copied++;
+      }
+      const side = join(src, sid);
+      try {
+        if (statSync(side).isDirectory() && !existsSync(join(destDir, sid)))
+          cpSync(side, join(destDir, sid), { recursive: true });
+      } catch {
+        /* no sidecar */
+      }
+    }
+  }
+  return copied;
+}
+
+/** Do the conversion `planPoolConversion` described. Admin-initiated only. */
+export function convertToPoolRoot(
+  dir: string,
+  opts: { sids?: Iterable<string> } = {},
+): { relinked: string[]; disabled: string[]; transcripts: number } {
+  return withConfigLock(dir, () => {
+    const plan = planPoolConversion(dir);
+    if (!plan.needed) return { relinked: [], disabled: [], transcripts: 0 };
+    if (plan.blocked) throw new Error(plan.blocked);
+    const config = readAccountConfig(dir) as AccountConfig;
+    const root = ensurePoolRoot(dir);
+    const relinked: string[] = [];
+    const disabled: string[] = [];
+    const accounts = config.accounts.map((a) => {
+      const step = plan.steps.find((x) => x.id === a.id);
+      if (step?.action === 'disable') {
+        disabled.push(a.id);
+        return { ...a, enabled: false };
+      }
+      if (step?.action !== 'relink') return a;
+      for (const name of SHARED) {
+        const link = join(a.configDir, name);
+        try {
+          if (lstatSync(link).isSymbolicLink()) unlinkSync(link);
+          else continue; // never replace a real file (ownsSharedEntries said there is none)
+        } catch {
+          /* absent — link it below */
+        }
+        symlinkSync(join(root, name), link);
+      }
+      relinked.push(a.id);
+      return a;
+    });
+    const transcripts = copySessionTranscripts(
+      join(plan.source, 'projects'),
+      join(root, 'projects'),
+      opts.sids ?? [],
+    );
+    const enabled = accounts.filter((a) => a.enabled).sort((x, y) => x.priority - y.priority);
+    const preferred = enabled.some((a) => a.id === config.preferred)
+      ? config.preferred
+      : (enabled[0] as Account).id;
+    assertSharedHistory(accounts);
+    writeConfig(dir, { version: 1, shared: 'pool', preferred, accounts });
+    return { relinked, disabled, transcripts };
   });
 }
