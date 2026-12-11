@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import { api } from '../api';
 import { HOUSE_CHAT_CREATE } from '../lib/agent-backend';
 import { activityChats, unreadByWorkspace } from '../lib/chat-sections';
+import { openClaudeConnect } from '../lib/claude-onboarding';
 import { openCommandPalette, paletteChordLabel } from '../lib/command-palette';
 import { railViewFor } from '../lib/desktop-destinations';
 import { createDragOrigin } from '../lib/drag-origin';
@@ -603,6 +604,20 @@ function IdentityMenu({ me }: { me: NonNullable<ReturnType<typeof useTeamMe>> })
             </span>
             {me.admin ? <span className="navtree-identity-role">admin</span> : null}
           </div>
+          {/* Where the welcome told you to come back to: connecting (or
+              reconnecting) your Claude subscription to the team pool. */}
+          {me.mode !== 'off' && me.kind === 'user' ? (
+            <button
+              type="button"
+              className="navtree-identity-pop-item"
+              onClick={() => {
+                setOpen(false);
+                openClaudeConnect();
+              }}
+            >
+              Claude subscription
+            </button>
+          ) : null}
           {me.signOutUrl ? (
             <a className="navtree-identity-pop-item" href={me.signOutUrl}>
               Sign out

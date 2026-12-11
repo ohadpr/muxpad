@@ -12,6 +12,7 @@ import { useMediaQuery } from '../use-media-query';
 import { useWindowAttention } from '../use-window-attention';
 import { useWorkspaces, visibleWorkspaces } from '../workspaces';
 import { Brand } from './Brand';
+import { ClaudeOnboarding } from './ClaudeOnboarding';
 import { CommandPalette } from './CommandPalette';
 import { DestinationRail } from './DestinationRail';
 import { MobileChatHeader, MobileChatList, MobileChatSectionBar, useBackToList } from './MobileNav';
@@ -338,6 +339,10 @@ export function AppLayout() {
           this exists for, and the chrome's build label is display:none on
           mobile. See UpdateBanner / lib/update-check. */}
       <UpdateBanner />
+      {/* Team servers only: the first-run welcome and the "connect / reconnect
+          your Claude subscription" reminder. About YOUR account, never anyone
+          else's. See ClaudeOnboarding. */}
+      <ClaudeOnboarding />
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { req } from '../api';
+import { type AccountHealth, type QuotaUse, windowName } from '../lib/claude-onboarding';
 import { type TeamUser, useMe } from '../lib/me';
 
 /**
@@ -140,6 +141,7 @@ export function TeamSection() {
           ))}
         </tbody>
       </table>
+      <ClaudePool />
       {usage && (
         <>
           <h3>Model spend, last 24h</h3>
@@ -198,5 +200,89 @@ export function TeamSection() {
         </tbody>
       </table>
     </div>
+  );
+}
+
+interface PoolView {
+  configured: boolean;
+  preferred: string | null;
+  accounts: {
+    id: string;
+    label: string;
+    owner: { id: string; name: string | null; email: string | null } | null;
+    priority: number;
+    enabled: boolean;
+    preferred: boolean;
+    health: AccountHealth;
+    usage: QuotaUse[];
+  }[];
+  people: { id: string; name: string | null; email: string; account: string | null }[];
+}
+
+function healthText(h: AccountHealth): string {
+  switch (h.state) {
+    case 'ok':
+      return 'healthy';
+    case 'full':
+      return `full until ${new Date(h.until).toLocaleString()}`;
+    case 'signed_out':
+      return h.retrying ? 'signed out (retrying)' : 'signed out';
+    case 'disabled':
+      return 'switched off';
+  }
+}
+
+/**
+ * THE ACCOUNT POOL, for admins: whose subscription each account is, whether
+ * it is well, and how full each usage window is — and who has not
+ * contributed one yet. Names and numbers only; no paths, never a token.
+ */
+function ClaudePool() {
+  const [pool, setPool] = useState<PoolView | null>(null);
+  useEffect(() => {
+    req<PoolView>('/api/team/claude-pool')
+      // An older server answers something else (or nothing); draw nothing.
+      .then((r) => setPool(Array.isArray(r?.accounts) && Array.isArray(r?.people) ? r : null))
+      .catch(() => setPool(null));
+  }, []);
+  if (!pool) return null;
+  const missing = pool.people.filter((p) => !p.account);
+  return (
+    <>
+      <h3>Claude subscriptions</h3>
+      <p className="settings-team-note">
+        Each person contributes their own subscription. New work goes to the preferred account and
+        moves down the list when one hits a usage limit. Only the owner of a signed-out account is
+        asked to reconnect it.
+      </p>
+      <table className="settings-team-table settings-team-pool">
+        <tbody>
+          {pool.accounts.map((a) => (
+            <tr key={a.id} data-health={a.health.state}>
+              <td>
+                {a.label}
+                {a.preferred ? ' ★' : ''}
+              </td>
+              <td>
+                {a.owner ? a.owner.name || a.owner.email || a.owner.id : 'install (no owner)'}
+              </td>
+              <td>{healthText(a.health)}</td>
+              <td>
+                {a.usage.length
+                  ? a.usage
+                      .map((u) => `${windowName(u.scope)} ${Math.round(u.utilization)}%`)
+                      .join(' · ')
+                  : 'no reading yet'}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {missing.length ? (
+        <p className="settings-team-note">
+          Not connected yet: {missing.map((p) => p.name || p.email).join(', ')}
+        </p>
+      ) : null}
+    </>
   );
 }
