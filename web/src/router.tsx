@@ -23,6 +23,7 @@ const ArtifactsView = lazyRouteComponent(() => import('./pages/HostedView'), 'Ar
 const HostedAppView = lazyRouteComponent(() => import('./pages/HostedView'), 'HostedAppView');
 const PopoutView = lazyRouteComponent(() => import('./pages/PopoutView'), 'PopoutView');
 const UnreadView = lazyRouteComponent(() => import('./pages/UnreadView'), 'UnreadView');
+const PeerChatView = lazyRouteComponent(() => import('./pages/PeerChatView'), 'PeerChatView');
 
 /**
  * ── AN UNMATCHED PATH IS A PAGE, NOT A MYSTERY ──────────────────────────
@@ -218,6 +219,14 @@ const hostedAppRoute = createRoute({
   component: HostedAppView,
 });
 
+// /peer/$peerId/$tabId — a chat on ANOTHER muxpad instance (federation),
+// read-only. See pages/PeerChatView and docs/team/FEDERATION.md.
+const peerChatRoute = createRoute({
+  getParentRoute: () => appLayoutRoute,
+  path: '/peer/$peerId/$tabId',
+  component: PeerChatView,
+});
+
 const routeTree = rootRoute.addChildren([
   appLayoutRoute.addChildren([
     rootRedirectRoute,
@@ -229,6 +238,7 @@ const routeTree = rootRoute.addChildren([
     activityRoute,
     hostedRedirectRoute,
     hostedAppRoute,
+    peerChatRoute,
     workspaceLayoutRoute.addChildren([tabRoute]),
   ]),
   popoutPaneRoute,

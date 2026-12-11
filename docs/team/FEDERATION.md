@@ -91,3 +91,30 @@ line (`parseScope`).
 Terminals and retired chats are not listed. Opening a chat returns its recent
 tail (256 KB, at most 600 events), read through the same transcript chokepoint
 the team app uses.
+
+## The UI (personal side)
+
+- Each peer is its own section at the bottom of the desktop rail's Home view,
+  below every local workspace, with its own colour stripe, the instance's
+  name as a badge, and that badge on every row. Other people's chats (widened
+  scope) show the owner's login. The widen switch is the pill on the section
+  header (`mine` / `mine + team`), remembered per device, off by default.
+- A peer chat opens at `/peer/<peer>/<tab>`: a banner naming the instance,
+  whose chat it is, and who the peer thinks you are; the transcript (tool
+  calls folded to a count); a footer saying nothing typed here reaches it.
+  It refreshes every 5 s; the list every 20 s.
+
+## Writes: none
+
+Federation is **read-only** in both directions. The listener serves only
+GET (anything else is 405), and the peer chat view has no composer. To write,
+the banner's "Write in <peer>" link opens the team muxpad's own UI. Sending
+from the personal UI into a team chat would need a POST route on the
+listener, gated by the same `canActOnTab` member-lens rule — deliberately
+not built until the owner decides it is wanted.
+
+## Not covered yet
+
+- The phone's sheet rail does not show peers (desktop rail only).
+- No live updates over a socket; polling only.
+- Search, unread and Activity do not include peer chats.

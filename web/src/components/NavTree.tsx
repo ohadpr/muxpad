@@ -20,6 +20,7 @@ import { useRailView } from '../lib/rail-view';
 import { activeAge } from '../lib/short-age';
 import { setTabVisibility } from '../lib/tab-access';
 import { initials, isTeamShell, useTeamMe, useTeamUsers } from '../lib/team';
+import { PeerSections } from './PeerSection';
 
 const REPO_URL = 'https://github.com/trayoai/muxpad-team';
 import { useChatCorpus } from '../lib/use-all-chats';
@@ -445,6 +446,9 @@ function SidebarTree({
             >
               {creatingWs ? 'Creating…' : '+ New workspace'}
             </button>
+            {/* Other muxpad INSTANCES (federation): below everything local,
+                in their own marked section. Nothing at all without peers. */}
+            <PeerSections {...(onNavigate ? { onNavigate } : {})} />
           </>
         )}
         {/* UNREAD and ACTIVITY are LISTS — the phone's rows, name over last

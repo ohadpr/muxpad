@@ -1,0 +1,136 @@
+/* Another muxpad's chats. One colour, used for nothing else, so "this lives on
+   the other instance" reads at a glance in the rail AND in the chat view. */
+:root {
+  --peer-ink: #e0af68;
+  --peer-tint: color-mix(in srgb, var(--peer-ink) 12%, transparent);
+}
+
+.peer-section {
+  margin: 10px 6px 4px;
+  border-left: 3px solid var(--peer-ink);
+  border-radius: 4px;
+  background: var(--peer-tint);
+  padding: 4px 0 6px;
+}
+
+.peer-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+}
+
+.peer-head-toggle {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: none;
+  border: 0;
+  padding: 2px 0;
+  color: var(--rail-ink);
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.peer-badge {
+  background: var(--peer-ink);
+  color: #1a1b26;
+  font-size: var(--chrome-size-sm);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 1px 6px;
+  border-radius: 3px;
+}
+
+.peer-head-title {
+  color: var(--rail-ink-dim);
+  font-size: var(--chrome-size-sm);
+}
+
+.peer-scope {
+  flex: none;
+  background: none;
+  border: 1px solid color-mix(in srgb, var(--peer-ink) 50%, transparent);
+  color: var(--rail-ink-dim);
+  font: inherit;
+  font-size: var(--chrome-size-sm);
+  border-radius: 10px;
+  padding: 0 8px;
+  cursor: pointer;
+}
+
+.peer-scope[data-scope="team"] {
+  color: var(--peer-ink);
+  border-color: var(--peer-ink);
+}
+
+.peer-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.peer-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px 3px 10px;
+  color: var(--rail-ink);
+  text-decoration: none;
+  font-size: var(--chrome-size);
+  min-width: 0;
+}
+
+.peer-row:hover {
+  background: var(--rail-hover);
+}
+
+.peer-row[data-active="true"] {
+  background: color-mix(in srgb, var(--peer-ink) 22%, transparent);
+}
+
+.peer-row-badge {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  background: var(--peer-ink);
+  color: #1a1b26;
+  font-size: 10px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.peer-row-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.peer-row-mark {
+  flex: none;
+  font-size: 10px;
+}
+
+.peer-row-owner {
+  flex: none;
+  color: var(--rail-ink-faint);
+  font-size: var(--chrome-size-sm);
+}
+
+.peer-note {
+  margin: 2px 10px;
+  color: var(--rail-ink-faint);
+  font-size: var(--chrome-size-sm);
+}
+
+.peer-error {
+  color: var(--status-blocked);
+}

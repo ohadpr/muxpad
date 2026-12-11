@@ -1,0 +1,63 @@
+.peer-chat {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  border-top: 3px solid var(--peer-ink);
+  background: var(--bg);
+}
+
+.peer-chat-banner {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 14px;
+  background: var(--peer-tint);
+  border-bottom: 1px solid color-mix(in srgb, var(--peer-ink) 40%, transparent);
+  font-size: var(--chrome-size);
+}
+
+.peer-chat-title {
+  font-weight: 600;
+  color: var(--fg);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.peer-chat-meta {
+  color: var(--fg-dim);
+  font-size: var(--chrome-size-sm);
+}
+
+.peer-chat-open {
+  margin-left: auto;
+  color: var(--peer-ink);
+  font-size: var(--chrome-size-sm);
+  text-decoration: none;
+  border: 1px solid var(--peer-ink);
+  border-radius: 10px;
+  padding: 1px 10px;
+}
+
+.peer-chat-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.peer-chat-tools {
+  margin: 2px 0;
+  color: var(--fg-faint);
+  font-size: var(--chrome-size-sm);
+}
+
+.peer-chat-foot {
+  padding: 8px 14px;
+  border-top: 1px solid color-mix(in srgb, var(--peer-ink) 40%, transparent);
+  background: var(--peer-tint);
+  color: var(--fg-dim);
+  font-size: var(--chrome-size-sm);
+}
