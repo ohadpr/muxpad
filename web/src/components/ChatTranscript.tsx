@@ -15,6 +15,7 @@ import {
   type AgentQuestion,
   type ChatEvent,
   type NoticeEvent,
+  type QuestionAsker,
   type ToolResultEvent,
   type ToolUseEvent,
   parseCronMarker,
@@ -1514,9 +1515,23 @@ function flowing(q: AgentQuestion): boolean {
 export function QuestionCard({
   pending,
   onAnswer,
+  onDismiss,
+  from,
+  onOpenFrom,
 }: {
   pending: PendingQuestion;
   onAnswer: (answers: Array<{ question: string; answers: string[] }>) => void;
+  /**
+   * Close it without answering. The agent is told it was DISMISSED — not
+   * answered, not timed out — so the only way out of a card is no longer
+   * "pick something you don't mean".
+   */
+  onDismiss?: () => void;
+  /** A SUB-CHAT asked this, and it is shown here on its behalf. With three
+   *  workers running, an unattributed question is worse than none. */
+  from?: QuestionAsker;
+  /** Open the asking worker (its drawer card, or a navigation). */
+  onOpenFrom?: () => void;
 }) {
   const qs = pending.questions;
   const [sel, setSel] = useState<Record<number, string[]>>({});
@@ -1596,7 +1611,24 @@ export function QuestionCard({
     // answered and the card is gone) resolves to no row and falls back exactly
     // as any other removed row does.
     <div className="chat-turn chat-turn-arrive chat-turn-assistant" data-eid={`q:${pending.qid}`}>
-      <div className="chat-question">
+      <div className={`chat-question${from ? ' -routed' : ''}`}>
+        {from ? (
+          <div className="chat-question-from">
+            {onOpenFrom ? (
+              <button
+                type="button"
+                className="chat-question-from-name"
+                onClick={onOpenFrom}
+                title={`Open ${from.name}`}
+              >
+                {from.name}
+              </button>
+            ) : (
+              <span className="chat-question-from-name">{from.name}</span>
+            )}
+            <span className="chat-question-from-verb">is asking</span>
+          </div>
+        ) : null}
         {qs.map((q, i) => (
           <div className="chat-question-block" key={q.question}>
             <div className="chat-question-head">
@@ -1646,15 +1678,29 @@ export function QuestionCard({
             </div>
           </div>
         ))}
-        {instant ? null : (
-          <button
-            type="button"
-            className="chat-question-submit"
-            disabled={!complete}
-            onClick={() => onAnswer(buildAnswers(withPendingOther()))}
-          >
-            Send answers
-          </button>
+        {instant && !onDismiss ? null : (
+          <div className="chat-question-foot">
+            {onDismiss ? (
+              <button
+                type="button"
+                className="chat-question-dismiss"
+                onClick={onDismiss}
+                title="Close without answering — the agent is told you dismissed it"
+              >
+                Dismiss
+              </button>
+            ) : null}
+            {instant ? null : (
+              <button
+                type="button"
+                className="chat-question-submit"
+                disabled={!complete}
+                onClick={() => onAnswer(buildAnswers(withPendingOther()))}
+              >
+                {qs.length > 1 ? 'Send answers' : 'Send answer'}
+              </button>
+            )}
+          </div>
         )}
       </div>
     </div>

@@ -51,6 +51,14 @@ import { readAttachmentForRelay } from './attachment-files.js';
 import { TaskStore } from './chat/TaskStore.js';
 import { TranscriptTail, identityNormalize, muxpadLocate } from './chat/TranscriptReader.js';
 import { agentPaneHasMessages } from './chat/has-messages.js';
+import {
+  QuestionRoutes,
+  presentRouted,
+  resolveQuestionAction,
+  storeLookup,
+  workerQuestionDoneFrame,
+  workerQuestionFrame,
+} from './chat/question-route.js';
 import { shouldContinue } from './chat/task-continue.js';
 import { remoteHostName } from './chat/transcript-access.js';
 import type { EventBus } from './events.js';
@@ -81,6 +89,7 @@ import { AgentSessionStore } from './store/AgentSessionStore.js';
 import { LOCAL_NODE_ID, NodeStore } from './store/NodeStore.js';
 import { PaneStore } from './store/PaneStore.js';
 import { TabStore } from './store/TabStore.js';
+import { WorkspaceStore } from './store/WorkspaceStore.js';
 import { TabActivity } from './tab-activity.js';
 import { tabLifecycle } from './tab-clock.js';
 
@@ -604,6 +613,32 @@ export function attachWsServer(deps: {
    */
   const lifecycle = (): PaneOps => deps.paneOps ?? deps.ptyd;
   const tabs = new TabStore(deps.db);
+  // ── A SUB-CHAT'S QUESTION IS ALSO SHOWN IN ITS ROOT CHAT ──────────────
+  // See chat/question-route.ts: a worker lives in a drawer nobody has open,
+  // so its `ask_user` card is drawn in the top-level chat as well, keyed by
+  // the WORKER's pane + qid so an answer from there unblocks the worker.
+  const questionRoutes = new QuestionRoutes();
+  const routeLookup = storeLookup(tabs, panes);
+  const workspaceStore = new WorkspaceStore(deps.db);
+  const describeAsker = (paneId: string) => {
+    const pane = panes.getById(paneId);
+    const tab = pane ? tabs.getById(pane.tab_id) : null;
+    if (!pane || !tab) return null;
+    const wsId = tabs.getWorkspaceId(tab.id);
+    const wsSlug = wsId ? workspaceStore.getById(wsId)?.slug : undefined;
+    return {
+      paneId,
+      tabId: tab.id,
+      name: tab.name || pane.name || 'a sub-chat',
+      tabSlug: tab.slug,
+      ...(wsSlug ? { workspaceSlug: wsSlug } : {}),
+    };
+  };
+  /** Withdraw every routed card one asker has open (turn over, or runner gone). */
+  const withdrawRouted = (asker: string) => {
+    for (const { qid, dest } of questionRoutes.releaseAll(asker))
+      bcastToPane(dest, workerQuestionDoneFrame(asker, qid));
+  };
   deps.events.setTabWorkspaceResolver((id) => tabs.getWorkspaceId(id));
   // Living sidebar: bumps `tabs.last_activity_at`. Forced for discrete
   // moments (turn done, user send), throttled for raw pty chatter.
@@ -2384,6 +2419,16 @@ export function attachWsServer(deps: {
          */
         const presentQuestion = (qid: string, questions: AgentQuestion[]) => {
           bcast({ t: 'question', qid, questions });
+          // …and in the root chat, if this pane is somebody's sub-chat. The
+          // push below is unchanged: a sub-chat's automatic push is held by
+          // policy (push.ts, "sub chats should not trigger push notifications
+          // unless clearly instructed"), so this draws a card, it does not ring.
+          presentRouted(paneId, qid, questions, {
+            lookup: routeLookup,
+            routes: questionRoutes,
+            describe: describeAsker,
+            send: bcastToPane,
+          });
           const q = questions[0]?.question;
           deps.notifyPane?.(
             paneId,
@@ -2675,6 +2720,7 @@ export function attachWsServer(deps: {
             // ordering, sending a continuation over an open question card.
             const askedSomething = conn.pendingQuestions.size > 0;
             conn.pendingQuestions.clear();
+            withdrawRouted(paneId);
             // Retire the correlation stamp with the turn. Normally turn-start
             // already consumed it, but a `turn-done` can arrive with NO
             // preceding `turn-start` — a Stop that cancels a send the runner
@@ -3055,6 +3101,8 @@ export function attachWsServer(deps: {
             // Harmless for a held qid the clients never saw — their handler is
             // qid-guarded (`q?.qid === msg.qid ? null : q`).
             bcast({ t: 'question-done', qid: frame.qid });
+            const routedTo = questionRoutes.release(paneId, frame.qid);
+            if (routedTo) bcastToPane(routedTo, workerQuestionDoneFrame(paneId, frame.qid));
             // The card just cleared and someone is next in line: promote them.
             // Without this the user answers one question and the pane sits
             // `blocked` with no card, which is the same wedge one level down.
@@ -3322,6 +3370,10 @@ export function attachWsServer(deps: {
           deps.cache.setRunnerOwned(paneId, false);
           deps.cache.setAgentBusy(paneId, false);
           deps.cache.setBlocked(paneId, false);
+          // A dead runner's questions cannot be answered: take their cards out
+          // of the root chat. A reconnecting runner re-emits what it is really
+          // still holding (onConnected), which re-presents them.
+          withdrawRouted(paneId);
           // The runner's death is the ONE thing besides a finish notice that
           // retires roster entries: its subagents die with the process, and
           // nothing else will ever report them done. (A reconnecting runner
@@ -3616,6 +3668,23 @@ export function attachWsServer(deps: {
               // the same card. (The wire field is singular; the rest of the
               // queue is served as each is answered.)
               ...(question ? { question } : {}),
+              // Questions routed HERE from this chat's sub-chats.
+              ...(() => {
+                const shown = questionRoutes.shownAt(chatPaneId).flatMap(({ asker, qid }) => {
+                  const qs = agentRunners.get(asker)?.pendingQuestions.get(qid);
+                  const from = describeAsker(asker);
+                  return qs && from ? [workerQuestionFrame(qid, qs, from)] : [];
+                });
+                return shown.length
+                  ? {
+                      workerQuestions: shown.map(({ qid, questions, from }) => ({
+                        qid,
+                        questions,
+                        from,
+                      })),
+                    }
+                  : {};
+              })(),
               ...(runner?.status ? { status: runner.status } : {}),
               ...(runner && runner.subagents.size > 0
                 ? { subagents: [...runner.subagents.values()] }
@@ -3840,6 +3909,9 @@ export function attachWsServer(deps: {
             /** `/compact` instructions — what the summary must keep. */
             args?: string;
             answers?: Array<{ question: string; answers: string[] }>;
+            /** `answer`/`dismiss` from a ROOT chat for a sub-chat's routed
+             *  question: the asking worker's pane. Absent = this chat's own. */
+            pane?: string;
             /** `task-output`: the background command to peek at. */
             taskId?: string;
           }>(data);
@@ -3920,22 +3992,14 @@ export function attachWsServer(deps: {
             }
             return;
           }
-          if (msg.t === 'answer') {
-            // Validate the inner shape too — a malformed entry would throw
-            // inside the runner's blocked tool call and fail the turn.
-            if (
-              typeof msg.qid === 'string' &&
-              Array.isArray(msg.answers) &&
-              msg.answers.every(
-                (a) =>
-                  a &&
-                  typeof a.question === 'string' &&
-                  Array.isArray(a.answers) &&
-                  a.answers.every((x) => typeof x === 'string'),
-              )
-            ) {
-              sendToRunner(chatPaneId, { t: 'answer', qid: msg.qid, answers: msg.answers });
-            }
+          if (msg.t === 'answer' || msg.t === 'dismiss') {
+            // Validated (a malformed entry would throw inside the runner's
+            // blocked tool call) and ADDRESSED in question-route.ts: with a
+            // `pane`, this is the root chat answering a sub-chat's routed
+            // question, accepted only if it was routed here — and the frame
+            // goes to the WORKER's runner, which is blocked on that qid.
+            const action = resolveQuestionAction(chatPaneId, msg, questionRoutes);
+            if (action) sendToRunner(action.target, action.frame);
             return;
           }
           if (msg.t === 'load-older') {

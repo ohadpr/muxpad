@@ -40,6 +40,7 @@ import {
   quotaBlock,
 } from '../../claude-accounts/pool.js';
 import { bold, dim } from '../ansi.js';
+import { type AskOutcome, askUserResultText } from '../ask-outcome.js';
 import { AuthHealPolicy, authGiveUpNotice, isAuthFailureText } from '../auth-heal.js';
 import { BackgroundCommands } from '../background-commands.js';
 import { compactionOverrideOnDisk } from '../compaction-settings.js';
@@ -700,16 +701,29 @@ export function createClaudeBackend(host: RunnerHost, opts: BackendOptions): Age
     qid: string;
     /** The frame, kept so a server reconnect can re-deliver the question. */
     frame: RunnerFrame & { t: 'question' };
-    resolve: (answers: Array<{ question: string; answers: string[] }> | null) => void;
+    resolve: (outcome: AskOutcome) => void;
   }
   const pendingQuestions = new Map<string, PendingQuestion>();
 
+  /**
+   * Resolve ONE pending question, exactly once. Answer, dismiss, Stop and
+   * shutdown all come through here, and the delete-before-resolve is what
+   * makes "first one wins" true: a card dismissed on the phone while the
+   * desktop taps an option resolves the call once, and the loser is a no-op.
+   */
+  function settleQuestion(qid: string, outcome: AskOutcome): boolean {
+    const pq = pendingQuestions.get(qid);
+    if (!pq) return false;
+    pendingQuestions.delete(qid);
+    emit({ t: 'question-done', qid });
+    pq.resolve(outcome);
+    return true;
+  }
+
   function resolveAllQuestions(reason: 'interrupted' | 'shutdown'): void {
-    for (const [qid, pq] of pendingQuestions) {
-      pendingQuestions.delete(qid);
-      emit({ t: 'question-done', qid });
-      log(dim(`question dismissed (${reason})`));
-      pq.resolve(null);
+    for (const qid of [...pendingQuestions.keys()]) {
+      log(dim(`question withdrawn (${reason})`));
+      settleQuestion(qid, { kind: 'withdrawn', reason });
     }
   }
 
@@ -721,14 +735,14 @@ export function createClaudeBackend(host: RunnerHost, opts: BackendOptions): Age
    * status, same push, same re-delivery on reconnect. A second approval UI
    * would be a second set of bugs and a second thing for the user to learn.
    *
-   * Resolves with `null` when the question is DISMISSED rather than answered
-   * (Stop, or runner shutdown). There is no timer: see the gate's note on why
-   * an unanswered question must not lapse.
+   * Resolves with an {@link AskOutcome}: answered, DISMISSED by the user (the
+   * card's close control), or WITHDRAWN (Stop, or runner shutdown). Those are
+   * three different facts and a caller must be able to tell them apart — "the
+   * user said no" and "nobody said anything" call for different next moves.
+   * There is no timer: see the gate's note on why an unanswered question must
+   * not lapse.
    */
-  function askUser(questions: AgentQuestion[]): Promise<Array<{
-    question: string;
-    answers: string[];
-  }> | null> {
+  function askUser(questions: AgentQuestion[]): Promise<AskOutcome> {
     const qid = randomUUID();
     return new Promise((resolve) => {
       const frame = { t: 'question', qid, questions } as const;
@@ -787,7 +801,7 @@ export function createClaudeBackend(host: RunnerHost, opts: BackendOptions): Age
 
   const askUserTool = tool(
     'ask_user',
-    'Ask the user 1–3 multiple-choice questions when you are blocked on a decision only they can make. Each question renders as tappable options in the muxpad chat UI (the user may also type a custom answer). Use it sparingly: for reversible choices with a sensible default, proceed without asking.',
+    'Ask the user 1–3 multiple-choice questions when you are blocked on a decision only they can make. Each question renders as tappable options in the muxpad chat UI (the user may also type a custom answer). Use it sparingly: for reversible choices with a sensible default, proceed without asking. The user can also DISMISS the question; the result then begins `[ask_user: dismissed]` and means they declined to choose — not consent to any option.',
     { questions: z.array(QuestionSchema).min(1).max(3) },
     async (args) => {
       // Clamped HERE rather than at the schema — see the budgets note above.
@@ -801,19 +815,11 @@ export function createClaudeBackend(host: RunnerHost, opts: BackendOptions): Age
         })),
       }));
       log(`${bold('? asking user')} ${questions.map((qq) => qq.header).join(', ')}`);
-      const answers = await askUser(questions);
-      if (!answers) {
-        return {
-          content: [
-            { type: 'text' as const, text: 'The user dismissed the question without answering.' },
-          ],
-        };
-      }
-      const text = answers
-        .map((a) => `${a.question}\n→ ${a.answers.join(', ') || '(no selection)'}`)
-        .join('\n\n');
-      log(dim(`answered: ${answers.map((a) => a.answers.join(', ')).join(' · ')}`));
-      return { content: [{ type: 'text' as const, text }] };
+      const outcome = await askUser(questions);
+      if (outcome.kind === 'answered')
+        log(dim(`answered: ${outcome.answers.map((a) => a.answers.join(', ')).join(' · ')}`));
+      else log(dim(`question ${outcome.kind}`));
+      return { content: [{ type: 'text' as const, text: askUserResultText(outcome) }] };
     },
   );
 
@@ -1670,7 +1676,12 @@ export function createClaudeBackend(host: RunnerHost, opts: BackendOptions): Age
                       `${bold('⛔ gate')} ${action.verb} — ${dim(action.detail)} ${dim('(waiting for you; this will not time out)')}`,
                     );
                     const answers = await Promise.race([
-                      askUser([gateQuestion(action)]),
+                      // Only an ANSWER can approve. Dismissed and withdrawn
+                      // both read as null here, which denies — closing the
+                      // card is not consent.
+                      askUser([gateQuestion(action)]).then((o) =>
+                        o.kind === 'answered' ? o.answers : null,
+                      ),
                       // If the SDK ever DOES abort a hook, it has stopped
                       // waiting for our decision — so there is no decision left
                       // to make except the safe one.
@@ -2252,12 +2263,18 @@ export function createClaudeBackend(host: RunnerHost, opts: BackendOptions): Age
   }
 
   function answer(qid: string, answers: unknown): void {
-    const pq = pendingQuestions.get(qid);
-    if (pq) {
-      pendingQuestions.delete(qid);
-      emit({ t: 'question-done', qid });
-      pq.resolve(Array.isArray(answers) ? answers : null);
-    }
+    // A malformed answer is not an answer. It used to resolve `null`, which
+    // the tool reported as "dismissed" — a claim about the user that nobody
+    // made. Leave the question open instead; the card is still there.
+    if (!Array.isArray(answers)) return;
+    settleQuestion(qid, {
+      kind: 'answered',
+      answers: answers as Array<{ question: string; answers: string[] }>,
+    });
+  }
+
+  function dismiss(qid: string): void {
+    if (settleQuestion(qid, { kind: 'dismissed' })) log(dim('question dismissed by the user'));
   }
 
   function onConnected(): void {
@@ -2980,6 +2997,7 @@ export function createClaudeBackend(host: RunnerHost, opts: BackendOptions): Age
     setModel,
     setMode,
     answer,
+    dismiss,
     notifyResult,
     taskOutput,
     onConnected,

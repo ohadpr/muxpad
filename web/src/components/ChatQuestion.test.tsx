@@ -90,3 +90,54 @@ describe('QuestionCard', () => {
     ]);
   });
 });
+
+/**
+ * THE WAY OUT THAT IS NOT AN ANSWER, AND THE NAME ON A WORKER'S QUESTION.
+ *
+ * Before this, answering was the only way to close a card. And a sub-chat's
+ * question shown in its root chat is useless without saying which worker
+ * asked — three running workers, three identical cards.
+ */
+describe('QuestionCard — dismiss and attribution', () => {
+  function mountWith(props: Partial<Parameters<typeof QuestionCard>[0]>) {
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+    act(() => {
+      root?.render(<QuestionCard pending={pending()} onAnswer={vi.fn()} {...props} />);
+    });
+    return host;
+  }
+
+  it('offers Dismiss, which closes without answering', () => {
+    const onDismiss = vi.fn();
+    const onAnswer = vi.fn();
+    const el = mountWith({ onDismiss, onAnswer });
+    const btn = el.querySelector('.chat-question-dismiss') as HTMLButtonElement;
+    expect(btn).not.toBeNull();
+    act(() => btn.click());
+    expect(onDismiss).toHaveBeenCalledOnce();
+    expect(onAnswer).not.toHaveBeenCalled();
+  });
+
+  it('has no Dismiss when nobody can handle one', () => {
+    expect(mountWith({}).querySelector('.chat-question-dismiss')).toBeNull();
+  });
+
+  it('names the worker that asked, and opens it on click', () => {
+    const onOpenFrom = vi.fn();
+    const el = mountWith({
+      from: { paneId: 'p9', tabId: 't9', name: 'schema worker' },
+      onOpenFrom,
+    });
+    const name = el.querySelector('.chat-question-from-name') as HTMLButtonElement;
+    expect(name.textContent).toBe('schema worker');
+    expect(el.querySelector('.chat-question')?.classList.contains('-routed')).toBe(true);
+    act(() => name.click());
+    expect(onOpenFrom).toHaveBeenCalledOnce();
+  });
+
+  it('a chat’s own question carries no attribution', () => {
+    expect(mountWith({}).querySelector('.chat-question-from')).toBeNull();
+  });
+});

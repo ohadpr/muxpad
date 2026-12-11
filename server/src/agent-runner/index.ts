@@ -354,6 +354,8 @@ function connect(): void {
       if (next) b.setMode(next);
     } else if (frame.t === 'answer') {
       b.answer(frame.qid, frame.answers);
+    } else if (frame.t === 'dismiss') {
+      if (typeof frame.qid === 'string') b.dismiss?.(frame.qid);
     } else if (frame.t === 'task-output') {
       if (typeof frame.taskId !== 'string' || !frame.taskId) return;
       if (b.taskOutput) b.taskOutput(frame.taskId);

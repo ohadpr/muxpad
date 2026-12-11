@@ -358,6 +358,17 @@ export type ServerFrame =
     }
   | {
       /**
+       * The user CLOSED a `question` frame without answering. Not an empty
+       * answer and not a Stop: the blocked tool call returns a result that
+       * says, in so many words, that the user dismissed it, so the agent can
+       * tell "they declined to choose" from "they picked something". A qid
+       * already answered (or already dismissed) is ignored — first one wins.
+       */
+      t: 'dismiss';
+      qid: string;
+    }
+  | {
+      /**
        * The pane's agent MODE (⚡ do / 🧠 deep). Sent right after an accepted
        * hello (so a runner that booted from a stale startup_cmd converges on
        * the DB's authoritative value) and on every PATCH /api/panes/:id

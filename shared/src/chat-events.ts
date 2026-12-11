@@ -412,6 +412,34 @@ export interface AgentQuestion {
 }
 
 /**
+ * WHO IS ASKING, for a question that was raised by a SUB-CHAT and shown in an
+ * ancestor chat instead (server/src/chat/question-route.ts).
+ *
+ * A sub-chat lives in its parent's work drawer, not in the rail, so a question
+ * it asks renders in a pane nobody has open and the worker blocks until it is
+ * noticed. The server therefore also shows it in the ROOT chat — and a card
+ * there with no name on it is worse than none when three workers are running,
+ * so the asker travels with it. `paneId` is also the ADDRESS the answer goes
+ * back to: the worker is blocked on its own qid, which the root reuses as-is.
+ */
+export interface QuestionAsker {
+  paneId: string;
+  tabId: string;
+  /** The worker's display name — its tab name, else its pane name. */
+  name: string;
+  /** For navigation to a worker that is not in this chat's own drawer. */
+  workspaceSlug?: string;
+  tabSlug?: string;
+}
+
+/** A question routed up from a sub-chat: the worker's own qid, unchanged. */
+export interface WorkerQuestion {
+  qid: string;
+  questions: AgentQuestion[];
+  from: QuestionAsker;
+}
+
+/**
  * Live progress of one subagent (Task tool call), keyed by its tool-use id.
  *
  * This is a ROSTER ENTRY, not a heartbeat. The server holds it from the launch

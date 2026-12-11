@@ -13,6 +13,7 @@ import {
   type SubagentProgress,
   type ToolResultEvent,
   type ToolUseEvent,
+  type WorkerQuestion,
   attachmentExtForMime,
   imageExtForMime,
   isAgentLaunchTool,
@@ -451,6 +452,9 @@ type ServerMsg =
       // Mid-turn (re)connect extras: an unanswered agent question and live
       // subagent progress.
       question?: PendingQuestion;
+      /** Questions this chat's SUB-CHATS are blocked on, routed up here
+       *  (server/src/chat/question-route.ts). */
+      workerQuestions?: WorkerQuestion[];
       subagents?: SubagentProgress[];
       /** Background SHELL COMMANDS running right now — see the `background`
        *  frame below. Absent means none. */
@@ -515,6 +519,10 @@ type ServerMsg =
   | { t: 'turn-done'; ok: boolean; error?: string }
   | { t: 'question'; qid: string; questions: AgentQuestion[] }
   | { t: 'question-done'; qid: string }
+  // A sub-chat's question, shown here because nobody has the sub-chat open.
+  // Keyed by the WORKER's pane + qid; the answer goes back to that pane.
+  | ({ t: 'worker-question' } & WorkerQuestion)
+  | { t: 'worker-question-done'; qid: string; paneId: string }
   // Server-owned queue: the full pending list broadcast on every change, plus a
   // per-socket ack that THIS send was parked (so it drops its optimistic state).
   | { t: 'queue'; items: QueuedItem[]; started?: QueuedItem }
@@ -2222,6 +2230,8 @@ export const ChatPane = memo(function ChatPane({
   // An agent question awaiting the user (the runner's ask_user tool) —
   // rendered as tappable option chips at the end of the conversation.
   const [question, setQuestion] = useState<PendingQuestion | null>(null);
+  // Questions this chat's sub-chats are waiting on — see `worker-question`.
+  const [workerQuestions, setWorkerQuestions] = useState<WorkerQuestion[]>([]);
   // Live per-task subagent progress, keyed by the Task tool-use id.
   const [subagents, setSubagents] = useState<Record<string, SubagentProgress>>({});
   /** Background shell commands running right now (not sub-agents — see the
@@ -2511,6 +2521,7 @@ export const ChatPane = memo(function ChatPane({
           setStreamingText('');
         }
         setQuestion(msg.question ?? null);
+        setWorkerQuestions(msg.workerQuestions ?? []);
         // Mirror the hello exactly: no status means no live runner status —
         // a stale chip would keep offering controls that go nowhere.
         setAgentStatus(msg.status ?? null);
@@ -2746,6 +2757,17 @@ export const ChatPane = memo(function ChatPane({
         setQuestion({ qid: msg.qid, questions: msg.questions });
       } else if (msg.t === 'question-done') {
         setQuestion((q) => (q?.qid === msg.qid ? null : q));
+      } else if (msg.t === 'worker-question') {
+        const wq: WorkerQuestion = { qid: msg.qid, questions: msg.questions, from: msg.from };
+        // Upsert: a worker's reconnecting runner re-emits the same qid.
+        setWorkerQuestions((list) => [
+          ...list.filter((w) => !(w.qid === wq.qid && w.from.paneId === wq.from.paneId)),
+          wq,
+        ]);
+      } else if (msg.t === 'worker-question-done') {
+        setWorkerQuestions((list) =>
+          list.filter((w) => !(w.qid === msg.qid && w.from.paneId === msg.paneId)),
+        );
       } else if (msg.t === 'queue') {
         // The server-owned pending queue changed (a send parked, drained, or was
         // cancelled — possibly from another device). Render it verbatim.
@@ -3274,6 +3296,29 @@ export const ChatPane = memo(function ChatPane({
     // (and clears it on every other device's view too).
     setQuestion((q) => (q?.qid === qid ? null : q));
   };
+  /**
+   * Close a question WITHOUT answering. The agent is told, explicitly, that
+   * the user dismissed it — distinct from an answer and from a Stop — so it
+   * can carry on with a safe default or stop and say what it needs. `pane` is
+   * set for a sub-chat's routed question: the frame goes to THAT worker.
+   */
+  const dismissQuestion = (qid: string, pane?: string) => {
+    wsRef.current?.send(JSON.stringify({ t: 'dismiss', qid, ...(pane ? { pane } : {}) }));
+    if (pane)
+      setWorkerQuestions((list) => list.filter((w) => !(w.qid === qid && w.from.paneId === pane)));
+    else setQuestion((q) => (q?.qid === qid ? null : q));
+  };
+  const answerWorkerQuestion = (
+    wq: WorkerQuestion,
+    answers: Array<{ question: string; answers: string[] }>,
+  ) => {
+    wsRef.current?.send(
+      JSON.stringify({ t: 'answer', qid: wq.qid, answers, pane: wq.from.paneId }),
+    );
+    setWorkerQuestions((list) =>
+      list.filter((w) => !(w.qid === wq.qid && w.from.paneId === wq.from.paneId)),
+    );
+  };
 
   // File picker → upload via the same attachments endpoint the TUI composer
   // uses; each upload becomes a composer chip whose path is appended at send
@@ -3336,7 +3381,7 @@ export const ChatPane = memo(function ChatPane({
   // uploads and clears chips on unmount, and an open ask_user prompt is where
   // the user is coming back to answer.
   useKeepAliveHold('draft', input.trim() !== '' || chips.length > 0);
-  useKeepAliveHold('question', question !== null);
+  useKeepAliveHold('question', question !== null || workerQuestions.length > 0);
   // Per-item preview, kept OUT of the queue: an object URL is a browser
   // resource with a lifetime, and the queue is a tested value with none. Keyed
   // by item id, revoked when the item leaves.
@@ -6308,11 +6353,30 @@ export const ChatPane = memo(function ChatPane({
                 </div>
               </div>
             ) : null}
+            {/* A sub-chat's questions first: they are older than anything this
+                chat can be asking now, and each names the worker it is from. */}
+            {workerQuestions.map((wq) => (
+              <QuestionCard
+                key={`${wq.from.paneId}:${wq.qid}`}
+                pending={wq}
+                from={wq.from}
+                onOpenFrom={() =>
+                  openSubChatOrNavigate({
+                    tabId: wq.from.tabId,
+                    workspaceSlug: wq.from.workspaceSlug ?? '',
+                    tabSlug: wq.from.tabSlug ?? '',
+                  })
+                }
+                onAnswer={(answers) => answerWorkerQuestion(wq, answers)}
+                onDismiss={() => dismissQuestion(wq.qid, wq.from.paneId)}
+              />
+            ))}
             {question ? (
               <QuestionCard
                 key={question.qid}
                 pending={question}
                 onAnswer={(answers) => answerQuestion(question.qid, answers)}
+                onDismiss={() => dismissQuestion(question.qid)}
               />
             ) : null}
             {/* Work this chat DIRECTED at another one. Furniture at the foot of

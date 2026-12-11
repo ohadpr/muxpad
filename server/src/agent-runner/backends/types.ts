@@ -170,6 +170,12 @@ export interface AgentBackend {
   /** Answer an outstanding ask_user question (answers validated by the backend). */
   answer(qid: string, answers: unknown): void;
   /**
+   * The user closed an outstanding question without answering. Optional: only
+   * a backend that can raise questions has one to dismiss. Must resolve the
+   * blocked call with an explicit "dismissed" result — never leave it waiting.
+   */
+  dismiss?(qid: string): void;
+  /**
    * What became of a `notify` the backend emitted (sent / held / dropped), so
    * its blocked tool call can tell the MODEL rather than claim a delivery it
    * cannot observe.
