@@ -9,9 +9,11 @@ import { openDb } from '../store/db.js';
 import { UserStore } from './UserStore.js';
 import { personName } from './authorship.js';
 import {
+  MAX_TAILSCALE_LOGIN,
   decodeTailscaleHeader,
   emailAllowed,
   isLoopbackHost,
+  tailscaleLogin,
   teamAuth,
   teamAuthConfig,
   teamAuthStartupError,
@@ -237,9 +239,19 @@ describe('tailscale mode: boot', () => {
   });
 
   it('refuses to boot bound anywhere but loopback — the headers would be forgeable', () => {
-    for (const host of ['127.0.0.1', 'localhost', '::1', '[::1]', '127.0.0.2'])
+    for (const host of ['127.0.0.1', '::1', '[::1]', '127.0.0.2'])
       expect(teamAuthStartupError({ MUXPAD_AUTH_MODE: 'tailscale', MUXPAD_HOST: host })).toBeNull();
-    for (const host of ['0.0.0.0', '::', '', '100.118.83.18', 'dt-mac-mini.west-hydra.ts.net'])
+    // `localhost` is a NAME: /etc/hosts decides what it binds, so it is no
+    // guarantee and is refused (review: codex/antigravity #3).
+    for (const host of [
+      'localhost',
+      'LOCALHOST',
+      '0.0.0.0',
+      '::',
+      '',
+      '100.118.83.18',
+      'dt-mac-mini.west-hydra.ts.net',
+    ])
       expect(
         teamAuthStartupError({ MUXPAD_AUTH_MODE: 'tailscale', MUXPAD_HOST: host }),
         host,
@@ -282,5 +294,158 @@ describe('tailscale mode is a team mode all the way down', () => {
     });
     expect(asAna.status).toBe(200);
     expect([403, 404]).toContain(asBo.status);
+  });
+});
+
+/**
+ * Review (codex/antigravity) #1: the LOGIN is the account key. It used to go
+ * through the display-name cleaner, which cut it to 120 characters — so two
+ * logins sharing their first 120 characters were ONE account, and a
+ * MUXPAD_ADMINS entry equal to the shared prefix made the wrong person admin.
+ */
+describe('the login is an account key: lossless, or refused', () => {
+  const prefix = `${'a'.repeat(120)}`;
+  const loginA = `${prefix}-alice@example.com`;
+  const loginB = `${prefix}-bob@example.com`;
+
+  it('two long logins sharing 120 characters are two accounts', async () => {
+    tailscale();
+    const { a, db } = app();
+    const ra = await me(a, viaServe(loginA, 'Alice'));
+    const rb = await me(a, viaServe(loginB, 'Bob'));
+    expect(ra.status).toBe(200);
+    expect(rb.status).toBe(200);
+    expect(ra.body.user.email).toBe(loginA);
+    expect(rb.body.user.email).toBe(loginB);
+    expect(ra.body.user.id).not.toBe(rb.body.user.id);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM users').get()).toEqual({ n: 2 });
+  });
+
+  it('admin and allowlist comparisons see the full login, not a prefix', async () => {
+    tailscale({ MUXPAD_ADMINS: prefix, MUXPAD_AUTH_ALLOWED_EMAILS: prefix });
+    const { a } = app();
+    // A prefix of the login is neither the admin nor on the email allowlist.
+    expect((await me(a, viaServe(loginA, 'Alice'))).status).toBe(401);
+    vi.stubEnv('MUXPAD_AUTH_ALLOWED_EMAILS', loginA);
+    vi.stubEnv('MUXPAD_ADMINS', loginA);
+    const ok = await me(a, viaServe(loginA, 'Alice'));
+    expect(ok.body.user.role).toBe('admin');
+    vi.stubEnv('MUXPAD_AUTH_ALLOWED_EMAILS', `${loginA},${loginB}`);
+    expect((await me(a, viaServe(loginB, 'Bob'))).body.user.role).toBe('member');
+  });
+
+  it(`a login longer than ${MAX_TAILSCALE_LOGIN} characters is refused, not shortened`, async () => {
+    tailscale();
+    const { a, db } = app();
+    const long = `${'x'.repeat(MAX_TAILSCALE_LOGIN)}@example.com`;
+    const r = await get(a, '/api/workspaces', viaServe(long, 'Long'));
+    expect(r.status).toBe(401);
+    expect(r.body.error.message).toMatch(/longer than 254/);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM users').get()).toEqual({ n: 0 });
+    const edge = `${'x'.repeat(MAX_TAILSCALE_LOGIN - '@example.com'.length)}@example.com`;
+    expect((await me(a, viaServe(edge, 'Edge'))).body.user.email).toBe(edge);
+  });
+
+  it('a control character in a login is refused, not stripped into another login', async () => {
+    tailscale({ MUXPAD_ADMINS: 'boss@example.com' });
+    const { a, db } = app();
+    const r = await get(a, '/api/workspaces', viaServe('bo\u0007ss@example.com', 'X'));
+    expect(r.status).toBe(401);
+    expect(r.body.error.message).toMatch(/control characters/);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM users').get()).toEqual({ n: 0 });
+    expect(tailscaleLogin('=?utf-8?q?bo=07ss@example.com?=')).toMatchObject({ ok: false });
+  });
+
+  it('the display name keeps its 120-character cap (it is only shown)', () => {
+    expect(decodeTailscaleHeader('n'.repeat(300))).toHaveLength(120);
+  });
+});
+
+/**
+ * Review (codex/antigravity) #2: Funnel did not fail closed. The marker only
+ * meant "no Tailscale identity", and the request then fell through to the pane
+ * key and the install key. A funnel request is the public internet: refused
+ * before any credential, on HTTP and on the upgrade.
+ */
+describe('Funnel is refused outright, whatever else the request carries', () => {
+  const FUNNEL = { 'tailscale-funnel-request': '?1' };
+
+  it('a valid pane key does not carry a funnel request in', async () => {
+    tailscale();
+    const { a, db } = app();
+    const id = await seedPane(db);
+    const key = { 'x-muxpad-pane': id, 'x-muxpad-pane-key': paneKeyFor(id) as string };
+    expect((await me(a, key)).status).toBe(200);
+    const r = await me(a, { ...key, ...FUNNEL });
+    expect(r.status).toBe(401);
+    expect(r.body.error.message).toMatch(/Funnel/);
+  });
+
+  it('nor does the install key, by header or Bearer', async () => {
+    tailscale();
+    const { a } = app();
+    const k = apiCredential() as string;
+    expect((await me(a, { 'x-muxpad-key': k })).status).toBe(200);
+    expect((await me(a, { 'x-muxpad-key': k, ...FUNNEL })).status).toBe(401);
+    expect((await me(a, { authorization: `Bearer ${k}`, ...FUNNEL })).status).toBe(401);
+  });
+
+  it('nor are exempt paths (the shell, health) served to it', async () => {
+    tailscale();
+    const { a } = app();
+    expect((await a.request('/index.html', { headers: FUNNEL })).status).toBe(401);
+    expect((await a.request('/api/health', { headers: FUNNEL })).status).toBe(401);
+  });
+
+  it('the marker means nothing outside tailscale mode (proxy has no funnel path)', async () => {
+    const { a } = app();
+    const k = apiCredential() as string;
+    expect((await me(a, { 'x-muxpad-key': k, ...FUNNEL })).status).toBe(200);
+  });
+
+  it('the WebSocket upgrade refuses it too, even with the install key and a pane key', async () => {
+    const { createServer } = await import('node:http');
+    const { WebSocket } = await import('ws');
+    const { attachWsServer } = await import('../ws.js');
+    const { EventBus } = await import('../events.js');
+    const { PtydCache } = await import('../ptyd-cache.js');
+    tailscale();
+    const db = openDb(':memory:');
+    const id = await seedPane(db);
+    const http = createServer();
+    const ws = attachWsServer({
+      http,
+      db,
+      events: new EventBus(),
+      cache: new PtydCache(),
+      ptyd: { on: () => {} } as never,
+    });
+    try {
+      await new Promise<void>((r) => http.listen(0, '127.0.0.1', r));
+      const port = (http.address() as { port: number }).port;
+      const open = (headers: Record<string, string>) =>
+        new Promise<string>((resolve) => {
+          const s = new WebSocket(`ws://127.0.0.1:${port}/ws/events`, { headers });
+          s.once('open', () => {
+            s.terminate();
+            resolve('open');
+          });
+          s.once('unexpected-response', (_q, res) => resolve(`refused ${res.statusCode}`));
+          s.once('error', () => resolve('error'));
+        });
+      const creds = {
+        'x-muxpad-key': apiCredential() as string,
+        'x-muxpad-pane': id,
+        'x-muxpad-pane-key': paneKeyFor(id) as string,
+      };
+      expect(await open(viaServe())).toBe('open');
+      expect(await open({ 'x-muxpad-key': apiCredential() as string })).toBe('open');
+      expect(await open({ ...viaServe(), ...FUNNEL })).not.toBe('open');
+      expect(await open({ 'x-muxpad-key': apiCredential() as string, ...FUNNEL })).not.toBe('open');
+      expect(await open({ ...creds, ...FUNNEL })).not.toBe('open');
+    } finally {
+      await ws.close();
+      await new Promise<void>((r) => http.close(() => r()));
+    }
   });
 });

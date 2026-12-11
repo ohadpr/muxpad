@@ -45,8 +45,16 @@ tailscale-headers-info:     https://tailscale.com/s/serve-headers
 `UserStore.upsertSeen` path as proxy mode's email, so the account is created
 the first time it is seen and `MUXPAD_ADMINS` promotes it. `tailscale-user-name`
 is the display name on ownership chips, people lists and `[from …]` tags.
-Nothing after identity knows which mode produced the person. A non-ASCII name
+Nothing after identity knows which mode produced the person. A non-ASCII value
 arrives RFC 2047-encoded (`=?utf-8?q?Jos=C3=A9?=`) and is decoded.
+
+The login is an account key, so it is never altered. It is decoded and
+lowercased, and that is all. A login longer than 254 characters, or one that
+contains a control character, is refused. It is never shortened or cleaned:
+a shortened login could merge two people into one account, or make the wrong
+one admin. `MUXPAD_ADMINS` and the allowlists are compared against the full
+login. Only the display name is cleaned and capped at 120 characters, because
+it is only ever shown.
 
 Proxy mode still takes no name from a header (review R3, live #5). Here the
 name is taken, because serve replaces whatever the browser sent (see below).
@@ -54,9 +62,13 @@ name is taken, because serve replaces whatever the browser sent (see below).
 Some requests carry no identity, and they are refused:
 
 - **Tagged devices.** Tailscale sends no user headers for a tagged node.
-- **Funnel.** A request that came from the public internet carries
-  `tailscale-funnel-request` and no user. It is refused even if a login
-  header is also present.
+- **Funnel.** A request from the public internet carries
+  `tailscale-funnel-request`. In tailscale mode it is refused before any
+  credential is checked, on HTTP (`teamAuth`) and on the WebSocket upgrade
+  (the first check in `ws.ts`'s upgrade handler). A login header does not get
+  it in, and neither does a valid pane key or the install key (as
+  `x-muxpad-key` or `Bearer`). The app shell and `/api/health` are refused
+  too. Outside tailscale mode the marker has no meaning and is ignored.
 - **Anything that did not come through serve**, such as
   `http://127.0.0.1:7821` or the raw port.
 
@@ -80,8 +92,9 @@ not assumed.
    `X-Forwarded-For` was also overwritten with the real tailnet address.
 
 2. **The server only listens on loopback, and it enforces that.** If
-   `MUXPAD_HOST` is not a loopback address, `MUXPAD_AUTH_MODE=tailscale`
-   refuses to boot. Bound to the tailnet IP or `0.0.0.0`, any tailnet peer or
+   `MUXPAD_HOST` is not a literal loopback address (`127.x.x.x` or `::1`),
+   `MUXPAD_AUTH_MODE=tailscale` refuses to boot. `localhost` is refused too:
+   it is a name, and `/etc/hosts` decides what it resolves to. Bound to the tailnet IP or `0.0.0.0`, any tailnet peer or
    LAN host could connect directly and send `tailscale-user-login: <admin>`.
    On loopback, only two kinds of caller can reach the server: `tailscale serve`,
    and processes on this machine.

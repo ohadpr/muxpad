@@ -52,7 +52,9 @@ import { serviceSecret } from './service-secrets.js';
  *     live — a forged login sent through serve arrived as the real one);
  *   · this server refuses to boot in this mode on anything but loopback, so
  *     the only paths to it are `serve` and a process on this machine;
- *   · a Funnel request (`tailscale-funnel-request`) is nobody, ever.
+ *   · a Funnel request (`tailscale-funnel-request`) is refused OUTRIGHT, before
+ *     any credential is looked at — no pane key, no install key — on HTTP
+ *     (teamAuth) and on the WebSocket upgrade (ws.ts), shell included.
  * The residual is the one already documented above: a process on this box
  * can talk to loopback and claim anyone. Wider than proxy mode in one place —
  * on a multi-account box ANY local account can, and the UID split alone does
@@ -118,14 +120,16 @@ export function teamAuthConfig(env: NodeJS.ProcessEnv = process.env): TeamAuthCo
   };
 }
 
-/** Is MUXPAD_HOST a loopback-only bind? (`localhost` resolves to loopback;
- *  an empty or wildcard host is every interface.) */
+/** Is MUXPAD_HOST a LITERAL loopback address? A name — `localhost`
+ *  included — is refused: what it resolves to is /etc/hosts' decision, not a
+ *  guarantee, and this check is what keeps the identity headers unforgeable
+ *  from the network. An empty or wildcard host is every interface. */
 export function isLoopbackHost(host: string): boolean {
   const h = host
     .trim()
     .toLowerCase()
     .replace(/^\[|\]$/g, '');
-  return h === 'localhost' || h === '::1' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h);
+  return h === '::1' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h);
 }
 
 /**
@@ -184,13 +188,14 @@ function eq(a: string, b: string): boolean {
 type HeaderGet = (name: string) => string | null | undefined;
 
 /**
- * A `tailscale-user-*` value as a string. Tailscale RFC 2047 Q-encodes any
+ * RFC 2047 decoding of a `tailscale-user-*` value. Tailscale Q-encodes any
  * non-ASCII value (`=?utf-8?q?Jos=C3=A9?=`, tailscale#11603) and leaves ASCII
  * untouched, so "José" would otherwise be shown as its encoding. Adjacent
  * encoded-words are joined without the whitespace between them (RFC 2047 §6.2).
- * Control characters are dropped and the result capped: it is shown in chips.
+ * LOSSLESS: nothing is dropped or shortened here — the login is an account
+ * key, and a lossy key merges two people.
  */
-export function decodeTailscaleHeader(raw: string | null | undefined): string {
+function decodeRfc2047(raw: string | null | undefined): string {
   if (!raw) return '';
   const word = /=\?([^?\s]+)\?([qQbB])\?([^?\s]*)\?=/g;
   const joined = raw.replace(/(\?=)\s+(?==\?)/g, '$1');
@@ -213,19 +218,50 @@ export function decodeTailscaleHeader(raw: string | null | undefined): string {
       return whole;
     }
   });
-  const printable = [...out].filter((ch) => ch >= ' ' && ch !== '\u007f').join('');
+  return out;
+}
+
+const isControl = (ch: string) => ch < ' ' || ch === '\u007f';
+
+/** A DISPLAY name: decoded, control characters dropped, capped — it is only
+ *  shown in chips and tags, never compared. */
+export function decodeTailscaleHeader(raw: string | null | undefined): string {
+  const printable = [...decodeRfc2047(raw)].filter((ch) => !isControl(ch)).join('');
   return printable.trim().slice(0, 120);
+}
+
+/** Longest login accepted: an email address's RFC 5321 limit. */
+export const MAX_TAILSCALE_LOGIN = 254;
+
+/**
+ * The LOGIN, which is the account key: decoded, lowercased, and otherwise
+ * exactly as sent. Never shortened or cleaned — a login that would need it
+ * (too long, a control character) is REFUSED (`ok: false`), because
+ * truncation made two logins sharing their first 120 characters one account,
+ * and one of them possibly an admin. Empty means "no login header".
+ */
+export function tailscaleLogin(
+  raw: string | null | undefined,
+): { ok: true; login: string } | { ok: false; why: string } | null {
+  const login = decodeRfc2047(raw).trim().toLowerCase();
+  if (!login) return null;
+  if (login.length > MAX_TAILSCALE_LOGIN)
+    return { ok: false, why: `longer than ${MAX_TAILSCALE_LOGIN} characters` };
+  if ([...login].some(isControl)) return { ok: false, why: 'contains control characters' };
+  return { ok: true, login };
+}
+
+/** In tailscale mode, a request that came through Funnel — the public
+ *  internet. Refused before ANY credential is considered (HTTP and upgrade). */
+export function isFunnelRequest(get: HeaderGet, cfg: TeamAuthConfig = teamAuthConfig()): boolean {
+  return cfg.mode === 'tailscale' && !!get('tailscale-funnel-request');
 }
 
 /** Who tailscale serve says this is, or null. Read ONLY in tailscale mode. */
 function tailscaleIdentity(get: HeaderGet): { login: string; name: string } | null {
-  // Funnel traffic is the public internet. serve strips the user headers on
-  // it anyway; refusing on the marker means a future change there cannot
-  // quietly let a stranger in.
-  if (get('tailscale-funnel-request')) return null;
-  const login = decodeTailscaleHeader(get('tailscale-user-login')).toLowerCase();
-  if (!login) return null;
-  return { login, name: decodeTailscaleHeader(get('tailscale-user-name')) };
+  const login = tailscaleLogin(get('tailscale-user-login'));
+  if (!login?.ok) return null;
+  return { login: login.login, name: decodeTailscaleHeader(get('tailscale-user-name')) };
 }
 
 /** Only an explicit header counts for `system` — never the legacy browser
@@ -272,6 +308,9 @@ export function resolvePrincipal(get: HeaderGet, deps: ResolveDeps): Principal |
     deps.paneUser ? deps.paneUser(id) : (paneUserResolver?.(deps.db, id) ?? null);
 
   if (cfg.invalidMode) return null;
+  // Funnel is nobody, and not "nobody yet": a funnel request carrying a pane
+  // key or the install key is still the public internet.
+  if (isFunnelRequest(get, cfg)) return null;
 
   if (cfg.mode === 'proxy') {
     // The proof is MANDATORY: no configured secret means no header is trusted.
@@ -419,6 +458,9 @@ export function teamAuth(deps: { db: Database.Database }): MiddlewareHandler {
         400,
       );
     const get: HeaderGet = (n) => c.req.raw.headers.get(n);
+    // Funnel: refused outright, exempt paths (the shell, health) included.
+    if (isFunnelRequest(get))
+      return c.json({ error: { code: 'unauthenticated', ...explainUnauthenticated(get) } }, 401);
     const p = resolvePrincipal(get, { db: deps.db });
     byRequest.set(c.req.raw, p);
     // Everything downstream (store creates, deep helpers) can ask who this is.
@@ -456,6 +498,14 @@ export function explainUnauthenticated(
       message: `this server's MUXPAD_AUTH_MODE=${cfg.invalidMode} is not a mode, so it admits nobody`,
       hint: 'the server admin must fix MUXPAD_AUTH_MODE and restart it',
     };
+  if (isFunnelRequest(get, cfg))
+    return {
+      mode: cfg.mode,
+      claimed: null,
+      message:
+        'this request came through Tailscale Funnel (the public internet); nobody is admitted that way',
+      hint: 'open muxpad from a device on the tailnet instead',
+    };
   if (get('x-muxpad-pane'))
     return {
       mode: cfg.mode,
@@ -465,15 +515,15 @@ export function explainUnauthenticated(
       hint: 'call from inside a live muxpad pane (the CLI sends the key itself)',
     };
   if (cfg.mode === 'tailscale') {
-    if (get('tailscale-funnel-request'))
+    const parsed = tailscaleLogin(get('tailscale-user-login'));
+    if (parsed && !parsed.ok)
       return {
         mode: cfg.mode,
         claimed: null,
-        message:
-          'this request came through Tailscale Funnel (the public internet); nobody is admitted that way',
-        hint: 'open muxpad from a device on the tailnet instead',
+        message: `the Tailscale login on this request was refused: ${parsed.why}`,
+        hint: 'sign in to the tailnet with an ordinary account',
       };
-    const login = decodeTailscaleHeader(get('tailscale-user-login')).toLowerCase();
+    const login = parsed?.login;
     if (login)
       return {
         mode: cfg.mode,
@@ -513,6 +563,12 @@ export function explainUnauthenticated(
     };
   }
   return { mode: cfg.mode, claimed: null, message: 'not signed in', hint: 'reload the page' };
+}
+
+/** A raw Node upgrade request that came through Funnel (tailscale mode). */
+export function funnelUpgrade(headers: Record<string, string | string[] | undefined>): boolean {
+  const v = headers['tailscale-funnel-request'];
+  return isFunnelRequest(() => (Array.isArray(v) ? v[0] : v) ?? null);
 }
 
 /** Same resolution for a raw Node upgrade request (ws.ts). */

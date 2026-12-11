@@ -94,7 +94,12 @@ import { browserAccess } from './team/browser-access.js';
 import { capBreachForPane, onSpend, recordUsage, turnLimitBreach } from './team/costs.js';
 import { queuedCronRefused } from './team/cron-access.js';
 import { filterEventFor, subscriberView } from './team/event-filter.js';
-import { type Principal, principalForNodeHeaders, teamAuthConfig } from './team/identity.js';
+import {
+  type Principal,
+  funnelUpgrade,
+  principalForNodeHeaders,
+  teamAuthConfig,
+} from './team/identity.js';
 import { freshPrincipal, mayAct, recheckLiveSockets, trackLiveSocket } from './team/live-access.js';
 import { paneOwnerDisabled } from './team/revoke.js';
 import { sessionClaimRefused } from './team/session-access.js';
@@ -2224,6 +2229,13 @@ export function attachWsServer(deps: {
 
   deps.http.on('upgrade', (req, socket, head) => {
     const url = new URL(req.url ?? '/', 'http://x');
+    // TAILSCALE FUNNEL IS THE PUBLIC INTERNET (tailscale mode). Refused first,
+    // above every other arm: before the origin check, the install-key gate,
+    // the pane key and any exemption, so no credential can carry it in.
+    if (funnelUpgrade(req.headers)) {
+      refuseUpgrade(socket, 'unauthenticated');
+      return;
+    }
     // CSRF for WebSockets. FIRST, above the path dispatch, so it covers every
     // arm below — /ws/pane/:id, /ws/agent-runner/:paneId, /ws/chat/:paneId,
     // /ws/events — and any arm added later without anyone remembering this.
