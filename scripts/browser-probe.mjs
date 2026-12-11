@@ -11,6 +11,7 @@
 // This reuses the pane's own warm muxpad browser (the CDP endpoint the
 // instructions name), waits for a CONDITION rather than a clock, runs every
 // --eval against the same loaded page, and prints one JSON object.
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -66,6 +67,37 @@ export function cdpUrl(env) {
   return `${base}/api/browsers/s-${encodeURIComponent(tab)}/cdp`;
 }
 
+/**
+ * ── THE CDP ENDPOINT IS A GUARDED API ROUTE, SO IT NEEDS THE CREDENTIAL ──
+ *
+ * `connectOverCDP` is still an HTTP client: Playwright fetches
+ * `<endpoint>/json/version` and then upgrades to a websocket. Both go through
+ * muxpad's API auth, and both were being sent bare — so with auth switched on
+ * the fetch is rejected and Playwright reports it as `TypeError: fetch
+ * failed`, which names neither the status nor the credential.
+ *
+ * Measured 2026-12-10: `[api-auth] no credential: GET
+ * /api/browsers/:id/cdp/json/version — 42× in 123m`. Every probe in this pane
+ * failed for two hours, and the message sent the reader looking at the remote
+ * browser, the ssh tunnel and the provider — all of which were healthy.
+ *
+ * FROM DISK AT CALL TIME, exactly like the shell CLI's `api_key`, and for the
+ * same reason: an env var can only be handed to a process at spawn, which for
+ * an agent pane costs a respawn and kills its background subagents. Absent is
+ * normal and silent — a fresh checkout has no secret, and in auth mode `off`
+ * nothing asks for one.
+ */
+export function cdpHeaders(env, read = (p) => readFileSync(p, 'utf8')) {
+  const dir = env.MUXPAD_DATA_DIR || `${env.HOME ?? ''}/.muxpad`;
+  let key = '';
+  try {
+    key = read(`${dir}/api-secret`).trim();
+  } catch {
+    return {};
+  }
+  return key ? { 'x-muxpad-key': key } : {};
+}
+
 async function main(argv) {
   const o = parseArgs(argv);
   if (o.help) return void console.log(USAGE);
@@ -83,7 +115,10 @@ async function main(argv) {
   const t0 = Date.now();
   let browser;
   try {
-    browser = await chromium.connectOverCDP(endpoint, { timeout: o.timeoutMs });
+    browser = await chromium.connectOverCDP(endpoint, {
+      timeout: o.timeoutMs,
+      headers: cdpHeaders(process.env),
+    });
   } catch (e) {
     const msg = String(e?.message ?? e);
     // A 409 means a PERSON has the wheel. Not an error to work around.

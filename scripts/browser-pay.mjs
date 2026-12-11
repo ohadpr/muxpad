@@ -43,6 +43,7 @@ import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { cdpHeaders } from './browser-probe.mjs';
 
 const USAGE = `usage:
   muxpad pay checkout [--url=URL] [--selector=CSS] [--shot=PATH]
@@ -440,7 +441,10 @@ async function main(argv) {
   const { chromium } = createRequire(join(root, 'server', 'package.json'))('playwright');
   let browser;
   try {
-    browser = await chromium.connectOverCDP(endpoint, { timeout: o.timeoutMs });
+    browser = await chromium.connectOverCDP(endpoint, {
+      timeout: o.timeoutMs,
+      headers: cdpHeaders(process.env),
+    });
   } catch (e) {
     const msg = String(e?.message ?? e);
     if (/409/.test(msg))
