@@ -17,6 +17,7 @@ import {
   updateSettings,
   useSettings,
 } from '../settings';
+import { InstallationSettings } from './InstallationSettings';
 import { MachinesSettings } from './MachinesSettings';
 import { SecretsSettings } from './SecretsSettings';
 import { SlackPasskeySettings } from './SlackPasskeySettings';
@@ -41,7 +42,7 @@ export function SettingsMenu() {
   // also gives the push state somewhere to explain itself (see PushSection),
   // which a one-line row never had room for.
   const [section, setSection] = useState<
-    'general' | 'notifications' | 'secrets' | 'integrations' | 'machines' | 'team'
+    'general' | 'notifications' | 'secrets' | 'integrations' | 'machines' | 'installation' | 'team'
   >('general');
   const teamAdmin = useIsTeamAdmin();
   // team-muxpad (identity batch): the sidebar's "who you are" opens General.
@@ -149,8 +150,19 @@ export function SettingsMenu() {
                       not a transcript, and a team server needs that more than
                       a laptop does. `integrations` stays personal-only — that
                       is the passkey and the broker. */}
+                  {/* INSTALLATION is the install's own configuration: the owner's
+                      on a personal install, admins' on a team one. A member
+                      never sees it — and the server refuses them anyway
+                      (routes/install.ts); hiding it is courtesy, not the lock. */}
                   {(teamAdmin
-                    ? (['general', 'notifications', 'secrets', 'machines', 'team'] as const)
+                    ? ([
+                        'general',
+                        'notifications',
+                        'secrets',
+                        'machines',
+                        'installation',
+                        'team',
+                      ] as const)
                     : isTeamShell()
                       ? (['general', 'notifications', 'secrets', 'machines'] as const)
                       : ([
@@ -159,6 +171,7 @@ export function SettingsMenu() {
                           'secrets',
                           'integrations',
                           'machines',
+                          'installation',
                         ] as const)
                   ).map((item) => (
                     <button
@@ -194,6 +207,9 @@ export function SettingsMenu() {
                   <PushSection />
                 </section>
                 <SecretsSettings active={open && section === 'secrets'} />
+                {(teamAdmin || !isTeamShell()) && (
+                  <InstallationSettings active={open && section === 'installation'} />
+                )}
                 {/* Renders its own <section hidden={section !== 'integrations'}>. */}
                 {!isTeamShell() && <SlackPasskeySettings active={open} section={section} />}
               </div>

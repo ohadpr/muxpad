@@ -1,0 +1,231 @@
+/* Settings → Installation. Status colours are the shared status-rail ones,
+   so "broken" is the same red here as everywhere else, on every theme. */
+.install-settings {
+  display: grid;
+  gap: 14px;
+}
+
+.install-lede {
+  margin: 0;
+  color: var(--fg);
+}
+
+.install-card {
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.install-card .settings-heading {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.install-note,
+.install-dim {
+  margin: 0;
+  font-size: 0.8125rem;
+}
+
+.install-dim {
+  color: var(--fg-dim);
+}
+
+.install-error {
+  margin: 0;
+  color: var(--status-blocked);
+  font-size: 0.8125rem;
+}
+
+.install-card code,
+.install-lede code {
+  font-family: var(--term-font, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 0.78rem;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--fg) 9%, transparent);
+  overflow-wrap: anywhere;
+}
+
+.install-facts {
+  margin: 0;
+  display: grid;
+  grid-template-columns: minmax(8rem, max-content) minmax(0, 1fr);
+  gap: 4px 12px;
+  font-size: 0.8125rem;
+}
+
+.install-facts__row {
+  display: contents;
+}
+
+.install-facts dt {
+  color: var(--fg-dim);
+}
+
+.install-facts dd {
+  margin: 0;
+  min-width: 0;
+}
+
+.install-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.install-input {
+  flex: 1 1 16rem;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 0.8125rem;
+}
+
+.install-grid {
+  display: grid;
+  gap: 6px;
+}
+
+.install-grid__row {
+  display: grid;
+  grid-template-columns: minmax(8rem, max-content) minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+  font-size: 0.8125rem;
+}
+
+.install-checks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.install-check {
+  display: grid;
+  grid-template-columns: 1.25rem minmax(0, 1fr);
+  gap: 8px;
+  font-size: 0.8125rem;
+}
+
+.install-check__mark {
+  width: 1.25rem;
+  height: 1.25rem;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--bg);
+}
+
+.install-check--ok .install-check__mark {
+  background: var(--status-ready);
+}
+.install-check--warn .install-check__mark {
+  background: var(--status-working);
+}
+.install-check--blocked .install-check__mark {
+  background: var(--status-blocked);
+}
+.install-check--unknown .install-check__mark {
+  background: var(--fg-dim);
+}
+
+.install-check__q {
+  font-weight: 600;
+}
+
+.install-check__found {
+  overflow-wrap: anywhere;
+}
+
+.install-check__remedy {
+  color: var(--fg-dim);
+  overflow-wrap: anywhere;
+}
+
+.install-summary {
+  font-size: 0.7rem;
+  font-weight: 600;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+}
+.install-summary--ok {
+  color: var(--status-ready);
+}
+.install-summary--warn {
+  color: var(--status-working);
+}
+.install-summary--blocked {
+  color: var(--status-blocked);
+}
+.install-summary--unknown {
+  color: var(--fg-dim);
+}
+
+.install-proposal {
+  display: grid;
+  gap: 6px;
+}
+
+.install-cmd {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--fg) 7%, transparent);
+  font-family: var(--term-font, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 0.75rem;
+  overflow-x: auto;
+  white-space: pre;
+}
+
+.install-env summary {
+  cursor: pointer;
+  list-style: none;
+}
+.install-env summary::-webkit-details-marker {
+  display: none;
+}
+.install-env summary .settings-heading::before {
+  content: "▸";
+  color: var(--fg-dim);
+}
+.install-env[open] summary .settings-heading::before {
+  content: "▾";
+}
+
+.install-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8125rem;
+}
+.install-table td {
+  padding: 4px 8px 4px 0;
+  vertical-align: top;
+  border-top: 1px solid var(--border);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.install-table__group {
+  text-align: left;
+  padding: 10px 0 2px;
+  color: var(--fg-dim);
+  font-weight: 600;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}

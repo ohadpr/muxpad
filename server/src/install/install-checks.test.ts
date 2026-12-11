@@ -113,6 +113,18 @@ describe('artifact domain check', () => {
       }),
     });
     expect(r.checks.find((c) => c.id === 'serves')?.state).toBe('blocked');
+    // …and does not go on to blame "another muxpad" for different bytes.
+    expect(r.checks.find((c) => c.id === 'artifact')).toBeUndefined();
+  });
+
+  it('an untrusted certificate stops there — a browser would never get further', async () => {
+    const r = await checkPublicBase('https://art.example.com', {
+      lookup: async () => ['203.0.113.5'],
+      tls: async () => ({ ...goodTls, authorized: false, authorizationError: 'CERT_HAS_EXPIRED' }),
+      fetchImpl: fakeFetch({}),
+    });
+    expect(r.checks.at(-1)).toMatchObject({ id: 'tls', state: 'blocked' });
+    expect(r.checks.at(-1)?.found).toContain('CERT_HAS_EXPIRED');
   });
 
   it('a Cloudflare 530 reads as the origin being down, not as alive', async () => {

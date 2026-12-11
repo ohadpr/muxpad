@@ -154,7 +154,10 @@ export async function checkPublicBase(
             id: 'format',
             question: 'Will links built from it last?',
             state: 'warn',
-            found: durabilityNote(durability, 'public') ?? `a ${durability} address`,
+            found:
+              durability === 'tailnet'
+                ? 'a tailnet name — permanent, but only devices on your tailnet can open it; anyone else gets a connection that hangs'
+                : (durabilityNote(durability, 'public') ?? `a ${durability} address`),
             remedy:
               durability === 'ephemeral'
                 ? 'For links that keep working, put a named tunnel or a real domain in front of the public port.'
@@ -246,6 +249,9 @@ export async function checkPublicBase(
     }
   }
 
+  // A browser refuses a bad certificate, so nothing past it would be seen.
+  if (checks.at(-1)?.id === 'tls' && checks.at(-1)?.state === 'blocked') return { url, checks };
+
   // ── 4. IS IT MUXPAD THAT ANSWERS ─────────────────────────────────────────
   try {
     const res = await doFetch(`${url}/`, {
@@ -290,6 +296,9 @@ export async function checkPublicBase(
     });
     return { url, checks };
   }
+
+  // Comparing bytes with something that is not muxpad says nothing new.
+  if (checks.at(-1)?.state === 'blocked') return { url, checks };
 
   // ── 5. THE SAME BYTES AS HERE ────────────────────────────────────────────
   const slug = newestSlug(deps.publicDir);

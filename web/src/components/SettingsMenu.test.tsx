@@ -346,3 +346,25 @@ describe('the owner’s Integrations section', () => {
     }
   });
 });
+
+describe('Installation', () => {
+  const sections = () =>
+    [...document.querySelectorAll('.settings-sidebar button')].map((b) =>
+      (b.textContent ?? '').trim(),
+    );
+
+  it('is offered on a personal install — the owner configures it', async () => {
+    await open();
+    expect(sections()).toContain('Installation');
+  });
+
+  it('is NOT offered to a team member (the server refuses them too)', async () => {
+    document.documentElement.dataset.team = '1';
+    try {
+      await open();
+      expect(sections()).not.toContain('Installation');
+    } finally {
+      document.documentElement.removeAttribute('data-team');
+    }
+  });
+});
