@@ -43,7 +43,7 @@ export function actionRuns(actions: readonly ChatAction[]): ActionRun[] {
   return out;
 }
 
-/** `12 reads · your mail`, or `3 reads · Slack` — what the folded row says. */
+/** `3 reads · Slack` — what the folded row says. */
 export function runSummary(run: ActionRun): string {
   const n = run.actions.length;
   const systems = [...new Set(run.actions.map((a) => systemName(a.kind)))];
@@ -53,9 +53,11 @@ export function runSummary(run: ActionRun): string {
 }
 
 function systemName(kind: string): string {
-  // `your archive` was muxpad's word for the component and said nothing about
-  // what was touched. It is mail.
-  if (kind.startsWith('msgvault.')) return 'your mail';
   if (kind.startsWith('slack.')) return 'Slack';
+  // "your mail", not "msgvault": the row is read by the person whose mail it
+  // is, and the product's internal name for his archive is not a word he
+  // asked for. Deleted by the merge, which left the fallback — the raw
+  // namespace — to label it.
+  if (kind.startsWith('msgvault.')) return 'your mail';
   return kind.split('.')[0] ?? kind;
 }

@@ -1138,3 +1138,65 @@
 .machines-error {
   color: var(--status-dead);
 }
+
+/* team-muxpad: the signed-in person, top of General. */
+.settings-account {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 14px;
+  font-size: 0.8125rem;
+}
+.settings-account p {
+  margin: 0;
+}
+
+/* team-muxpad: Settings → Team (admins). */
+.settings-team h3 {
+  margin: 14px 0 6px;
+  font-size: 0.8125rem;
+}
+.settings-team-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.75rem;
+}
+.settings-team-table td {
+  padding: 4px 6px;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 10%, transparent);
+  vertical-align: top;
+}
+.settings-team-target {
+  word-break: break-all;
+  opacity: 0.75;
+}
+.settings-team-audit tr[data-outcome="refused"] td,
+.settings-team-audit tr[data-outcome="failed"] td {
+  color: var(--status-dead);
+}
+.settings-team-filter {
+  width: 100%;
+  margin-bottom: 6px;
+  font: inherit;
+  font-size: 0.75rem;
+}
+.settings-team-note {
+  margin: 0 0 6px;
+  font-size: 0.75rem;
+  opacity: 0.75;
+}
+.settings-team-cap {
+  width: 6em;
+  font: inherit;
+}
+.settings-team-usage tr[data-over] td {
+  color: var(--status-dead);
+}
+
+.settings-team-pool tr[data-health="signed_out"] td {
+  color: var(--status-blocked, var(--fg));
+}
+.settings-team-pool tr[data-health="disabled"] td {
+  color: var(--fg-dim);
+}

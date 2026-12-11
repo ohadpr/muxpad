@@ -591,7 +591,8 @@ export function OpenInsteadStrip({
   busy: AgentBackendId | 'terminal' | 'web' | null;
   error: string | null;
   onBackend: (b: AgentBackendId) => void;
-  onTerminal: () => void;
+  /** Absent = no terminal offer (a team member, review R3 L1). */
+  onTerminal?: (() => void) | undefined;
   onWeb: () => void;
 }) {
   return (
@@ -617,17 +618,19 @@ export function OpenInsteadStrip({
             <span>{b.label}</span>
           </button>
         ))}
-        <button
-          type="button"
-          className="chat-open-instead-btn"
-          disabled={busy !== null}
-          aria-busy={busy === 'terminal'}
-          title="Turn this into a plain terminal"
-          onClick={onTerminal}
-        >
-          <SvgTerminalGlyph />
-          <span>Terminal</span>
-        </button>
+        {onTerminal ? (
+          <button
+            type="button"
+            className="chat-open-instead-btn"
+            disabled={busy !== null}
+            aria-busy={busy === 'terminal'}
+            title="Turn this into a plain terminal"
+            onClick={onTerminal}
+          >
+            <SvgTerminalGlyph />
+            <span>Terminal</span>
+          </button>
+        ) : null}
         <button
           type="button"
           className="chat-open-instead-btn"

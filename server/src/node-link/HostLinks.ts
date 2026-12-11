@@ -264,7 +264,7 @@ export class HostLinks {
    */
   async searchHosts(
     q: string,
-    opts: { limit: number; role?: string },
+    opts: { limit: number; role?: string; scope?: { hidePanes: string[] } },
   ): Promise<
     Array<{
       nodeId: string;

@@ -1,5 +1,5 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { chmodSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { MiddlewareHandler } from 'hono';
 
@@ -73,6 +73,86 @@ const FILE = 'api-secret';
 export type AuthMode = 'off' | 'observe' | 'enforce';
 
 let secret: string | null = null;
+let secretDir: string | null = null;
+
+/** Marker: this install's key has been given to a browser as a cookie. */
+const BROWSER_ISSUED = 'api-secret.browser-issued';
+
+/**
+ * Record that the install key went to a browser (static-assets.ts, solo mode).
+ * Written once; a team install that boots with the marker present rotates the
+ * key, so a cookie issued in single-user days carries no authority after the
+ * switch to team sign-in (review R1).
+ */
+export function markBrowserIssued(): void {
+  if (!secretDir) return;
+  const path = join(secretDir, BROWSER_ISSUED);
+  try {
+    writeFileSync(path, `${Date.now()}\n`, { flag: 'wx', mode: 0o600 });
+  } catch {
+    /* already marked */
+  }
+}
+
+/** Replace the install key if a browser ever held it. Returns true if rotated. */
+export function rotateIfBrowserIssued(dataDir: string): boolean {
+  const marker = join(dataDir, BROWSER_ISSUED);
+  try {
+    readFileSync(marker);
+  } catch {
+    return false;
+  }
+  const fresh = randomBytes(32).toString('hex');
+  writeFileSync(join(dataDir, FILE), `${fresh}\n`, { mode: 0o600 });
+  secret = fresh;
+  try {
+    unlinkSync(marker);
+  } catch {
+    /* rotated either way */
+  }
+  return true;
+}
+
+/** Marker: this key was minted (or re-minted) by a team-mode boot. */
+const TEAM_ADOPTED = 'api-secret.team-adopted';
+
+/**
+ * Review R2 (D1/F7): on a team-mode boot, rotate the install key unless THIS
+ * key is one a team boot minted and no browser has held it since. Upstream
+ * builds handed the key to browsers without ever writing the browser-issued
+ * marker, so "no marker" proves nothing about a key that predates team mode.
+ * Throws if the rotation cannot be completed: serving on an inherited key is
+ * worse than not starting.
+ */
+export function rotateForTeamMode(dataDir: string): boolean {
+  const adopted = join(dataDir, TEAM_ADOPTED);
+  const current = (() => {
+    try {
+      return readFileSync(join(dataDir, FILE), 'utf8').trim();
+    } catch {
+      return '';
+    }
+  })();
+  const fingerprint = (k: string) => createHash('sha256').update(k).digest('hex');
+  let recorded = '';
+  try {
+    recorded = readFileSync(adopted, 'utf8').trim();
+  } catch {
+    /* never adopted */
+  }
+  const issued = existsSync(join(dataDir, BROWSER_ISSUED));
+  if (!issued && current && recorded === fingerprint(current)) return false;
+  const fresh = randomBytes(32).toString('hex');
+  writeFileSync(join(dataDir, FILE), `${fresh}\n`, { mode: 0o600 });
+  writeFileSync(adopted, `${fingerprint(fresh)}\n`, { mode: 0o600 });
+  secret = fresh;
+  try {
+    unlinkSync(join(dataDir, BROWSER_ISSUED));
+  } catch {
+    /* rotated either way */
+  }
+  return true;
+}
 
 /**
  * Load the install secret, creating it on first boot.
@@ -82,6 +162,7 @@ let secret: string | null = null;
  * one syscall per boot.
  */
 export function initApiAuth(dataDir: string): void {
+  secretDir = dataDir;
   const path = join(dataDir, FILE);
   try {
     const existing = readFileSync(path, 'utf8').trim();
@@ -108,6 +189,7 @@ export function initApiAuth(dataDir: string): void {
 /** Test seam: forget the loaded secret. */
 export function resetApiAuthForTest(): void {
   secret = null;
+  secretDir = null;
 }
 
 /** The install secret, for the one in-process caller that must present it. */
@@ -210,7 +292,18 @@ export const COOKIE_NAME = 'muxpad_key';
  *     Chrome session holding the user's logged-in cookie jar — the single
  *     worst thing on the list to have left open.
  */
-export function isExempt(path: string): boolean {
+export function isExempt(rawPath: string): boolean {
+  // team-muxpad (review R2): decide on the path the ROUTER will see. Hono
+  // decodes before routing, so `/%61pi/…` is `/api/…` — never "static".
+  let path = rawPath;
+  if (path.includes('%')) {
+    try {
+      path = decodeURIComponent(path);
+    } catch {
+      return false;
+    }
+  }
+  path = path.replace(/^\/{2,}/, '/');
   if (path === '/api/health') return true;
   if (
     path.startsWith('/api/') ||

@@ -1,17 +1,3 @@
-// The tick. ONE `setInterval` over PERSISTED state — never N in-memory timers.
-//
-// That choice is the whole feature: `crons.next_due_at` lives in SQLite, so a
-// server restart (which the dev loop does constantly) neither loses a schedule
-// nor drifts it, and a laptop that was asleep can be told what it missed. In-
-// memory timers can do neither, which is exactly why the harnesses' own crons
-// can't either (docs/plans/2026-08-14-muxpad-cron.md §1).
-//
-// Everything below is policy on top of ONE injection primitive: `submitSend`.
-// There is deliberately no second path into a session — the queue's durability,
-// its one-message-per-turn drain, its restart-safety and its 200-message bound
-// are all inherited for free, and its return value is the ONLY honest answer to
-// "did that land?". Ignoring that return value would rebuild silent failure one
-// layer up, which is the entire thing this replaces (§6 risk 1).
 import {
   type Cron,
   type CronMarker,
@@ -34,6 +20,33 @@ import { AgentQueueStore } from '../store/AgentQueueStore.js';
 import { PaneStore } from '../store/PaneStore.js';
 import { TabStore } from '../store/TabStore.js';
 import type { TabActivity } from '../tab-activity.js';
+import { UserStore } from '../team/UserStore.js';
+import { currentPrincipal, runAs } from '../team/actor.js';
+import { recordAudit } from '../team/audit.js';
+// The tick. ONE `setInterval` over PERSISTED state — never N in-memory timers.
+//
+// That choice is the whole feature: `crons.next_due_at` lives in SQLite, so a
+// server restart (which the dev loop does constantly) neither loses a schedule
+// nor drifts it, and a laptop that was asleep can be told what it missed. In-
+// memory timers can do neither, which is exactly why the harnesses' own crons
+// can't either (docs/plans/2026-08-14-muxpad-cron.md §1).
+//
+// Everything below is policy on top of ONE injection primitive: `submitSend`.
+// There is deliberately no second path into a session — the queue's durability,
+// its one-message-per-turn drain, its restart-safety and its 200-message bound
+// are all inherited for free, and its return value is the ONLY honest answer to
+// "did that land?". Ignoring that return value would rebuild silent failure one
+// layer up, which is the entire thing this replaces (§6 risk 1).
+import { capBreach } from '../team/costs.js';
+import {
+  cronMayDrivePane,
+  cronOwner,
+  cronSuspended,
+  cronTargetRefusal,
+  tabIsPrivate,
+  watchMayRun,
+} from '../team/cron-access.js';
+import type { Principal } from '../team/identity.js';
 import { CronStore } from './CronStore.js';
 import { capturedResultAsync } from './say-capture.js';
 import { firesDue } from './schedule.js';
@@ -279,6 +292,14 @@ export class CronScheduler {
     const cron = this.store.getById(cronId);
     if (!cron) return null;
     const at = this.now();
+    if (cronSuspended(cron, this.deps.db)) {
+      const result: CronFireResult = {
+        outcome: 'error',
+        detail: 'suspended — unowned, or its owner is disabled',
+      };
+      this.record(cron, at, at, result, { manual: true });
+      return result;
+    }
     const result = await this.fire(cron, at, 0, at);
     this.record(cron, at, at, result, { manual: true });
     return result;
@@ -287,6 +308,14 @@ export class CronScheduler {
   // ── Due handling ─────────────────────────────────────────────────────────
 
   private async runDue(cron: Cron, now: number): Promise<void> {
+    // Review R3 (F10): a suspended schedule (unowned in team mode, or its
+    // owner disabled) does NO work — no watch subprocess, no fire, no cap
+    // bookkeeping. It only moves on to its next slot.
+    if (cronSuspended(cron, this.deps.db)) {
+      this.store.recordOutcome(cron.id, { at: now, status: 'suspended', ok: false });
+      this.store.setNextDue(cron.id, this.store.nextFireAfter(cron.id, now));
+      return;
+    }
     // Enumerate NOMINAL slots. `next_due_at` carries this cron's deterministic
     // jitter, so the nominal anchor is exactly next_due_at - jitter_ms, and a
     // nominal slot S is due once now >= S + jitter — i.e. S <= now - jitter.
@@ -332,8 +361,21 @@ export class CronScheduler {
     // only once a fire has actually been delivered (below).
     let seen = false;
     let watched: WatchReading | null = null;
+    if (cron.watch_cmd && !watchMayRun(this.deps.db, cron)) {
+      // Review R3: the command would run as the server; only an admin's may.
+      this.store.recordOutcome(cron.id, {
+        at: now,
+        status: 'watch:refused (team mode: only an admin’s schedule may run a watch command)',
+        ok: false,
+      });
+      this.store.setNextDue(cron.id, this.store.nextFireAfter(cron.id, now));
+      return;
+    }
     if (cron.watch_cmd) {
       watched = await this.readWatch(cron);
+      // The owner or the row may have changed while the command ran.
+      const live = this.store.getById(cron.id);
+      if (!live || cronSuspended(live, this.deps.db) || !watchMayRun(this.deps.db, live)) return;
       if (watched.hash === cron.watch_hash) {
         this.store.setWatchHash(cron.id, watched.hash);
         // Not a run. One row per check would bury the fires that matter in a
@@ -492,9 +534,40 @@ export class CronScheduler {
       ...(cron.card ? { card: cron.card } : {}),
     };
     const text = renderCronMarker(marker, withWatchReading(cron.prompt, watched));
-    return cron.target_kind === 'new-tab'
-      ? this.fireNewTab(cron, text, now)
-      : this.firePane(cron, text, now, marker);
+    // team-muxpad: a fire acts AS the cron's owner, so the tab it opens is
+    // theirs (and audited as theirs). An unowned cron fires as the install.
+    // team-muxpad M7: a cron whose owner (or target chat) is over a cost cap
+    // is switched off instead of fired — it would only be refused, three
+    // times, before the failure streak said the same thing less clearly.
+    const targetTab = cron.target_pane
+      ? (this.panes.getById(cron.target_pane)?.tab_id ?? null)
+      : null;
+    const owner = cron.owner_id ? new UserStore(this.deps.db).get(cron.owner_id) : null;
+    const as: Principal = owner ? { kind: 'user', user: owner } : { kind: 'system' };
+    const breach = capBreach(this.deps.db, { ownerId: cron.owner_id ?? null, tabId: targetTab });
+    if (breach) {
+      this.store.setEnabled(cron.id, false);
+      emitCronTabUpdate(this.deps, cron.target_pane);
+      this.deps.notify?.(`cron ${cron.name} paused — cost cap`, breach.message);
+      // On record as the cron's OWNER, and as the refusal it is (R1, A10).
+      runAs(as, () =>
+        recordAudit(this.deps.db, {
+          verb: 'cron.cost-cap',
+          target: cron.id,
+          outcome: 'refused',
+          detail: { spent: breach.spent, cap: breach.cap, scope: breach.scope },
+        }),
+      );
+      return { outcome: 'error', detail: `cost cap reached (${breach.scope})` };
+    }
+    return runAs(
+      as,
+      () =>
+        cron.target_kind === 'new-tab'
+          ? this.fireNewTab(cron, text, now)
+          : this.firePane(cron, text, now, marker),
+      { privateByDefault: cron.visibility === 'private' },
+    );
   }
 
   private async firePane(
@@ -518,6 +591,15 @@ export class CronScheduler {
       console.error(`[cron] ${cron.name} (${cron.id}) disabled — target pane ${paneId} is gone`);
       return { outcome: 'error', detail: 'target chat no longer exists' };
     }
+    // team-muxpad (review R1, V9): the OWNER must still be allowed to drive
+    // this chat — it may have changed hands or turned private since the
+    // schedule was made. Refused before anything is sent, compacted or read.
+    if (!cronMayDrivePane(this.deps.db, cron.owner_id, paneId, cron.visibility))
+      return {
+        outcome: 'error',
+        detail: 'the schedule’s owner may not drive that chat',
+        targetPane: paneId,
+      };
     // FAIL FAST on a dead runner. `dead` means automatic restarts were
     // exhausted — submitSend would reject anyway, but reading it first makes
     // the run history say WHY in one word instead of quoting a paragraph of
@@ -587,12 +669,17 @@ export class CronScheduler {
             detail: `carryover-failed (context ${Math.round(pct)}%) — refusing to rotate into a blank session`,
             targetPane: paneId,
           };
-        const r = await this.fireNewTab(
-          cron,
-          renderCronMarker(marker, `${wrapCarryover(carry)}\n\n${cron.prompt}`),
-          now,
-          workspaceId,
-        );
+        // A private chat's carryover lands in a private chat (R1, V9).
+        const rotate = () =>
+          this.fireNewTab(
+            cron,
+            renderCronMarker(marker, `${wrapCarryover(carry)}\n\n${cron.prompt}`),
+            now,
+            workspaceId,
+          );
+        const r = await (tabIsPrivate(this.deps.db, pane.tab_id)
+          ? runAs(currentPrincipal(), rotate, { privateByDefault: true })
+          : rotate());
         return {
           ...r,
           detail: [`rotated at ${Math.round(pct)}% context with carryover`, r.detail]
@@ -642,6 +729,14 @@ export class CronScheduler {
   ): Promise<CronFireResult> {
     const workspaceId = workspaceOverride ?? cron.workspace_id;
     if (!workspaceId) return { outcome: 'error', detail: 'no target workspace' };
+    if (cronSuspended(cron, this.deps.db))
+      return { outcome: 'error', detail: 'unowned schedule — an admin must assign it an owner' };
+    if (
+      cronTargetRefusal(this.deps.db, cronOwner(this.deps.db, cron.owner_id), {
+        workspace_id: workspaceId,
+      })
+    )
+      return { outcome: 'error', detail: 'the schedule’s owner may not use that workspace' };
     // Guardrail: a nightly cron must not leave 30 tabs after a month. Prune
     // the recorded tabs to those that still exist AND are still owed a close,
     // then honour max_open.

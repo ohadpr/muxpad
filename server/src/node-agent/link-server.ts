@@ -21,7 +21,7 @@ function isSafeSid(sid: string): boolean {
 
 /** One call this host is relaying, remembered only while it is in flight. */
 interface InFlightCall {
-  /** What the in-pane CLI said the call is for — `slack.post`, `msgvault.search`. */
+  /** What the in-pane CLI said the call is for — `card.set`, `publish`. */
   action: string;
   /** Every value the call actually carried, stringified. The host refuses to
    *  sign a payload that does not contain all of them. */
@@ -124,7 +124,7 @@ export interface LinkServerDeps {
    */
   search?: (
     q: string,
-    opts: { limit: number; role?: string },
+    opts: { limit: number; role?: string; scope?: { hidePanes: string[] } },
   ) => {
     hits: unknown[];
     fallback: boolean;
@@ -297,7 +297,7 @@ export class LinkServer {
       return;
     }
     if (m.ch === 'search') {
-      if (m.op === 'query') this.answerSearch(m.id, m.q, m.limit, m.role);
+      if (m.op === 'query') this.answerSearch(m.id, m.q, m.limit, m.role, m.scope);
       return;
     }
     if (m.ch === 'api') {
@@ -343,7 +343,7 @@ export class LinkServer {
    * The third one was missing, and without it the second was worth less than
    * its comment claimed. "The host signs what its own caller asked for" was
    * true of the ACTION and false of the REQUEST: any payload at all could be
-   * signed while some call for that action was in flight. A `msgvault.search`
+   * signed while some call for that action was in flight. A read-only call
    * the VM ran for "dinner" would mint a proof for a search of anything, and
    * a `slack.post` to one channel would mint a proof for a post to another.
    * That matters because a proof is what lets a timed grant be SPENT — so
@@ -478,14 +478,33 @@ export class LinkServer {
    * query failed" are said out loud rather than becoming a silent gap that
    * reads as "nothing here".
    */
-  private answerSearch(id: string, q: string, limit: number, role?: string): void {
+  private answerSearch(
+    id: string,
+    q: string,
+    limit: number,
+    role?: string,
+    scope?: { hidePanes?: unknown },
+  ): void {
     const search = this.deps.search;
     if (!search) {
       this.up({ ch: 'search', op: 'error', id, reason: 'no archive on this machine' });
       return;
     }
     try {
-      const { hits, fallback } = search(q, { limit, ...(role ? { role } : {}) });
+      // Review R3 (F7): the server's caller scope, checked for shape (it is
+      // off the wire). Malformed → refuse rather than search unscoped.
+      let scoped: { hidePanes: string[] } | undefined;
+      if (scope !== undefined) {
+        const h = scope?.hidePanes;
+        if (!Array.isArray(h) || h.length > 100_000 || !h.every((x) => typeof x === 'string'))
+          throw new Error('malformed search scope');
+        scoped = { hidePanes: h };
+      }
+      const { hits, fallback } = search(q, {
+        limit,
+        ...(role ? { role } : {}),
+        ...(scoped ? { scope: scoped } : {}),
+      });
       this.up({ ch: 'search', op: 'hits', id, hits, fallback });
     } catch (e) {
       this.up({ ch: 'search', op: 'error', id, reason: (e as Error).message });
@@ -520,7 +539,7 @@ export class LinkServer {
     method: string,
     path: string,
     body: string | undefined,
-    /** What the caller says this call is for — `slack.post`, `msgvault.search`.
+    /** What the caller says this call is for — `card.set`, `publish`.
      *  A label from the in-pane CLI, used for ONE thing: refusing to sign an
      *  action the caller did not ask for. */
     declaredAction?: string,

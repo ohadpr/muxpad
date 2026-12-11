@@ -66,7 +66,13 @@ it('mounts terminal notices only inside visible owning panes; inactive mobile/ta
     'Slack approval needed',
   );
   expect(host.querySelector('[data-pane="b"] output')).toBeNull();
-  expect(fetchMock.mock.calls.map(([path]) => path)).toEqual(['/api/slack/approvals?pane=a']);
+  // The SLACK calls, not every call: the approval surface now reads the
+  // identity once per page (`/api/me`, cached in lib/me.ts) before it mounts
+  // its poller, so that it does not ask a team server for one man's approval
+  // queue every fifteen seconds. What this test is about is which PANE polls.
+  expect(
+    fetchMock.mock.calls.map(([path]) => path).filter((p) => p.startsWith('/api/slack')),
+  ).toEqual(['/api/slack/approvals?pane=a']);
   await render('b');
   expect(host.querySelectorAll('output')).toHaveLength(0);
   pendingB = 1;
@@ -77,7 +83,15 @@ it('mounts terminal notices only inside visible owning panes; inactive mobile/ta
   expect(host.querySelector('[data-pane="b"] output')?.textContent).toContain(
     'Slack approval needed',
   );
-  expect(fetchMock.mock.calls.filter(([path]) => path.endsWith('pane=a'))).toHaveLength(1);
+  // THE SLACK poll, named explicitly. `endsWith('pane=a')` also matched the
+  // secrets poll once a terminal could raise a secret box too — two different
+  // features asking about the same pane, and a filter that could not tell
+  // them apart would have read as "the approval poll fired twice".
+  expect(
+    fetchMock.mock.calls.filter(
+      ([path]) => path.startsWith('/api/slack') && path.endsWith('pane=a'),
+    ),
+  ).toHaveLength(1);
   await render('neither');
   const calls = fetchMock.mock.calls.length;
   await act(async () => {

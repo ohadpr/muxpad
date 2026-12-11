@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, readFileSync, realpathSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import Database from 'better-sqlite3';
@@ -10,10 +10,28 @@ const accountSchema = z.object({
   configDir: z.string().refine(isAbsolute, 'configDir must be absolute'),
   priority: z.number().int().nonnegative(),
   enabled: z.boolean().default(true),
+  /** TEAM: the person (users.id) who contributed this subscription. Absent on
+   *  accounts added with the CLI, and on every file written before team
+   *  onboarding existed — those stay valid and simply belong to nobody. */
+  owner: z.string().min(1).optional(),
 });
 export const configSchema = z
   .object({
     version: z.literal(1),
+    /**
+     * WHOSE PROFILE THE ACCOUNTS SHARE (projects, skills, plugins, commands,
+     * settings.json).
+     *
+     *  - absent / `first-account`: every account links to the FIRST account's
+     *    directory. Right for one person's several logins, and every file
+     *    written before team onboarding means this. Solo installs never
+     *    change.
+     *  - `pool`: every account links to `<dataDir>/claude-pool`, a profile
+     *    muxpad owns. For several PEOPLE: a contributor supplies a credential
+     *    and nothing else, and nobody's personal profile is shared with
+     *    anybody. The install's own default login is not a member.
+     */
+    shared: z.enum(['first-account', 'pool']).optional(),
     preferred: z.string(),
     accounts: z.array(accountSchema).min(1),
   })
@@ -53,6 +71,49 @@ export type QuotaUse = {
 };
 export function accountDataDir(): string {
   return process.env.MUXPAD_DATA_DIR ?? join(homedir(), '.muxpad');
+}
+/** The muxpad-owned profile every account in a `shared: "pool"` file links to. */
+export function poolProfileRoot(dir = accountDataDir()): string {
+  return join(dir, 'claude-pool');
+}
+/** Where the accounts in this file share their profile from. */
+export function sharedProfileRoot(
+  config: { shared?: 'first-account' | 'pool' | undefined; accounts: Account[] },
+  dir = accountDataDir(),
+): string | null {
+  if (config.shared === 'pool') return poolProfileRoot(dir);
+  return config.accounts[0]?.configDir ?? null;
+}
+/**
+ * WHERE TRANSCRIPTS ARE, WHEN THE POOL OWNS THEM: `<pool root>/projects`, or
+ * null when this install is not in pool mode.
+ *
+ * In pool mode every Claude session writes its transcript through an account
+ * profile whose `projects` links to the pool root — NOT to the server's own
+ * CLAUDE_CONFIG_DIR. Everything that reads transcripts (the chat mirror, the
+ * archive) has to look there too, or every chat goes blank. Asked on every
+ * transcript lookup, so the answer is cached against the file's mtime.
+ */
+let poolCache: { key: string; value: string | null } | null = null;
+export function poolProjectsDir(dir = accountDataDir()): string | null {
+  const path = join(dir, 'claude-accounts.json');
+  let key: string;
+  try {
+    const st = statSync(path);
+    key = `${path}:${st.mtimeMs}:${st.size}`;
+  } catch {
+    return null;
+  }
+  if (poolCache?.key === key) return poolCache.value;
+  let value: string | null = null;
+  try {
+    const raw = JSON.parse(readFileSync(path, 'utf8')) as { shared?: unknown };
+    if (raw.shared === 'pool') value = join(poolProfileRoot(dir), 'projects');
+  } catch {
+    value = null;
+  }
+  poolCache = { key, value };
+  return value;
 }
 export function readAccountConfig(dir = accountDataDir()) {
   const path = join(dir, 'claude-accounts.json');

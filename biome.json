@@ -7,7 +7,8 @@
       "node_modules",
       "coverage",
       "**/*.tsbuildinfo",
-      "**/assets/slack-setup-releases.json"
+      "**/assets/slack-setup-releases.json",
+      "test/live-team"
     ]
   },
   "formatter": {

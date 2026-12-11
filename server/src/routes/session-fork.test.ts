@@ -278,4 +278,61 @@ describe('POST /api/agent-sessions/:paneId/fork', () => {
     // Only the source transcript remains on disk — the unclaimed copy was cleaned up.
     expect(readdirSync(dirname(source))).toEqual(['rollback-sid.jsonl']);
   });
+
+  /**
+   * ── A FORK OF A PRIVATE CHAT IS PRIVATE ─────────────────────────────────
+   *
+   * A fork is a PEER, not a sub-chat — the test above pins that, deliberately —
+   * so it never went through the path that makes a CHILD of a private tab
+   * private. It took the default, `team`, and forking your own private chat on
+   * a team server published the whole transcript to everybody. Two reviewers
+   * found it independently; the move and merge paths already refuse the same
+   * downgrade.
+   */
+  describe('fork visibility', () => {
+    it('a fork of a PRIVATE chat is private, and still a peer', async () => {
+      writeClaudeTranscript('priv-sid', work);
+      const { paneId, tabId } = (await makeSourceChat({
+        backend: 'claude',
+        sid: 'priv-sid',
+        mode: 'chat',
+        startupCmd: 'muxpad agent --mode chat --resume priv-sid',
+      })) as { paneId: string; tabId?: string };
+      const src =
+        tabId ??
+        (db.prepare('SELECT tab_id AS t FROM panes WHERE id = ?').get(paneId) as { t: string }).t;
+      db.prepare("UPDATE tabs SET visibility = 'private' WHERE id = ?").run(src);
+
+      const res = await post(`/api/agent-sessions/${paneId}/fork`, { at: 'a1:0' });
+      expect(res.status).toBe(201);
+      const body = (await res.json()) as {
+        id: string;
+        visibility?: string;
+        spawned_by?: string | null;
+      };
+      // Stored…
+      const row = db.prepare('SELECT visibility AS v FROM tabs WHERE id = ?').get(body.id) as {
+        v: string;
+      };
+      expect(row.v).toBe('private');
+      // …and REPORTED, because the route answers with the row it created a
+      // moment earlier and would otherwise say `team` about a private tab.
+      expect(body.visibility).toBe('private');
+      // Still a peer — the fix must not turn a fork into a sub-chat.
+      expect(body.spawned_by ?? null).toBeNull();
+    });
+
+    it('a fork of a TEAM chat stays team-visible', async () => {
+      writeClaudeTranscript('team-sid', work);
+      const { paneId } = await makeSourceChat({
+        backend: 'claude',
+        sid: 'team-sid',
+        mode: 'chat',
+        startupCmd: 'muxpad agent --mode chat --resume team-sid',
+      });
+      const res = await post(`/api/agent-sessions/${paneId}/fork`, { at: 'a1:0' });
+      const body = (await res.json()) as { id: string; visibility?: string };
+      expect(body.visibility).toBe('team');
+    });
+  });
 });

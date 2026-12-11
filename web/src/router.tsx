@@ -106,6 +106,11 @@ const tabRoute = createRoute({
     search: Record<string, unknown>,
   ): {
     pane?: string | undefined;
+    // RESTORED AFTER THE TEAM MERGE. The team fork deleted the Slack notice
+    // diagnostic with the rest of the personal features, and this field went
+    // with it — silently, because the conflict was only on the import line.
+    // Unlisted params are DROPPED by validateSearch, so the capture nonce
+    // survived exactly until TabView rewrote the search on mount.
     slackNoticeCapture?: string | undefined;
     embed?: '1' | undefined;
   } => ({

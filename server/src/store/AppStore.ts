@@ -1,6 +1,7 @@
 import { APP_SLUG_RE, type App } from '@muxpad/shared';
 import type Database from 'better-sqlite3';
 import { monotonicFactory } from 'ulid';
+import { stampNewRow } from '../team/ownership.js';
 
 const ulid = monotonicFactory();
 
@@ -91,6 +92,8 @@ export class AppStore {
         now,
         now,
       );
+    // team-muxpad: whoever registered it may stop/edit it (or an admin).
+    stampNewRow(this.db, 'apps', id);
     return {
       id,
       slug: input.slug,

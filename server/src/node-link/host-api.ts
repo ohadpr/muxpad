@@ -257,6 +257,19 @@ const slackUploadBody = (raw: string | undefined, ctx: BodyContext): string | nu
 };
 
 const ALLOWED: Allowed[] = [
+  // ── which install am I talking to ───────────────────────────────────────
+  //
+  // `muxpad slack post` picks the personal broker or the team bot by asking
+  // `/api/health` for `mode` (scripts/muxpad, muxpad_server_mode). A relay
+  // that 404s that probe makes every remote chat fall back to PERSONAL — on a
+  // team server, the arm with no broker behind it. It needs no caller: the
+  // route is auth-exempt on the server too, for the same reason.
+  {
+    method: 'GET',
+    pattern: /^\/api\/health$/,
+    parts: [],
+    rebuild: () => '/api/health',
+  },
   // ── muxpad slack ────────────────────────────────────────────────────────
   //
   // WITHOUT THESE, "Slack only from the Trayo VM" IS UNREACHABLE. The policy
@@ -264,6 +277,11 @@ const ALLOWED: Allowed[] = [
   // all, so the one machine allowed to use Slack was the one machine that
   // could not reach it: `muxpad slack channels` on the VM died with an empty
   // error, twice, which is how it was found.
+  //
+  // AND THEN THE MERGE DELETED ALL THREE — the fork had no personal Slack, so
+  // its side of this file simply did not have them, and nothing conflicted.
+  // Restored, with the story, because deleting them is the kind of change
+  // that looks like tidying.
   //
   // READS AND THE APPROVAL POLL ONLY, deliberately. A write (`post`, `dm`,
   // `upload`, `edit`, `unpost`, `react`) is a separate decision with a
@@ -273,6 +291,7 @@ const ALLOWED: Allowed[] = [
   // What a VM gains from these: it can list channels and read the status of
   // an approval it asked for. Every one of them still goes through the
   // broker and the host policy, and the pane in the query must be its own.
+  // On a TEAM host they simply 404 — the personal routes are not mounted.
   // ── THE TWO WRITES THAT MAKE SLACK USABLE AT ALL ────────────────────
   //
   // "READS AND THE APPROVAL POLL ONLY" was the right rule when the relay had

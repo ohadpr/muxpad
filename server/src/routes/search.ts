@@ -6,6 +6,9 @@ import {
   MAX_SEARCH_QUERY_BYTES,
 } from '../archive/ArchiveDb.js';
 import { LOCAL_NODE_ID } from '../store/NodeStore.js';
+import { authorForArchived } from '../team/authorship.js';
+import { principalOf, teamAuthConfig } from '../team/identity.js';
+import { hiddenPaneIds, sessionAccessFilter } from '../team/session-access.js';
 
 /**
  * Archive search + browse (docs/plans/2026-08-28-session-archive.md §3).
@@ -81,11 +84,29 @@ export function searchRoutes(deps: {
    *  install, which makes the flag a no-op rather than an error. */
   searchHosts?: (
     q: string,
-    opts: { limit: number; role?: string },
+    opts: { limit: number; role?: string; scope?: { hidePanes: string[] } },
   ) => Promise<
     Array<{ nodeId: string; name: string; hits: unknown[]; fallback: boolean; error?: string }>
   >;
 }): Hono {
+  const archivedAuthor = (
+    h: { sid: string; ts: number | null },
+    paneId: unknown,
+  ): string | null => {
+    if (teamAuthConfig().mode === 'off' || typeof paneId !== 'string') return null;
+    try {
+      const tab = deps.db.prepare('SELECT tab_id FROM panes WHERE id = ?').get(paneId) as
+        | { tab_id: string }
+        | undefined;
+      if (!tab) return null;
+      const row = deps.archive.db
+        .prepare("SELECT text FROM messages WHERE sid = ? AND ts IS ? AND role = 'user' LIMIT 1")
+        .get(h.sid, h.ts) as { text: string } | undefined;
+      return row ? authorForArchived(deps.db, tab.tab_id, row.text, h.ts) : null;
+    } catch {
+      return null;
+    }
+  };
   const app = new Hono();
   app.get('/', async (c) => {
     const q = c.req.query('q')?.trim();
@@ -109,16 +130,59 @@ export function searchRoutes(deps: {
     const limit = Number.isInteger(limitQ) && limitQ > 0 ? Math.min(limitQ, 200) : 20;
     const sid = c.req.query('sid');
     const role = c.req.query('role');
-    const { hits, fallback } = deps.archive.search(q, { sid, role, limit });
-    // Batched metadata lookup across distinct sids instead of 2 queries per hit.
-    const distinctSids = [...new Set(hits.map((h) => h.sid))];
-    const archMap = deps.archive.getSessionsByIds(distinctSids);
-    const histMap = historyForIds(deps.db, distinctSids);
+    // BOTH SIDES OF THIS MATTER, and they are different costs.
+    //
+    // The team half (review R1/V4, R3/F7) scopes INSIDE the scan: a caller's
+    // readable set is applied while scanning and hidden panes are dropped in
+    // SQL, so rows the caller may not read never take a place in the page and
+    // never spend the scan budget. On a personal install `scoped` is false
+    // and none of it runs.
+    //
+    // The personal half is the N+1 removal: metadata used to cost two queries
+    // PER HIT, and is now one batched lookup per distinct sid. That is a win
+    // in both modes, so the batch wraps the per-sid accessor the scan needs
+    // rather than being replaced by it.
+    const mayRead = sessionAccessFilter(deps.db, principalOf(c));
+    const scoped = teamAuthConfig().mode !== 'off';
+    const hidePanes = scoped ? hiddenPaneIds(deps.db, principalOf(c)) : [];
     const metas = new Map<string, Record<string, unknown>>();
-    for (const s of distinctSids) {
-      metas.set(s, mergeSessionMeta(s, archMap.get(s), histMap.get(s)));
-    }
-    const local = hits.map((h) => ({ ...h, session: metas.get(h.sid) }));
+    /** One metadata read per distinct sid, batched where the caller lets us. */
+    const primeMetas = (sids: string[]) => {
+      const missing = [...new Set(sids)].filter((s) => !metas.has(s));
+      if (missing.length === 0) return;
+      const archMap = deps.archive.getSessionsByIds(missing);
+      const histMap = historyForIds(deps.db, missing);
+      for (const sid2 of missing) {
+        metas.set(sid2, mergeSessionMeta(sid2, archMap.get(sid2), histMap.get(sid2)));
+      }
+    };
+    const meta = (sid2: string) => {
+      if (!metas.has(sid2)) primeMetas([sid2]);
+      return metas.get(sid2) as Record<string, unknown>;
+    };
+    const { hits: raw, fallback } = deps.archive.search(q, {
+      sid,
+      role,
+      limit,
+      ...(scoped
+        ? {
+            accept: (s: string) => mayRead(meta(s).pane_id as string | null | undefined),
+            scope: { hidePanes },
+          }
+        : {}),
+    });
+    primeMetas(raw.map((h) => h.sid));
+    const hits = scoped
+      ? raw
+          .filter((h) => mayRead(metas.get(h.sid)?.pane_id as string | null | undefined))
+          .slice(0, limit)
+      : raw;
+    // Identity batch: a person's message names its author (team mode).
+    const local = hits.map((h) => {
+      const session = metas.get(h.sid);
+      const author = h.role === 'user' ? archivedAuthor(h, session?.pane_id) : null;
+      return { ...h, session, ...(author ? { author } : {}) };
+    });
     // `sid` filters to ONE conversation, which belongs to one machine — so a
     // fan-out there is work no result can come of. (And `sid` is how the
     // transcript viewer pages a single chat.)
@@ -128,6 +192,9 @@ export function searchRoutes(deps: {
     const remote = await (deps.searchHosts as NonNullable<typeof deps.searchHosts>)(q, {
       limit,
       ...(role ? { role } : {}),
+      // A node filters by the caller's scope in its own SQL, so its page is
+      // the caller's page (an older node ignores this; the filter below stays).
+      ...(scoped ? { scope: { hidePanes } } : {}),
     });
     /**
      * MERGED BY TIMESTAMP, not by rank.
@@ -194,6 +261,16 @@ export function searchRoutes(deps: {
         (r.hits as Array<Record<string, unknown>>)
           .map((h) => ({ ...h, __node: r.nodeId }))
           .filter(hitIsSane)
+          .filter((h) =>
+            mayRead(
+              (
+                (h as Record<string, unknown>).session as
+                  | { pane_id?: string | null }
+                  | null
+                  | undefined
+              )?.pane_id ?? null,
+            ),
+          )
           .map(({ __node, ...h }) => ({
             // `session` ARRIVES WITH THE HIT, from that host's own archive —
             // this machine's tables know nothing of a remote sid, and a hit with
@@ -219,7 +296,7 @@ export function searchRoutes(deps: {
         ...remote.map((r) => ({
           node_id: r.nodeId,
           name: r.name,
-          hits: r.hits.length,
+          hits: rows.filter((h) => h.node_id === r.nodeId).length,
           ...(r.error ? { error: r.error } : {}),
         })),
       ],
@@ -234,12 +311,27 @@ export function archiveRoutes(deps: { db: Database.Database; archive: ArchiveDb 
     const limitQ = Number(c.req.query('limit') ?? 100);
     const limit = Number.isInteger(limitQ) && limitQ > 0 ? Math.min(limitQ, 1000) : 100;
     const cwd = c.req.query('cwd');
-    const rawSessions = deps.archive.listSessions({ cwd, limit });
+    // Same shape as above: scope inside the scan (team), batch the history
+    // lookup (both). `historyForIds` replaced one query per session.
+    const mayRead = sessionAccessFilter(deps.db, principalOf(c));
+    const scoped = teamAuthConfig().mode !== 'off';
+    const paneOf = (s: ArchiveSessionRow) =>
+      s.pane_id ?? historyForIds(deps.db, [s.sid]).get(s.sid)?.pane_id ?? null;
+    const listed = deps.archive.listSessions({
+      cwd,
+      limit,
+      ...(scoped
+        ? {
+            accept: (s: ArchiveSessionRow) => mayRead(paneOf(s)),
+            hidePanes: hiddenPaneIds(deps.db, principalOf(c)),
+          }
+        : {}),
+    });
     const histMap = historyForIds(
       deps.db,
-      rawSessions.map((s) => s.sid),
+      listed.map((s) => s.sid),
     );
-    const sessions = rawSessions.map((s: ArchiveSessionRow) => {
+    const sessions = listed.map((s: ArchiveSessionRow) => {
       const hist = histMap.get(s.sid);
       return {
         ...s,
@@ -248,7 +340,9 @@ export function archiveRoutes(deps: { db: Database.Database; archive: ArchiveDb 
         pane_id: s.pane_id ?? hist?.pane_id ?? null,
       };
     });
-    return c.json({ sessions });
+    // team-muxpad (review R1, V4): rows of chats the caller may not read —
+    // including deleted private ones and rows with no provenance — are gone.
+    return c.json({ sessions: sessions.filter((s) => mayRead(s.pane_id)).slice(0, limit) });
   });
   return app;
 }

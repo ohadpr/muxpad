@@ -129,7 +129,8 @@ function Glyph({ kind }: { kind: string }) {
     case 'slack':
       return <SlackLogo />;
     case 'msgvault':
-      // AN ARCHIVE TRAY. msgvault fell through to the generic arrow — the
+      // AN ARCHIVE TRAY — deleted by the merge, which put it straight back
+      // on the generic arrow. msgvault fell through to the generic arrow — the
       // same "unrecognised integration in its own chat" that publish wore on
       // its first outing, and the one this switch exists to prevent. It is
       // also the wrong SHAPE of wrong here: a card about somebody's mail

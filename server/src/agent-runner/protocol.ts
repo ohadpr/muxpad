@@ -113,6 +113,15 @@ export type RunnerFrame =
       delta: string;
     }
   | {
+      /**
+       * team-muxpad M7: the SDK session's RUNNING cost total after a result.
+       * Cumulative, not per turn — the server takes the delta (team/costs.ts).
+       */
+      t: 'usage';
+      session: string;
+      total_usd: number;
+    }
+  | {
       t: 'turn-done';
       ok: boolean;
       error?: string;

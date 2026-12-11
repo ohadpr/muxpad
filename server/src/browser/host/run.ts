@@ -57,6 +57,7 @@ import {
 } from '../SelectProbe.js';
 import { type HeartbeatSocket, heartbeatRound } from '../SocketHeartbeat.js';
 import { stampViewer } from '../ViewerBuild.js';
+import { hostRoute } from './route.js';
 import { VIEWER_HTML } from './viewer.js';
 
 /**
@@ -1009,8 +1010,10 @@ export async function startBrowserHost(opts: BrowserHostOptions): Promise<Browse
   async function handleHttp(req: IncomingMessage, res: ServerResponse) {
     // Served either directly or behind muxpad's /browser/<profile>/ proxy, so
     // match on the TAIL rather than the whole path.
+    // Review R3 (F8): the WHOLE path (after that one prefix) is the route;
+    // a nested alias like `/x/storage-state` names nothing.
     const full = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
-    const path = `/${full.split('/').pop() ?? ''}`;
+    const path = hostRoute(full) ?? '';
 
     if (path === '/agent-quiesce' && req.method === 'POST') {
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -1106,7 +1109,7 @@ export async function startBrowserHost(opts: BrowserHostOptions): Promise<Browse
      * the host instead answers for both, and an answer here also proves the
      * viewer is listening.
      */
-    if (full.endsWith('/json/version')) {
+    if (path === '/json/version') {
       res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(agentVersion));
       return;
     }
@@ -1118,7 +1121,9 @@ export async function startBrowserHost(opts: BrowserHostOptions): Promise<Browse
     // why they cannot simply share this browser. Written on demand rather than
     // on a timer: the API merges this host's changes, and a stale file is
     // better than a write every few seconds against a live profile.
-    if (path === '/storage-state') {
+    // A state change: POST only (R3, F8) — a GET from anything that can
+    // reach the host must not write the shared jar.
+    if (path === '/storage-state' && req.method === 'POST') {
       try {
         // Serialize this host's exports too, so an older snapshot cannot arrive
         // after a newer one and become its baseline.

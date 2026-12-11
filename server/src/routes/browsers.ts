@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type Database from 'better-sqlite3';
-import { Hono } from 'hono';
+import { type Context, Hono } from 'hono';
 import { z } from 'zod';
 import { type BrowserAppState, ensureBrowserApp, listBrowserApps } from '../browser/BrowserApps.js';
 import { type BrowserEvent, BrowserEvents } from '../browser/BrowserEvents.js';
@@ -28,6 +28,15 @@ import {
   outstandingSummons,
 } from '../browser/ResumeAfterHandback.js';
 import { findChrome } from '../browser/findChrome.js';
+import { canActOnTab } from '../team/access.js';
+import { browserAccess } from '../team/browser-access.js';
+import { type Principal, isAdmin, principalOf, teamAuthConfig } from '../team/identity.js';
+import { recheckLiveSockets } from '../team/live-access.js';
+
+function canActOnTabIfTeam(db: Database.Database, p: Principal | null, tabId: string): boolean {
+  if (teamAuthConfig().mode === 'off' || p?.kind === 'system' || isAdmin(p)) return true;
+  return canActOnTab(db, p, tabId);
+}
 
 /**
  * REST for muxpad-owned browsers.
@@ -207,14 +216,42 @@ export function browserProxyRoutes(deps: {
 
     const state = listBrowserApps(deps.db).find((b) => b.profile === parsed.profile);
     if (!state) return c.text('no such browser', 404);
+    // team-muxpad (review R1, V11): the viewer is the browser's owner's.
+    const verdict = browserAccess(
+      deps.db,
+      principalOf(c),
+      parsed.profile,
+      !(c.req.method === 'GET' || c.req.method === 'HEAD'),
+    );
+    if (verdict === 'hidden') return c.text('no such browser', 404);
+    if (verdict === 'forbidden') return c.text('read-only: this browser is not yours', 403);
     // The row's url IS the viewer's loopback origin. Nothing else is trusted
     // here — the profile came off a URL and is only ever used as a lookup key.
     const target = `${state.viewerUrl}${parsed.rest}${new URL(c.req.url).search}`;
+    // team-muxpad (review R2): the host's INTERNAL endpoints (cookie export,
+    // handback/handoff, quiesce, the agent's CDP) are server-to-host only —
+    // never reachable through the person-facing proxy, by GET or otherwise.
+    // And the only write a viewer page makes through here is an upload.
+    //
+    // Review R3 (F8): an EXACT allowlist, not a deny list. The host used to
+    // dispatch on the last path segment, so `/x/storage-state` slipped past a
+    // prefix deny. A person's viewer needs the page and its upload, nothing
+    // else (WebSockets go through ws.ts).
+    if (teamAuthConfig().mode !== 'off') {
+      const hostPath = parsed.rest.split('?')[0] ?? '';
+      const read = c.req.method === 'GET' || c.req.method === 'HEAD';
+      const allowed =
+        (read && (hostPath === '/' || hostPath === '/index.html')) ||
+        (c.req.method === 'POST' && hostPath === '/upload');
+      if (!allowed) return c.text('not found', 404);
+    }
 
     const pass = async () =>
       doFetch(target, {
         method: c.req.method,
-        headers: c.req.raw.headers,
+        headers: viewerRequestHeaders(c.req.raw.headers),
+        // A redirect from the host is relayed as-is, never followed here.
+        redirect: 'manual',
         ...(c.req.method === 'GET' || c.req.method === 'HEAD'
           ? {}
           : { body: c.req.raw.body, duplex: 'half' }),
@@ -224,7 +261,7 @@ export function browserProxyRoutes(deps: {
       const upstream = await pass();
       return new Response(upstream.body, {
         status: upstream.status,
-        headers: upstream.headers,
+        headers: viewerResponseHeaders(upstream.headers),
       });
     } catch {
       // Not up. ASK FOR IT rather than reporting a dead end: wanting to look at
@@ -234,10 +271,14 @@ export function browserProxyRoutes(deps: {
       if (deps.wake && (c.req.method === 'GET' || c.req.method === 'HEAD')) {
         try {
           if (await deps.wake(parsed.profile)) {
+            // Review R3 (F9): a wake takes seconds; decide access again
+            // before anything comes back.
+            if (browserAccess(deps.db, principalOf(c), parsed.profile, false) !== 'ok')
+              return c.text('no such browser', 404);
             const upstream = await pass();
             return new Response(upstream.body, {
               status: upstream.status,
-              headers: upstream.headers,
+              headers: viewerResponseHeaders(upstream.headers),
             });
           }
         } catch {
@@ -262,7 +303,7 @@ export function browserProxyRoutes(deps: {
  * handoff that appears to hang.
  */
 async function harvestJar(localUrl: string, fetchImpl: typeof fetch = fetch): Promise<void> {
-  await fetchImpl(`${localUrl}/storage-state`).catch(() => undefined);
+  await fetchImpl(`${localUrl}/storage-state`, { method: 'POST' }).catch(() => undefined);
 }
 
 export function browsersRoutes(deps: {
@@ -429,7 +470,32 @@ export function browsersRoutes(deps: {
       deps.resumeAgent?.(paneId, handbackMessage(waiting.reason, outcome, page, shotPath));
   };
 
-  app.get('/', (c) => c.json({ browsers: listBrowserApps(deps.db).map(view) }));
+  // team-muxpad (review R1, V11): a profile is governed by its owning chat
+  // and app row. Every /:profile route passes through here first; the DevTools
+  // proxy is control even when it is a GET.
+  const gate = async (c: Context, next: () => Promise<void>): Promise<Response | undefined> => {
+    const profile = profileParam(c.req.param('profile') ?? '');
+    if (!profile) return next() as Promise<undefined>;
+    const path = new URL(c.req.url).pathname;
+    const write = !(c.req.method === 'GET' || c.req.method === 'HEAD') || path.includes('/cdp/');
+    const verdict = browserAccess(deps.db, principalOf(c), profile, write);
+    if (verdict === 'hidden') return c.json({ error: 'no such browser' }, 404);
+    if (verdict === 'forbidden')
+      return c.json({ error: 'only the owner (or an admin) can drive this browser' }, 403);
+    await next();
+    return undefined;
+  };
+  app.use('/:profile', gate);
+  app.use('/:profile/*', gate);
+
+  app.get('/', (c) => {
+    const p = principalOf(c);
+    return c.json({
+      browsers: listBrowserApps(deps.db)
+        .filter((b) => browserAccess(deps.db, p, b.profile, false) === 'ok')
+        .map(view),
+    });
+  });
 
   app.post('/', async (c) => {
     const parsed = EnsureSchema.safeParse(await c.req.json().catch(() => ({})));
@@ -437,6 +503,14 @@ export function browsersRoutes(deps: {
 
     const profile = profileParam(parsed.data.profile);
     if (!profile) return c.json({ error: 'invalid profile name' }, 400);
+    // Registering (or re-registering) a profile claims it for a chat: the
+    // caller must be entitled to both the profile and that chat.
+    const who = principalOf(c);
+    if (
+      browserAccess(deps.db, who, profile, true) !== 'ok' ||
+      (parsed.data.tabId && !canActOnTabIfTeam(deps.db, who, parsed.data.tabId))
+    )
+      return c.json({ error: 'only the owner (or an admin) can claim this browser' }, 403);
 
     // No browser is a configuration fact, not a crash — and the message names
     // the fix, because "failed to start browser" sends somebody reading logs
@@ -475,7 +549,12 @@ export function browsersRoutes(deps: {
     // is actually visited; see POST /:profile/opened, which the host calls.
     //
     // The tab is remembered here because this is the only place that knows it.
-    if (parsed.data.tabId) owner.set(profile, parsed.data.tabId);
+    if (parsed.data.tabId) {
+      owner.set(profile, parsed.data.tabId);
+      // Review R3 (F9): a rebinding can take the browser away from people
+      // watching it (shared chat → private chat): re-decide open viewers now.
+      recheckLiveSockets();
+    }
     return c.json(view(state), 201);
   });
 
@@ -1058,4 +1137,50 @@ export function browsersRoutes(deps: {
   });
 
   return app;
+}
+
+/**
+ * team-muxpad (review R2, critical): what crosses the viewer proxy. A signed-in
+ * request carries the oauth2-proxy's proof, the session cookie and identity
+ * headers; none of them is the browser host's business. Only content
+ * negotiation, ranges/caching and the upload's own headers go upstream; only
+ * the content's own headers come back (never a cookie).
+ */
+const VIEWER_REQUEST_HEADERS = [
+  'accept',
+  'accept-language',
+  'content-type',
+  'content-length',
+  'range',
+  'if-none-match',
+  'if-modified-since',
+  'x-filename',
+  'user-agent',
+];
+const VIEWER_RESPONSE_HEADERS = [
+  'content-type',
+  'content-range',
+  'accept-ranges',
+  'cache-control',
+  'etag',
+  'last-modified',
+  'location',
+];
+export function viewerRequestHeaders(h: Headers): Headers {
+  const out = new Headers();
+  for (const k of VIEWER_REQUEST_HEADERS) {
+    const v = h.get(k);
+    if (v !== null) out.set(k, v);
+  }
+  return out;
+}
+export function viewerResponseHeaders(h: Headers): Headers {
+  const out = new Headers();
+  for (const k of VIEWER_RESPONSE_HEADERS) {
+    const v = h.get(k);
+    if (v !== null) out.set(k, v);
+  }
+  // The host's pages run on the cockpit's origin: they may not script it.
+  out.set('x-content-type-options', 'nosniff');
+  return out;
 }

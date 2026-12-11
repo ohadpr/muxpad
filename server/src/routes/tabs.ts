@@ -40,6 +40,13 @@ import {
 } from '../tab-clock.js';
 import { decorateSelectedTabs, liveCorpusTabs, orderedTabsForWorkspace } from '../tab-list.js';
 import { retireChat } from '../tab-retire.js';
+import { UserStore } from '../team/UserStore.js';
+import { viewerTabFilter, viewerWorkspaceFilter } from '../team/access.js';
+import { currentPrincipal, runAs } from '../team/actor.js';
+import { listAuthors } from '../team/authorship.js';
+import { principalOf } from '../team/identity.js';
+import { principalUser } from '../team/identity.js';
+import { NO_TERMINAL, memberWithoutTerminal } from '../team/terminal-access.js';
 
 /** Names compare case- and whitespace-insensitively: `Audit  Billing ` is `audit billing`. */
 const normName = (s: string): string => s.trim().replace(/\s+/g, ' ').toLowerCase();
@@ -170,6 +177,10 @@ export function tabsRoutes(deps: {
         force: z.boolean().optional(),
       })
       .parse(await c.req.json().catch(() => ({})));
+    // Review R3 (L1): in team mode a member's new tab is a chat, never a
+    // terminal.
+    if (body.bootstrap === 'shell' && memberWithoutTerminal(principalOf(c)))
+      return c.json({ error: { code: 'forbidden', message: NO_TERMINAL } }, 403);
     // A tab holds one thing, so it cannot be BORN split either — the same
     // refusal the PATCH below gives.
     if (body.layout !== undefined && isSplitLayout(body.layout))
@@ -306,30 +317,50 @@ export function tabsRoutes(deps: {
       const refusal = !body.force && fanoutRefusal(deps.db, spawned_by, Date.now(), deps.cache);
       if (refusal) return c.json({ error: { code: 'fanout_cap', message: refusal } }, 429);
     }
-    const created = await bootstrapTab(deps, {
-      workspace_id,
-      name,
-      ...(body.layout !== undefined ? { layout: body.layout as string } : {}),
-      ...(body.bootstrap ? { bootstrap: body.bootstrap } : {}),
-      ...(body.node_id ? { node_id: body.node_id } : {}),
-      ...(body.cwd !== undefined ? { cwd: body.cwd } : {}),
-      ...(body.model !== undefined ? { model: body.model } : {}),
-      ...(body.backend !== undefined ? { backend: body.backend } : {}),
-      ...(body.mode !== undefined ? { mode: body.mode } : {}),
-      ...(spawned_by ? { spawned_by } : {}),
-      // Deliberately NO icon. Agent tabs used to be created wearing `✳`, which
-      // was the worst of both worlds: every one of them drew the same glyph,
-      // so the rail was already the uniform column a per-tab icon exists to
-      // avoid — and because a STORED glyph is one the generator must ask
-      // permission to replace (chat/headline.ts), a tab whose first generation
-      // answered "ICON: KEEP" wore `✳` until its subject changed. Left bare,
-      // the rail draws a stable per-tab stand-in — derived from the tab id, so
-      // distinct per row and stored nowhere — and the first generation that
-      // produces a real LABEL brings the glyph with it. (There is no "free
-      // first write" any more: `chooseIcon` requires a new headline on every
-      // row, bare or not. A bare row's advantage is that it has no headline
-      // either, so its first accepted label is by definition a change.)
-    });
+    // …AND THE WORKER BELONGS TO ITS PARENT'S OWNER (team, review R1/V8):
+    // an admin spawning into a member's chat makes that MEMBER's worker, not
+    // the admin's. Null and inert on a personal install, where no row has an
+    // owner. Ordered after the cap on purpose: a refusal should cost nothing,
+    // and looking up an owner for a spawn that is about to be refused is
+    // work for a row that will not exist.
+    // team-muxpad (review R1, V8): a worker belongs to its PARENT's owner —
+    // an admin spawning into a member's chat makes that member's worker.
+    const parentOwner = spawned_by
+      ? ((
+          deps.db.prepare('SELECT owner_id FROM tabs WHERE id = ?').get(spawned_by) as
+            | { owner_id: string | null }
+            | undefined
+        )?.owner_id ?? null)
+      : null;
+    const ownerRow = parentOwner ? new UserStore(deps.db).get(parentOwner) : null;
+    const spawn = () =>
+      bootstrapTab(deps, {
+        workspace_id,
+        name,
+        ...(body.layout !== undefined ? { layout: body.layout as string } : {}),
+        ...(body.bootstrap ? { bootstrap: body.bootstrap } : {}),
+        ...(body.node_id ? { node_id: body.node_id } : {}),
+        ...(body.cwd !== undefined ? { cwd: body.cwd } : {}),
+        ...(body.model !== undefined ? { model: body.model } : {}),
+        ...(body.backend !== undefined ? { backend: body.backend } : {}),
+        ...(body.mode !== undefined ? { mode: body.mode } : {}),
+        ...(spawned_by ? { spawned_by } : {}),
+        // Deliberately NO icon. Agent tabs used to be created wearing `✳`, which
+        // was the worst of both worlds: every one of them drew the same glyph,
+        // so the rail was already the uniform column a per-tab icon exists to
+        // avoid — and because a STORED glyph is one the generator must ask
+        // permission to replace (chat/headline.ts), a tab whose first generation
+        // answered "ICON: KEEP" wore `✳` until its subject changed. Left bare,
+        // the rail draws a stable per-tab stand-in — derived from the tab id, so
+        // distinct per row and stored nowhere — and the first generation that
+        // produces a real LABEL brings the glyph with it. (There is no "free
+        // first write" any more: `chooseIcon` requires a new headline on every
+        // row, bare or not. A bare row's advantage is that it has no headline
+        // either, so its first accepted label is by definition a change.)
+      });
+    const created = await (ownerRow && principalUser(currentPrincipal())?.id !== ownerRow.id
+      ? runAs({ kind: 'user', user: ownerRow }, spawn)
+      : spawn());
     // `workspace_id` rides the CREATE response (and only this one) because the
     // Written AFTER the bootstrap rather than threaded through it: this is a
     // fact about how the worker's RESULT is joined, which nothing in
@@ -436,10 +467,16 @@ export function tabsRoutes(deps: {
     }
     // Only metadata is needed. WorkspaceStore.list decorates tab_count by
     // counting every historical tab, which would undo candidate selection.
-    const visible = deps.db
-      .prepare(`SELECT id, slug, name FROM workspaces
+    // team-muxpad (review R1, V5): these envelopes carry no `tab_count`, so
+    // the list filter cannot recognise them — a private workspace's name and
+    // slug are dropped here, for whoever is asking.
+    const wsSees = viewerWorkspaceFilter(deps.db);
+    const visible = (
+      deps.db
+        .prepare(`SELECT id, slug, name FROM workspaces
       WHERE hidden = 0 ORDER BY position, created_at, id`)
-      .all() as { id: string; slug: string; name: string }[];
+        .all() as { id: string; slug: string; name: string }[]
+    ).filter((w) => wsSees(w.id));
     return {
       workspaces: visible.map((w) => ({
         id: w.id,
@@ -476,7 +513,13 @@ export function tabsRoutes(deps: {
       .map((s) => s.trim())
       .filter(Boolean)
       .slice(0, MAX_PREVIEW_IDS);
-    return c.json({ previews: await lastMessagesForTabs(deps.db, ids) });
+    // team-muxpad (review R1, V5): keyed by tab id in an OBJECT, which the
+    // list filter cannot see into — so no private chat'''s last message is even
+    // READ for someone who cannot see it. The filter is a no-op with no users.
+    // Awaited, because previews became async when they learned to read a
+    // transcript on another machine.
+    const sees = viewerTabFilter(deps.db);
+    return c.json({ previews: await lastMessagesForTabs(deps.db, ids.filter(sees)) });
   });
 
   /**
@@ -502,8 +545,13 @@ export function tabsRoutes(deps: {
    */
   app.get('/:id/spawn-rounds', (c) => {
     const id = c.req.param('id');
-    const byChild = new SpawnRoundStore(deps.db).listByParent(id);
-    const raw = tabs.listChildren(id).filter((r) => r.id !== id);
+    // team-muxpad (review R1, V5): a private child of a team parent keeps its
+    // dispatch and report to itself — the rounds map is keyed by child id.
+    const sees = viewerTabFilter(deps.db);
+    const byChild = new Map(
+      [...new SpawnRoundStore(deps.db).listByParent(id)].filter(([child]) => sees(child)),
+    );
+    const raw = tabs.listChildren(id).filter((r) => r.id !== id && sees(r.id));
     const text = new Map(
       raw
         .filter((t) => !(byChild.get(t.id) ?? []).some((r) => r.report))
@@ -529,8 +577,16 @@ export function tabsRoutes(deps: {
    * rounds are: the row rides every five-second sidebar poll, and this is a list
    * that grows with every job a standing worker is handed.
    */
+  // Identity batch: who typed each human message (team mode; empty otherwise).
+  // The tab-id guard already limits this to people who can see the chat.
+  app.get('/:id/authors', (c) => c.json({ authors: listAuthors(deps.db, c.req.param('id')) }));
+
   app.get('/:id/inbound-senders', (c) => {
-    const senders = new InboundMessageStore(deps.db).listByTab(c.req.param('id'));
+    // team-muxpad (review R1): a sender the caller cannot see is anonymous.
+    const sees = viewerTabFilter(deps.db);
+    const senders = new InboundMessageStore(deps.db)
+      .listByTab(c.req.param('id'))
+      .map((r) => (r.from_tab_id && !sees(r.from_tab_id) ? { ...r, from_tab_id: null } : r));
     return c.json({ senders });
   });
 
@@ -991,8 +1047,20 @@ export function tabsRoutes(deps: {
     if (workspaces.getById(body.workspace_id)?.hidden)
       return c.json({ error: { code: 'not_found', message: 'target workspace not found' } }, 404);
     let updated: ReturnType<typeof tabs.setWorkspace>;
+    // team-muxpad (review R1, V6): a chat that was private only because its
+    // workspace was keeps that privacy when it leaves.
+    const wasPrivate = !!deps.db
+      .prepare(
+        `SELECT 1 FROM tabs t LEFT JOIN workspaces w ON w.id = t.workspace_id
+          WHERE t.id = ? AND (t.visibility = 'private' OR w.visibility = 'private')`,
+      )
+      .get(id);
     try {
       updated = tabs.setWorkspace(id, body.workspace_id);
+      if (wasPrivate && updated.visibility !== 'private') {
+        deps.db.prepare("UPDATE tabs SET visibility = 'private' WHERE id = ?").run(id);
+        updated = { ...updated, visibility: 'private' };
+      }
     } catch {
       // setWorkspace throws on a missing tab or (via the workspace_id FK) a
       // non-existent target workspace.

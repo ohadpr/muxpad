@@ -1157,3 +1157,18 @@ describe('a host can read the workspace list its own spawn depends on', () => {
     expect(res.body).toBe('[]');
   });
 });
+
+/**
+ * AND THE PROBE THAT DECIDES WHICH SLACK. One binary now ships the personal
+ * broker and the team bot, and `muxpad slack post` picks between them by
+ * asking `/api/health` for `mode` — so a relay that 404s the probe sends
+ * every remote chat down the PERSONAL arm, including on a team server where
+ * nothing is behind it.
+ */
+describe('the relay answers the mode probe', () => {
+  it('passes /api/health, with no caller of its own', async () => {
+    const res = await api.handle('trayo', 'GET', '/api/health');
+    expect(res.status).toBe(200);
+    expect(new URL((fetched[0] as Request).url).pathname).toBe('/api/health');
+  });
+});

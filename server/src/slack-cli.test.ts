@@ -704,3 +704,81 @@ describe('the CLI and the server agree on what exists', () => {
     expect(missing, 'the CLI calls these and the server does not serve them').toEqual([]);
   });
 });
+
+/**
+ * ── ONE VERB, TWO PRODUCTS, AND THE MERGE THAT KEPT ONLY ONE ────────────
+ *
+ * Personal Slack posts as the owner through the broker and waits for his
+ * passkey. Team Slack posts as a workspace bot and waits for nobody. When the
+ * two codebases became one, `cmd_slack` was a conflict resolved by taking the
+ * team side — and every personal `cmd_slack_*` function survived BELOW it,
+ * complete, unreachable, with nothing failing. `muxpad slack post` on this
+ * machine would have gone out as a bot, unapproved, under no name.
+ *
+ * Nothing caught it: the credential assertions above still passed (the text
+ * they check is about absence), and no test asked whether the function that
+ * dispatches reaches the functions that exist. So this does, structurally —
+ * an orphaned implementation is the failure mode here, and it is invisible to
+ * any test that only exercises the path it can still reach.
+ */
+describe('the slack verb dispatches on the INSTALL, not on a guess', () => {
+  const body = (name: string) => {
+    const start = SRC.indexOf(`\n${name}() {`);
+    expect(start, `${name} is not defined`).toBeGreaterThan(-1);
+    const end = SRC.indexOf('\n}\n', start);
+    return SRC.slice(start, end);
+  };
+
+  it('asks the server which install it is, and has both arms', () => {
+    const dispatch = body('cmd_slack');
+    expect(dispatch).toContain('muxpad_server_mode');
+    expect(dispatch).toContain('cmd_slack_team');
+    expect(dispatch).toContain('cmd_slack_personal');
+  });
+
+  it('falls back to PERSONAL when the server cannot be reached', () => {
+    // The safe direction, and only in this direction: the personal path
+    // cannot send anything without the broker and a human's passkey, so a
+    // wrong guess refuses. Guessing TEAM would post, as a bot, unapproved.
+    expect(body('muxpad_server_mode')).toMatch(/personal/);
+    expect(body('muxpad_server_mode')).not.toMatch(/\bteam\b/);
+  });
+
+  it('leaves no cmd_slack_* function orphaned', () => {
+    const defined = [...SRC.matchAll(/^(cmd_slack_[a-z_]+)\(\) \{/gm)].map((m) => m[1] as string);
+    expect(defined.length).toBeGreaterThan(8);
+    const reachable = `${body('cmd_slack_personal')}\n${body('cmd_slack_team')}`;
+    const arms = new Set(['cmd_slack_personal', 'cmd_slack_team']);
+    expect(defined.filter((n) => !arms.has(n) && !reachable.includes(n))).toEqual([]);
+  });
+});
+
+/**
+ * ── A VERB THAT ONLY ONE INSTALL HAS ────────────────────────────────────
+ *
+ * `muxpad github` is the TEAM App: `/api/github` is mounted only by
+ * `mountTeamConnectors`. On a personal install every subcommand is a 404
+ * waiting to happen — except `setup-git`, which talks to no server at all and
+ * rewrote the CHECKOUT'S credential helper to point at that missing endpoint,
+ * then printed a success line. The next `git push` asked muxpad for a
+ * credential and muxpad had nowhere to ask.
+ */
+describe('the github verb knows which install it is on', () => {
+  const body = (name: string) => {
+    const start = SRC.indexOf(`\n${name}() {`);
+    expect(start, `${name} is not defined`).toBeGreaterThan(-1);
+    return SRC.slice(start, SRC.indexOf('\n}\n', start));
+  };
+
+  it('refuses before it reaches any subcommand, setup-git included', () => {
+    const fn = body('cmd_github');
+    const guard = fn.indexOf('muxpad_server_mode');
+    const firstSub = fn.indexOf('case "$sub" in');
+    expect(guard, 'no mode check at all').toBeGreaterThan(-1);
+    expect(guard, 'the check must come BEFORE the dispatch').toBeLessThan(firstSub);
+  });
+
+  it('and setup-git is still in there — the point is the guard, not removal', () => {
+    expect(body('cmd_github')).toContain('setup-git');
+  });
+});

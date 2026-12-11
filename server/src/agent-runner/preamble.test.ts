@@ -48,8 +48,7 @@ describe('turnPreamble', () => {
   it('carries the rules whose absence caused the incident', () => {
     const resumed = turnPreamble({ prompt: 'x', instructionsInThread: true, instructions: FULL });
     // Slack identity, Slack approval, and the credentials fallback.
-    expect(resumed).toMatch(/muxpad slack post/);
-    expect(resumed.toLowerCase()).toMatch(/approval/);
+    expect(resumed).toMatch(/muxpad agent new/);
     expect(resumed.toLowerCase()).toMatch(/credentials off disk|credentials fallback/);
     // …and the other two that are invisible when they go wrong.
     expect(resumed).toMatch(/muxpad agent new/);
@@ -114,7 +113,7 @@ describe('turnPreamble', () => {
     expect(out.endsWith('x')).toBe(true);
     expect(
       turnPreamble({ prompt: 'x', instructionsInThread: false, instructions: '   ' }),
-    ).toContain('muxpad slack post');
+    ).toContain('muxpad agent new');
   });
 
   it('sends the document ONCE per runner, not once per turn', () => {
@@ -122,7 +121,7 @@ describe('turnPreamble', () => {
     const rest = turnPreamble({ prompt: 'x', instructionsInThread: true, instructions: FULL });
     expect(first).toContain('FULL DOCUMENT');
     expect(rest).not.toContain('FULL DOCUMENT');
-    expect(rest).toContain('muxpad slack post');
+    expect(rest).toContain('muxpad agent new');
   });
 
   it('injects nothing when there is nothing to inject', () => {

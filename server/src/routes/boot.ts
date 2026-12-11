@@ -75,6 +75,8 @@ export function bootRoutes<S = undefined>(deps: {
   listTabs: (workspaceId: string, shared?: S) => Tab[];
   /** The install's settings, exactly as `GET /api/prefs` answers. */
   prefs: () => Record<string, string>;
+  /** team-muxpad: may the caller see this workspace? Absent → yes. */
+  canSee?: (workspaceId: string) => boolean;
 }): Hono {
   const app = new Hono();
 
@@ -83,8 +85,13 @@ export function bootRoutes<S = undefined>(deps: {
     // omitted the hidden system workspaces would be a DIFFERENT list from the
     // one it is standing in for. A prefetch that is subtly not the real answer
     // is worse than no prefetch.
+    // BOTH, and they answer different questions. `shared` is the one clock
+    // snapshot this request reuses across workspaces and tabs (a boot used to
+    // scan the tabs table twice); `sees` is the team filter, which is a
+    // no-op on a personal install because `canSee` is absent there.
     const shared = deps.snapshot?.();
-    const workspaces = deps.listWorkspaces({ all: true }, shared);
+    const sees = deps.canSee ?? (() => true);
+    const workspaces = deps.listWorkspaces({ all: true }, shared).filter((w) => sees(w.id));
     const slug = c.req.query('w')?.trim();
     const match = slug ? workspaces.find((w) => w.slug === slug) : undefined;
     const payload: BootPayload = {

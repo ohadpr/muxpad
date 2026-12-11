@@ -14,6 +14,16 @@
   gap: 2px;
   padding: 10px 4px;
   overflow-y: auto;
+  /* THE RAIL NEVER SCROLLS SIDEWAYS, AND SAYING SO IS LOAD-BEARING.
+     `overflow-y: auto` alone leaves overflow-x `visible`, which the spec
+     then computes to `auto` — so the foot, which is deliberately WIDER than
+     the rail's content box (it cancels the 4px side padding with a negative
+     margin so its hairline can run edge to edge), produced a horizontal
+     scrollbar. That bar is 15px tall, it comes out of the rail's client
+     height, and it pushed the foot 15px up off the line it shares with the
+     signed-in strip next door. `clip` refuses the scroll without making a
+     scroll container. */
+  overflow-x: clip;
   /* ─── ITS OWN COLUMN, IN THE SAME FAMILY ────────────────────────────────
      "icon rail should use a bg color which is a semi contrasted variant of
      the chat list." Derived, not picked per theme: the rail's own INK mixed
@@ -155,7 +165,8 @@
 }
 .sidenav-list {
   /* Fallback before React mounts; the inline flex-basis is the persisted or
-     dragged width (settings.sidebarWidth), as it was on the old aside. */
+     dragged width (settings.sidebarWidth). THE HANDLE RESIZES THIS ELEMENT,
+     not the outer `.sidenav` — the aside is sized by the rail plus this. */
   flex: 0 0 280px;
   min-width: 0;
   min-height: 0;
@@ -200,15 +211,42 @@
    size of an entry's. These three are controls you reach for occasionally;
    the five above are where you GO, and the difference in weight is the thing
    that says so. */
+/* ── ONE FOOTER HEIGHT FOR THE WHOLE SIDEBAR ────────────────────────────
+   The rail's foot and the team identity strip beside it are different
+   components in different columns, and they used to end at different heights
+   — two hairlines 48px apart. These two numbers are what make them one band;
+   `.navtree-identity` reads the same pair. The inset matches the rail's own
+   10px bottom padding so the two also share a bottom edge.
+
+   AND IT IS SIZED BY THE RAIL, NOT BY THE IDENTITY. The first pass took the
+   rail's height — 84px, two stacked rows — and then went looking for a
+   second line to put in the identity so it would not look empty. That is
+   how a footer acquires an email address and a role pill nobody asked for.
+   The band is as short as the rail's own contents allow; the identity is one
+   row, centred in it. */
+:root {
+  /* The band reaches the WINDOW EDGE. It used to stop 10px short — the
+     rail's own bottom padding, which is right for the destinations above and
+     wrong for a footer: it left a strip of bare surface under the hairline
+     while the list above ran flush into it, and that gap is the "uneven
+     margin below the elements vs above". The 10px is spent INSIDE the band
+     now, as padding, so the content sits where it did and the surface no
+     longer runs out early. */
+  --sidebar-foot-h: 58px;
+  --sidebar-foot-inset: 10px;
+}
 .dest-rail-foot {
   position: relative;
+  box-sizing: border-box;
+  min-height: var(--sidebar-foot-h);
+  justify-content: center;
   flex: 0 0 auto;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 11px;
-  padding-top: 16px;
-  padding-bottom: 14px;
+  gap: 5px;
+  padding-top: 9px;
+  padding-bottom: 9px;
   /* FULL RAIL WIDTH. The rail pads 4px either side for the entries, which
      left the foot 60px to fit two buttons and a ten-character date into —
      the reason the first pass was packed. Cancelling that padding gives it
@@ -220,9 +258,16 @@
   /* `auto` TOP, and the shorthand is why this is spelled out: a plain
      `margin: 0 -4px` after a `margin-top: auto` silently resets it, and the
      foot rode up to the middle of the rail. */
-  margin: auto -4px 0;
-  padding-left: 2px;
-  padding-right: 2px;
+  /* The -10px bottom cancels the rail's own `padding-bottom`, which is what
+     was holding the foot off the window edge. */
+  margin: auto -4px calc(-1 * var(--sidebar-foot-inset));
+  /* NO SIDE PADDING. With 2px here the foot measured 0..67 in a 68px column
+     and the glyph pair sat half a pixel left of centre — margins of 3.5 and
+     4.5. The negative margin above already gives it the full width; letting
+     `justify-content: center` work on that is what makes the two margins
+     equal. */
+  padding-left: 0;
+  padding-right: 0;
   /* The hairline says "this is not a sixth destination". Same mix as the
      rail's own right edge, so the two lines are one family. */
   border-top: 1px solid color-mix(in srgb, var(--rail-ink) 14%, transparent);
@@ -244,12 +289,21 @@
    on the dark themes the rail's ink is inverted — so the two buttons are
    re-inked here exactly the way a rail entry is, and the divider the top bar
    gives each button is dropped: there is no bar here to divide. */
+/* 28px buttons 8px apart filled 64px of a 68px column — 1.5px of margin
+   either side, which is the cramming. 26px and the same gap leaves 4px, and
+   the hit area is given back below rather than paid for in whitespace. */
 .dest-rail-foot .icon-btn {
-  width: 28px;
-  height: 28px;
+  position: relative;
+  width: 26px;
+  height: 26px;
   border-left: 0;
   border-radius: 8px;
-  color: var(--rail-ink-dim);
+  /* `--rail-ink-dim` is the right weight for a rail ENTRY, which has a word
+     beside it doing the work. These two are glyph-only, so at the same
+     value the theme switch read as a smudge — visible in a screenshot only
+     once you knew where to look. Halfway to the live ink keeps them quieter
+     than a destination and still legible as controls. */
+  color: color-mix(in srgb, var(--rail-ink) 55%, var(--rail-ink-dim));
 }
 .dest-rail-foot .icon-btn:hover,
 .dest-rail-foot .icon-btn:focus-visible {
@@ -259,6 +313,14 @@
 .dest-rail-foot .settings-wrap,
 .dest-rail-foot .themeswitch {
   height: auto;
+}
+/* A 26px control is 14px short of a comfortable target. The square that
+   catches the press is bigger than the square that is painted — and the two
+   do not overlap, because the pair is 8px apart and this adds 7px a side. */
+.dest-rail-foot .icon-btn::after {
+  content: "";
+  position: absolute;
+  inset: -7px;
 }
 /* The build stamp. 10px and tabular, because "2026.11.23" has to fit the
    rail's 60px of usable width and a date that wraps is worse than a date you

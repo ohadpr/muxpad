@@ -1,0 +1,196 @@
+/* Team onboarding: the welcome dialog and the reconnect reminder.
+   Colours come from the theme tokens only (theme-fonts / themes tests). */
+
+.claude-onb {
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-elev);
+  color: var(--fg);
+  font-family: var(--ui-font);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+  overflow: auto;
+}
+.claude-onb::backdrop {
+  background: #17132170;
+  backdrop-filter: blur(3px);
+}
+.claude-onb * {
+  box-sizing: border-box;
+}
+.claude-onb-body {
+  padding: 22px 24px 20px;
+  line-height: 1.5;
+  font-size: 0.9rem;
+}
+.claude-onb-body h2 {
+  margin: 0 0 12px;
+  font-size: 1.2rem;
+}
+.claude-onb-body h3 {
+  margin: 18px 0 6px;
+  font-size: 0.95rem;
+}
+.claude-onb-body p {
+  margin: 0 0 10px;
+}
+.claude-onb-note,
+.claude-onb-status {
+  color: var(--fg-dim);
+  font-size: 0.84rem;
+}
+.claude-onb-status[data-state="signed_out"] {
+  color: var(--status-blocked, var(--fg));
+}
+.claude-onb-steps {
+  margin: 4px 0 12px;
+  padding-left: 1.3em;
+}
+.claude-onb-steps li {
+  margin-bottom: 4px;
+}
+.claude-onb-link {
+  color: var(--accent);
+  font-weight: 600;
+}
+.claude-onb-code {
+  display: flex;
+  gap: 8px;
+}
+.claude-onb-code input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--chrome-font);
+  font-size: 0.85rem;
+}
+.claude-onb-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+.claude-onb-primary,
+.claude-onb-secondary {
+  padding: 8px 14px;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+.claude-onb-primary {
+  border: 1px solid color-mix(in srgb, var(--accent) 72%, #000);
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-weight: 600;
+}
+.claude-onb-primary:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.claude-onb-secondary {
+  border: 1px solid var(--border);
+  background: none;
+  color: var(--fg);
+}
+.claude-onb-error {
+  color: var(--status-dead, var(--fg));
+}
+.claude-onb-ok {
+  color: var(--status-ready, var(--fg));
+}
+
+/* The reminder: top-centre like UpdateBanner, below it if both show. */
+.claude-banner {
+  position: fixed;
+  top: calc(env(safe-area-inset-top) + var(--chrome-h) + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 999;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100vw - 24px);
+  padding: 6px 6px 6px 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-elev);
+  color: var(--fg);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.35);
+  font-family: var(--chrome-font);
+  font-size: 0.8125rem;
+}
+/* Both pills at once would sit on top of each other; ours steps down. */
+body:has(.update-banner) .claude-banner {
+  top: calc(env(safe-area-inset-top) + var(--chrome-h) + 56px);
+}
+.claude-banner[data-kind="signed_out"] {
+  border-color: var(--status-blocked, var(--accent));
+}
+.claude-banner-text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.claude-banner-action {
+  padding: 4px 12px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.claude-banner-dismiss {
+  padding: 0 8px;
+  border: 0;
+  background: none;
+  color: var(--fg-dim);
+  font-size: 1.1rem;
+  cursor: pointer;
+}
+
+/* Skip and Add are the same size: skipping is a real choice, not a footnote. */
+.claude-onb-choice > button {
+  flex: 1;
+  max-width: 220px;
+}
+
+/* Settings → General → Claude subscriptions */
+.settings-claude {
+  margin: 4px 0 16px;
+}
+.settings-claude h3 {
+  margin: 0 0 4px;
+  font-size: 0.9rem;
+}
+.settings-claude-note {
+  margin: 0 0 8px;
+  color: var(--fg-dim);
+  font-size: 0.82rem;
+}
+.settings-claude-list {
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+.settings-claude-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 0;
+  font-size: 0.85rem;
+}
+.settings-claude-state {
+  color: var(--fg-dim);
+}
+.settings-claude-list li[data-state="signed_out"] .settings-claude-state {
+  color: var(--status-blocked, var(--fg));
+}

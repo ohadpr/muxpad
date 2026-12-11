@@ -1,5 +1,6 @@
 import type { AgentMode, LayoutNode, PaneSpec, Tab, UrlHealth, Workspace } from '@muxpad/shared';
 import type { WorkspaceTabs } from './lib/nav-search';
+import { noteUnauthenticated } from './lib/signed-out';
 import { primeTabDetail } from './lib/tab-detail-prime';
 
 /**
@@ -11,13 +12,15 @@ import { primeTabDetail } from './lib/tab-detail-prime';
  * when the envelope is there; fall back to the status for anything else
  * (HTML error pages, proxies, an empty body).
  */
-async function errorEnvelope(res: Response): Promise<{ message: string; code: string | null }> {
+async function errorEnvelope(
+  res: Response,
+): Promise<{ message: string; code: string | null; error?: unknown }> {
   const text = await res.text().catch(() => '');
   try {
     const body = JSON.parse(text) as { error?: { message?: unknown; code?: unknown } };
     const m = body?.error?.message;
     const code = typeof body?.error?.code === 'string' ? body.error.code : null;
-    if (typeof m === 'string' && m.trim()) return { message: m, code };
+    if (typeof m === 'string' && m.trim()) return { message: m, code, error: body.error };
   } catch {
     // not our envelope — fall through
   }
@@ -99,7 +102,10 @@ export async function req<T>(input: RequestInfo, init?: RequestInit): Promise<T>
   const method = (init?.method ?? 'GET').toUpperCase();
   if (res.status === 304 && method === 'GET') res = await send({ cache: 'reload' });
   if (!res.ok) {
-    const { message, code } = await errorEnvelope(res);
+    const { message, code, error } = await errorEnvelope(res);
+    // team-muxpad: the server does not know who this browser is. Show WHY
+    // (components/SignedOut) rather than leaving the cockpit loading forever.
+    if (res.status === 401 && code === 'unauthenticated') noteUnauthenticated(error);
     throw new ApiError(message, res.status, code);
   }
   if (res.status === 204) return undefined as T;
@@ -135,6 +141,8 @@ export interface ArchiveSearchHit {
   ts: number;
   role: string;
   snippet: string;
+  /** team-muxpad (identity batch): who typed it, for a person's message. */
+  author?: string;
   session?: {
     sid: string;
     pane_id: string | null;

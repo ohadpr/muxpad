@@ -19,6 +19,7 @@ import { documentVisible, seenAckTarget, useDocumentVisible } from '../lib/seen-
 import { applyTabUpdated, fetchUnsuperseded, mergePaneUpdated } from '../lib/tab-detail-events';
 import { takePrimedTabDetail } from '../lib/tab-detail-prime';
 import { useKeepAliveHold } from '../lib/tab-keepalive';
+import { brandTitle } from '../lib/team';
 import { cachedTabsFor, freshTabs, refreshTabs, useTabs } from '../tabs';
 import { useMediaQuery } from '../use-media-query';
 import { refreshWorkspaces, useWorkspaces } from '../workspaces';
@@ -496,7 +497,7 @@ export function TabView({ wsSlug, tabSlug, isActive }: TabViewProps) {
   useEffect(() => {
     if (!isActive) return;
     const previous = document.title;
-    document.title = documentTitle;
+    document.title = brandTitle(documentTitle);
     return () => {
       document.title = previous;
     };

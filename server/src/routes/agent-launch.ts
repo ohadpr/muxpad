@@ -5,6 +5,8 @@ import { Hono } from 'hono';
 import { type CatalogModel, readModelCatalog } from '../agent-model-catalog.js';
 import { readCodexModels } from '../codex-models.js';
 import { agentCwd, hasProjectContext } from '../project-root.js';
+import { principalOf } from '../team/identity.js';
+import { sessionAccessFilter } from '../team/session-access.js';
 
 /** How many recent folders the launch picker offers as one-tap chips. Enough
  *  to cover "the handful of things I'm actually working on"; short enough that
@@ -45,11 +47,19 @@ export function tildePath(p: string, home: string = homedir()): string {
  *
  * Exported for tests; the route is a thin wrapper.
  */
-export function recentFolders(db: Database.Database, limit = MAX_FOLDERS): RecentFolder[] {
+export function recentFolders(
+  db: Database.Database,
+  limit = MAX_FOLDERS,
+  /** team-muxpad (review R1, V5): which pane ids' folders the caller may be
+   *  shown — a private chat's working directory is not a suggestion for a
+   *  teammate. Absent → all. */
+  mayRead: (paneId: string | null) => boolean = () => true,
+): RecentFolder[] {
   const seen = new Map<string, number>();
-  const add = (rows: Array<{ cwd: string | null; at: number | null }>) => {
+  const add = (rows: Array<{ cwd: string | null; at: number | null; pane_id?: string | null }>) => {
     for (const r of rows) {
       if (!r.cwd) continue;
+      if (!mayRead(r.pane_id ?? null)) continue;
       const at = r.at ?? 0;
       const prev = seen.get(r.cwd);
       if (prev === undefined || at > prev) seen.set(r.cwd, at);
@@ -61,9 +71,7 @@ export function recentFolders(db: Database.Database, limit = MAX_FOLDERS): Recen
   try {
     add(
       db
-        .prepare(
-          'SELECT cwd, MAX(last_seen) AS at FROM session_history WHERE cwd IS NOT NULL GROUP BY cwd',
-        )
+        .prepare('SELECT cwd, last_seen AS at, pane_id FROM session_history WHERE cwd IS NOT NULL')
         .all() as Array<{ cwd: string | null; at: number | null }>,
     );
   } catch {
@@ -73,7 +81,7 @@ export function recentFolders(db: Database.Database, limit = MAX_FOLDERS): Recen
     add(
       db
         .prepare(
-          "SELECT cwd, MAX(created_at) AS at FROM panes WHERE cwd IS NOT NULL AND kind = 'shell' GROUP BY cwd",
+          "SELECT cwd, created_at AS at, id AS pane_id FROM panes WHERE cwd IS NOT NULL AND kind = 'shell'",
         )
         .all() as Array<{ cwd: string | null; at: number | null }>,
     );
@@ -144,7 +152,12 @@ export function agentLaunchRoutes(deps: { db: Database.Database }): Hono {
       models.codex = codexLive;
       models['codex-app'] = codexLive;
     }
-    return c.json({ folders: recentFolders(deps.db), models, home: homedir() });
+    const mayRead = sessionAccessFilter(deps.db, principalOf(c));
+    return c.json({
+      folders: recentFolders(deps.db, MAX_FOLDERS, mayRead),
+      models,
+      home: homedir(),
+    });
   });
 
   return app;

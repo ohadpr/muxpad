@@ -20,13 +20,12 @@ import { type CardWriter, cardRemovalMessage } from '@muxpad/shared';
  * crons that keep a card fresh: THREE name the card with `--card=`, one writes
  * it from a `card set` in its prompt, and the rest — `nw-open`, `nw-close` —
  * run a shell script (`scripts/market_card.sh`) that writes it, so the card's
- * name appears nowhere in the database at all. The same shape as the
- * `~/.msgvault/card.sh` behind the gmail-sync card.
+ * name appears nowhere in the database at all.
  *
  * So the server's answer is a HINT, never an inventory, and the message says
  * so. The real work — find whatever writes this, retire or repoint it, delete
  * the script that rendered it — is work for the agent, and it is exactly what
- * a person asking "remove the msgvault card" gets done by hand today.
+ * a person asking "remove that card" gets done by hand today.
  *
  * And it is said on EVERY removal, not only when the database knew something.
  * Staying quiet on an empty list would be staying quiet in precisely the case

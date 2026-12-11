@@ -8,6 +8,8 @@ import type { PtydCache } from '../ptyd-cache.js';
 import type { PtydClient } from '../ptyd-client/PtydClient.js';
 import { whyNot } from '../ptyd-failure.js';
 import { PaneStore } from '../store/PaneStore.js';
+import { principalOf } from '../team/identity.js';
+import { ptyInputRefusal } from '../team/terminal-access.js';
 
 /**
  * Read/write access to a terminal pane's PTY over HTTP — the orchestration
@@ -344,6 +346,9 @@ export function paneIoRoutes(deps: {
         400,
       );
     const body = parsed.data;
+    // Review R3 (L1): members type into no pty — every pane is a shell.
+    const noInput = ptyInputRefusal(principalOf(c));
+    if (noInput) return c.json({ error: { code: 'forbidden', message: noInput } }, 403);
     if ((body.text === undefined) === (body.keys === undefined))
       return c.json(
         { error: { code: 'bad_request', message: 'exactly one of text/keys required' } },

@@ -85,13 +85,14 @@ export function writeGeneratedFile(dataDir: string, name: string, seed: string):
  *  every session like the rest of the file, and a comment is the cheapest way
  *  to say "this is not addressed to you" to a model reading markdown. */
 export const AGENT_NOTES_SEED = `<!--
-Your standing notes for every agent session on this machine, injected after
-muxpad's generated agent-instructions.md on every backend.
+TEAM NOTES for every agent on this server, injected after muxpad's generated
+agent-instructions.md on every backend. Everyone on the team shares them.
 
 muxpad creates this file ONCE and never writes to it again, so anything here
-survives every upgrade. Machine-specific context belongs here: where your
-projects live, house conventions, people, preferences. Empty the file to
-inject nothing.
+survives every upgrade. What belongs here: where the repos live on this server,
+house conventions (branches, review, deploy), which Slack channels agents post
+to, who owns what, on-call. Nothing personal and no secrets — every agent and
+every teammate reads it. Empty the file to inject nothing.
 -->
 `;
 

@@ -15,25 +15,26 @@
  * half-working pool. Doing them by hand is how this repo's own second account
  * was set up; this exists so nobody has to do it twice.
  */
-import {
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  realpathSync,
-  renameSync,
-  rmdirSync,
-  symlinkSync,
-  unlinkSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import {
+  type AccountConfig,
+  assertProjectsJoinable,
+  defaultAccount,
+  ensurePoolRoot,
+  realpathOr,
+  shareProfile,
+  unlinkShared,
+  withConfigLock,
+  writeConfig,
+} from './enroll.js';
 import {
   type Account,
   AccountPool,
   accountDataDir,
   assertSharedHistory,
-  configSchema,
+  poolProfileRoot,
   readAccountConfig,
 } from './pool.js';
 
@@ -45,13 +46,13 @@ const positional = argv.filter((a) => !a.startsWith('--'));
 const [verb = 'status', id] = positional;
 const json = flags.has('--json');
 const dir = accountDataDir();
-const configPath = join(dir, 'claude-accounts.json');
 
 const USAGE = `muxpad claude-account — run Claude Code chats across more than one subscription
 
   status [--json]          what accounts exist, how full each one is, what is cooling off
-  add <id> [--label=…] [--dir=…]
+  add <id> [--label=…] [--dir=…] [--pool]
                            create a second profile, share history with the first, enable failover
+                           (--pool, or a team server: share a muxpad-owned profile instead of yours)
   remove <id>              drop an account from the pool (its profile directory is left alone)
   use <id|auto>            prefer one account for new sessions; auto restores priority order
   reset <id>               clear a cooldown or a signed-out mark after you fix an account
@@ -59,111 +60,9 @@ const USAGE = `muxpad claude-account — run Claude Code chats across more than 
 With no accounts file muxpad uses your ordinary Claude Code login and nothing
 else — one account, no failover, nothing to configure. 'add' is the step up.`;
 
-/** The login every Claude Code user already has. It is implicit — there is no
- *  row for it anywhere until `add` writes one — so it is reconstructed here
- *  from the same environment variable the runner would use. */
-function defaultAccount(): Account {
-  return {
-    id: 'primary',
-    label: 'Primary',
-    configDir: process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'),
-    priority: 0,
-    enabled: true,
-  };
-}
-
-/** VALIDATED BEFORE IT REPLACES THE FILE, not when something later reads it.
- *  `--label=` wrote an empty label happily, and every subsequent command —
- *  status, and the runner's own pool startup — then failed schema validation
- *  on a file this command had just written. The write path owes the read path
- *  a file it can parse. */
-function write(config: { version: 1; preferred: string; accounts: Account[] }): void {
-  configSchema.parse(config);
-  const tmp = `${configPath}.${process.pid}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
-  renameSync(tmp, configPath);
-}
-
-/** SHARE IT IF THE FIRST ACCOUNT HAS IT AND THE NEW ONE DOES NOT.
- *
- * `projects` is the load-bearing one: both profiles must resolve to a single
- * transcript root or a failover mid-conversation cannot resume the session,
- * and `assertSharedHistory` refuses to run at all. The rest are shared because
- * a second subscription is the same person doing the same work — it would be a
- * surprise for their skills and settings to vanish when a quota flipped.
- *
- * `.claude.json` is deliberately NOT in this list. It carries the account
- * identity; linking it would make the two profiles one login again. */
-const SHARED = ['projects', 'skills', 'plugins', 'commands', 'settings.json'];
-
-/** WHERE A PATH ACTUALLY IS. Two accounts whose configDirs differ as strings
- *  can be one directory — `--dir=/tmp/link` where /tmp/link points at
- *  ~/.claude passed the string comparison, shared history "correctly" because
- *  it IS the same history, and enrolled a second account on the first
- *  account's credentials. Following the printed login line would then have
- *  replaced the login it was supposed to sit beside. Compare resolved paths;
- *  an unresolvable path is new, so it cannot collide with anything. */
-function realpathOr(path: string): string {
-  try {
-    return realpathSync(path);
-  } catch {
-    return path;
-  }
-}
-
-function shareProfile(from: string, to: string): string[] {
-  const linked: string[] = [];
-  for (const name of SHARED) {
-    const src = join(from, name);
-    const dst = join(to, name);
-    if (name === 'projects') mkdirSync(src, { recursive: true });
-    if (!existsSync(src)) continue;
-    // lstat, not exists: a dangling symlink is "there" for the purpose of not
-    // clobbering it, and existsSync follows the link and says no.
-    try {
-      lstatSync(dst);
-      continue;
-    } catch {
-      /* not present — link it */
-    }
-    symlinkSync(src, dst);
-    linked.push(name);
-  }
-  return linked;
-}
-
-/** ONE `add` AT A TIME. The config is a read-modify-write of a whole file, so
- *  two concurrent adds each read the same accounts, each append their own, and
- *  the second rename wins — both commands report success and one account is
- *  gone, its profile directory orphaned on disk. mkdir is the atomic primitive
- *  POSIX gives for this, and the lock is held for the few milliseconds the
- *  read-modify-write takes. */
-function withLock<T>(run: () => T): T {
-  const lock = `${configPath}.lock`;
-  const deadline = Date.now() + 5_000;
-  for (;;) {
-    try {
-      mkdirSync(lock);
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      if (Date.now() > deadline)
-        throw new Error(`Another muxpad claude-account command holds ${lock}`);
-      // Synchronous sleep: this file is one short-lived command, and an async
-      // rewrite of it would buy nothing but a chance to interleave.
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
-    }
-  }
-  try {
-    return run();
-  } finally {
-    try {
-      rmdirSync(lock);
-    } catch {
-      /* already gone */
-    }
-  }
-}
+/** Shared with the server's team onboarding — see enroll.ts. */
+const write = (config: AccountConfig) => writeConfig(dir, config);
+const withLock = <T>(run: () => T): T => withConfigLock(dir, run);
 
 /** A path the user can paste back into a shell. A profile directory with a
  *  space in it printed `CLAUDE_CONFIG_DIR=/tmp/Claude Backup claude auth
@@ -181,66 +80,63 @@ function add(): void {
 
   withLock(() => {
     const existing = readAccountConfig(dir);
-    const accounts = existing ? [...existing.accounts] : [defaultAccount()];
+    // ── WHICH PROFILE THE NEW ACCOUNT SHARES ──────────────────────────────
+    // SOLO (the default, and every existing file without `shared`): exactly
+    // as before — the implicit default login is account one, and the new
+    // profile links to ITS projects/skills/settings. One person, several
+    // logins, one setup.
+    //
+    // POOL (a file that says `shared: "pool"`, or a NEW file on a team
+    // server / with --pool): the new profile links to the muxpad-owned
+    // <dataDir>/claude-pool, and the default login is NOT added — on a team
+    // server it is one person's personal profile.
+    const pool = existing
+      ? existing.shared === 'pool'
+      : flags.has('--pool') || /^(proxy|tailscale)$/.test(process.env.MUXPAD_AUTH_MODE ?? '');
+    const accounts = existing ? [...existing.accounts] : pool ? [] : [defaultAccount()];
     if (accounts.some((a) => a.id === id)) throw new Error(`Account "${id}" already exists`);
     const first = accounts[0];
-    if (!first) throw new Error('No first account to share history with');
+    if (!pool && !first) throw new Error('No first account to share history with');
     const real = realpathOr(configDir);
     const clash = accounts.find((a) => realpathOr(a.configDir) === real);
     if (clash)
       throw new Error(`Account "${clash.id}" already uses that directory (${clash.configDir})`);
+    const root = pool ? ensurePoolRoot(dir) : (first as Account).configDir;
+    const rootName = pool ? 'the muxpad pool' : (first as Account).id;
 
     // EVERY REASON TO REFUSE, BEFORE ANYTHING IS LINKED. Sharing used to run
     // first and `assertSharedHistory` second, so a destination with its own
     // `projects` failed the command AFTER linking the first account's settings
     // into it — a profile left half-merged with one it was never joined to.
-    const ourProjects = join(configDir, 'projects');
-    let present = true;
-    try {
-      lstatSync(ourProjects);
-    } catch {
-      present = false;
-    }
-    if (present && realpathOr(ourProjects) !== realpathOr(join(first.configDir, 'projects')))
-      throw new Error(
-        `${ourProjects} already exists and is not ${first.id}'s transcript history. Move it aside, or point --dir somewhere empty.`,
-      );
-
+    assertProjectsJoinable(configDir, root, rootName);
     mkdirSync(configDir, { recursive: true, mode: 0o700 });
-    const linked = shareProfile(first.configDir, configDir);
+    const linked = shareProfile(root, configDir);
     const account: Account = {
       id,
       label,
       configDir,
-      priority: Math.max(...accounts.map((a) => a.priority)) + 1,
+      priority: accounts.length ? Math.max(...accounts.map((a) => a.priority)) + 1 : 0,
       enabled: true,
     };
     accounts.push(account);
+    const preferred = existing?.preferred ?? (accounts[0] as Account).id;
     try {
       assertSharedHistory(accounts);
-      write({ version: 1, preferred: existing?.preferred ?? first.id, accounts });
+      write({ version: 1, ...(pool ? { shared: 'pool' as const } : {}), preferred, accounts });
     } catch (error) {
       // Nothing was enrolled, so leave nothing behind either.
-      for (const name of linked) {
-        try {
-          unlinkSync(join(configDir, name));
-        } catch {
-          /* best effort */
-        }
-      }
+      unlinkShared(configDir, linked);
       throw error;
     }
 
     console.log(`Added "${id}" (${configDir}).`);
-    if (linked.length) console.log(`Shares with ${first.id}: ${linked.join(', ')}.`);
+    if (linked.length) console.log(`Shares with ${rootName}: ${linked.join(', ')}.`);
     console.log('');
     console.log('IT HAS NO LOGIN YET. Sign it in — a DIFFERENT Anthropic account:');
     console.log('');
     console.log(`  ${loginLine(configDir)}`);
     console.log('');
-    console.log(
-      `Then: muxpad claude-account status. New Claude chats prefer "${existing?.preferred ?? first.id}"`,
-    );
+    console.log(`Then: muxpad claude-account status. New Claude chats prefer "${preferred}"`);
     console.log('and fall back to this one when a usage window is refused.');
   });
 }
@@ -259,6 +155,7 @@ function removeLocked(pool: AccountPool | null): void {
   if (!first) throw new Error('At least one account must remain');
   write({
     version: 1,
+    shared: config.shared,
     preferred: left.some((a) => a.id === config.preferred) ? config.preferred : first.id,
     accounts: left,
   });
@@ -382,6 +279,11 @@ function report(pool: AccountPool | null): void {
   }
   const n = accounts.length;
   console.log(`* preferred for new sessions. ${n} account${n === 1 ? '' : 's'} in the pool.`);
+  console.log(
+    config.shared === 'pool'
+      ? `Shared profile: ${poolProfileRoot(dir)} (muxpad-owned).`
+      : `Shared profile: ${accounts[0]?.configDir} (the first account's — right for one person's logins, not for a team).`,
+  );
   console.log('A refused usage window moves new work to the next eligible account.');
   if (accounts.some((a) => pool?.credential(a.id).state === 'dead'))
     console.log('A signed-out account is skipped entirely; it returns on its own once you log in.');
@@ -414,7 +316,12 @@ try {
               : config.accounts.find((a) => a.id === id && a.enabled);
           if (!selected) throw new Error('Usage: muxpad claude-account use <account-id|auto>');
           assertSharedHistory(config.accounts);
-          write({ version: 1, preferred: selected.id, accounts: config.accounts });
+          write({
+            version: 1,
+            shared: config.shared,
+            preferred: selected.id,
+            accounts: config.accounts,
+          });
           console.log(
             `Preferred Claude account: ${selected.id}. Applies to new sessions; healthy running sessions keep their account.`,
           );

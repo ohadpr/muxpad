@@ -2523,6 +2523,7 @@ select:focus {
    the brand to the terminal nature of the tool. */
 
 .brand {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 10px;
@@ -2537,9 +2538,35 @@ select:focus {
   text-decoration: none;
   transition: background 80ms ease;
 }
+/* ── THE HOVER IS A SHAPE, NOT A SLAB ───────────────────────────────────
+   `.brand` is full chrome height with a border on its right, so painting
+   `--bg-hover` across it lit up a tall pale rectangle against the dark team
+   chrome — the loudest thing on the page, for a link to the home page. It is
+   an inset rounded wash now, drawn from the text's own colour so it works on
+   either side of the palette, and it does not touch the divider.
+
+   (The giant grey tooltip that used to hang under it was a native `title`.
+   The sentence lives on `aria-label` now: screen readers keep it, and the
+   browser has nothing to render.) */
 .brand:hover {
-  background: var(--bg-hover);
   text-decoration: none;
+}
+.brand::after {
+  content: "";
+  position: absolute;
+  inset: 6px 8px;
+  border-radius: 8px;
+  background: currentColor;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+.brand:hover::after,
+.brand:focus-visible::after {
+  opacity: 0.08;
+}
+.brand-static::after {
+  content: none;
 }
 .brand-static {
   cursor: default;
@@ -2685,4 +2712,51 @@ select:focus {
   color: var(--accent);
   font-size: 0.9375rem;
   text-decoration: none;
+}
+
+/* ── team-muxpad (identity batch): a team server is not a personal muxpad ──
+   The shell is marked `data-team="1"` by the server in team mode. The team
+   accent is a BRAND colour — the mark, the "Trayo team" pill, the strip over
+   the sidebar, people's chips and names — layered over whichever theme is in
+   force rather than replacing eleven themes' `--accent`, so every theme keeps
+   its own contrast-tested palette. */
+html[data-team="1"] {
+  --team-accent: #10b981;
+  --team-accent-ink: #052e22;
+}
+html[data-team="1"] .sidenav-brand {
+  box-shadow: inset 0 3px 0 var(--team-accent);
+}
+.brand-team-pill {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1.4;
+  white-space: nowrap;
+  background: var(--team-accent);
+  color: var(--team-accent-ink);
+}
+.person-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  font-size: 0.58rem;
+  font-weight: 700;
+  line-height: 1;
+  background: var(--team-accent, #64748b);
+  color: var(--team-accent-ink, #fff);
+}
+.person-chip-lg {
+  width: 24px;
+  height: 24px;
+  font-size: 0.68rem;
 }

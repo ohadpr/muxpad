@@ -181,6 +181,11 @@ const reason = (err: unknown): string => {
  * everything" and an empty one as "describe nothing". A pane whose row is not
  * written yet is the ordinary case on create, and it is treated as local,
  * which is what it is.
+ *
+ * DELETED BY THE MERGE, which is a silent failure by construction: with the
+ * call gone, `MUXPAD_CAPS` is absent on every pane, and absent means DESCRIBE
+ * EVERYTHING. So a chat on a machine the connector policy does not allow
+ * Slack on was told all about Slack, and only the eventual call refused.
  */
 function capabilitiesForPane(
   db: Database.Database,

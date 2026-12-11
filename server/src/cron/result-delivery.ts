@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import { agentPaneForTab } from '../browser/ResumeAfterHandback.js';
+import { cronMayDeliver } from '../team/cron-access.js';
 import type { CronStore } from './CronStore.js';
 
 /**
@@ -150,6 +151,13 @@ export class ResultDelivery {
       // an attempt rather than failed outright, because a chat whose runner is
       // still coming up looks exactly like this for a few seconds.
       this.note(row, out, 'the destination chat has no agent in it');
+      return;
+    }
+    // team-muxpad (review R1, V9): checked AS THE OWNER, at delivery — the
+    // destination may have changed hands or privacy since the schedule was made.
+    const cron = this.deps.store.getById(row.cronId);
+    if (!cron || !cronMayDeliver(this.deps.db, cron, row.tabId)) {
+      this.note(row, out, 'the schedule’s owner may not write into the destination chat');
       return;
     }
     const res = this.deps.submitSend(paneId, renderResult(row.cronName, row.result));

@@ -70,7 +70,14 @@ async function status(env: NodeJS.ProcessEnv, dataDir?: string): Promise<string>
   return stdout;
 }
 
-describe('scripts/muxpad and the launchd jobs', () => {
+/**
+ * LAUNCHD IS A MAC. The CLI asks launchctl only when `uname -s` says Darwin
+ * (scripts/muxpad: IS_LINUX), so on the Linux box a team server runs on these
+ * assert output the script is right not to print. They failed there for that
+ * reason and no other — found by running the suite on the VM, which is now
+ * a place where "the suite is green" has to mean something.
+ */
+describe.skipIf(process.platform !== 'darwin')('scripts/muxpad and the launchd jobs', () => {
   it('asks launchd about the DEFAULT install', async () => {
     const { env } = withFakeLaunchctl();
     const out = await status(env);

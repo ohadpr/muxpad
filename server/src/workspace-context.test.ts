@@ -4,8 +4,8 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   AGENT_INSTRUCTIONS_SEED,
-  INSTRUCTION_TOPICS,
   agentInstructionsPath,
+  instructionTopics,
   readAgentInstructions,
 } from './agent-instructions.js';
 
@@ -29,7 +29,7 @@ describe('shared agent instructions', () => {
     expect(text).not.toContain('SLACK IS A WORKSPACE CAPABILITY');
     // The markers are machinery, never injected.
     expect(text).not.toContain('cap:slack');
-    expect(INSTRUCTION_TOPICS.slack).toContain('SLACK REQUIRES HUMAN APPROVAL');
+    expect(instructionTopics().slack).toContain('SLACK REQUIRES HUMAN APPROVAL');
   });
 
   it('drops the row entirely on a machine the broker refuses', () => {

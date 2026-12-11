@@ -5,10 +5,12 @@ import { createPortal } from 'react-dom';
 import { api } from '../api';
 import { HOUSE_CHAT_CREATE } from '../lib/agent-backend';
 import { activityChats, unreadByWorkspace } from '../lib/chat-sections';
+import { openClaudeConnect } from '../lib/claude-onboarding';
 import { openCommandPalette, paletteChordLabel } from '../lib/command-palette';
 import { railViewFor } from '../lib/desktop-destinations';
 import { createDragOrigin } from '../lib/drag-origin';
 import { clearFollowTarget, setFollowTarget } from '../lib/follow-tab';
+import { displayName } from '../lib/me';
 import { pushUndo } from '../lib/move-undo-store';
 import { isExpanded, toggleExpanded, useNavExpansion } from '../lib/nav-expansion';
 import { tabRowAffordances } from '../lib/nav-row-affordances';
@@ -16,6 +18,10 @@ import { nextCronLabel, railCronLabel } from '../lib/next-cron-label';
 import { noticeFromError } from '../lib/notice-store';
 import { useRailView } from '../lib/rail-view';
 import { activeAge } from '../lib/short-age';
+import { setTabVisibility } from '../lib/tab-access';
+import { initials, isTeamShell, useTeamMe, useTeamUsers } from '../lib/team';
+
+const REPO_URL = 'https://github.com/trayoai/muxpad-team';
 import { useChatCorpus } from '../lib/use-all-chats';
 import { PreviewList } from './ChatPreviewList';
 
@@ -467,6 +473,7 @@ function SidebarTree({
         {/* No Artifacts / Apps foot on the desktop: they are entries of the
             destination rail now. The phone's sheet keeps its own. */}
       </div>
+      <IdentityFoot />
     </nav>
   );
 }
@@ -519,6 +526,198 @@ export async function createWorkspaceAndGo(
   // no cache anywhere, so the list has to land first.
   await refreshWorkspaces();
   void navigate({ to: '/w/$wsSlug', params: { wsSlug: w.slug } });
+}
+
+/**
+ * team-muxpad (identity batch): WHO YOU ARE, at the foot of the sidebar — a
+ * chip and a name that open Settings → General, and Sign out. Nothing on a
+ * single-user install, where there is nobody to name.
+ */
+export function IdentityFoot() {
+  const me = useTeamMe();
+  if (!me || me.mode === 'off' || !me.user) return null;
+  return <IdentityMenu me={me} />;
+}
+
+/**
+ * ── THE FOOT IS ONE CONTROL, NOT FIVE ───────────────────────────────────
+ *
+ * It was an avatar, a name, a build stamp and a permanent "Sign out", beside
+ * a theme swatch and a gear: five things, three unrelated purposes, no
+ * grouping — "every round takes you ages… this is still bad", and the rounds
+ * were spent aligning the five rather than asking why there were five.
+ *
+ * Two of them had no business being there at all. The build stamp was moved
+ * here to make the RAIL shorter, which is a problem of mine and not of the
+ * person reading it. And a sign-out given the same weight as your own name,
+ * permanently, is a door marked EXIT in the middle of a room — it is used
+ * twice a year.
+ *
+ * So the avatar IS the menu, which is what every app that has solved this
+ * does. The row holds one object; what is rare lives inside it.
+ */
+function IdentityMenu({ me }: { me: NonNullable<ReturnType<typeof useTeamMe>> }) {
+  const [open, setOpen] = useState(false);
+  const wrap = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: MouseEvent) => {
+      if (!wrap.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('click', away);
+    document.addEventListener('keydown', esc);
+    return () => {
+      document.removeEventListener('click', away);
+      document.removeEventListener('keydown', esc);
+    };
+  }, [open]);
+  if (!me.user) return null;
+  const name = displayName(me.user);
+  return (
+    <div className="navtree-identity" ref={wrap}>
+      <button
+        type="button"
+        className="navtree-identity-who"
+        aria-haspopup="true"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span className="person-chip person-chip-lg" aria-hidden="true">
+          {initials(me.user)}
+        </span>
+        <span className="navtree-identity-name" dir="auto">
+          {name}
+        </span>
+        <SvgChevron />
+      </button>
+      {open && (
+        <div className="navtree-identity-pop" aria-label="Account">
+          {/* The address is the thing a team server makes ambiguous, so it
+              leads — and it is the one place it belongs, rather than on a row
+              that has to hold it forever. */}
+          <div className="navtree-identity-pop-head">
+            <span className="navtree-identity-pop-email" dir="auto">
+              {me.user.email}
+            </span>
+            {me.admin ? <span className="navtree-identity-role">admin</span> : null}
+          </div>
+          {/* Where the welcome told you to come back to: connecting (or
+              reconnecting) your Claude subscription to the team pool. */}
+          {me.mode !== 'off' && me.kind === 'user' ? (
+            <button
+              type="button"
+              className="navtree-identity-pop-item"
+              onClick={() => {
+                setOpen(false);
+                openClaudeConnect();
+              }}
+            >
+              Claude subscription
+            </button>
+          ) : null}
+          {me.signOutUrl ? (
+            <a className="navtree-identity-pop-item" href={me.signOutUrl}>
+              Sign out
+            </a>
+          ) : null}
+          <a
+            className="navtree-identity-pop-build"
+            href={REPO_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            muxpad {__MUXPAD_VERSION__}
+          </a>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SvgChevron() {
+  return (
+    <svg
+      width="12"
+      height="12"
+      viewBox="0 0 12 12"
+      aria-hidden="true"
+      className="navtree-identity-chev"
+    >
+      <path
+        d="M3 7.5L6 4.5L9 7.5"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        fill="none"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+/**
+ * team-muxpad (identity batch): a row's OWNER, as an initials chip, and a lock
+ * on a private row. Team servers only; a row nobody owns (team-shared) gets
+ * no chip.
+ */
+export function OwnerMarks({ tab }: { tab: Pick<Tab, 'owner_id' | 'visibility'> }) {
+  const users = useTeamUsers();
+  const me = useTeamMe();
+  if (!isTeamShell()) return null;
+  // ── A MARK EVERY ROW WEARS IS NOT A MARK ──────────────────────────────
+  //
+  // The rule above was "a row nobody owns gets no chip", which assumed
+  // team-shared rows are the common case. They are not: every chat anybody
+  // creates is owned by its creator, so every row in your own sidebar wore
+  // your own initials and the column told you nothing — asked as "why owner
+  // indicator on chats? aren't chats owned by everyone?".
+  //
+  // Chats are NOT owned by everyone — ownership is what decides who may act
+  // on one, and the lock beside it is what decides who may see it. But YOUR
+  // OWN name is the default, and a default does not need saying. So the chip
+  // now means exactly one thing: this row is somebody else's.
+  const mine = !!me?.user && tab.owner_id === me.user.id;
+  const owner = tab.owner_id && !mine ? users.get(tab.owner_id) : undefined;
+  const ownerName = owner ? displayName(owner) : null;
+  const priv = tab.visibility === 'private';
+  if (!owner && !priv) return null;
+  return (
+    <span className="navtree-owner-marks">
+      {priv ? (
+        <span
+          className="navtree-lock"
+          role="img"
+          aria-label="Private"
+          title="Private — only its owner and admins see it"
+        >
+          <SvgLock />
+        </span>
+      ) : null}
+      {owner ? (
+        <span
+          className="person-chip"
+          role="img"
+          aria-label={`Owner: ${ownerName}`}
+          title={`Owner: ${ownerName}`}
+          data-owner={ownerName ?? undefined}
+        >
+          {initials(owner)}
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+function SvgLock() {
+  return (
+    <svg width="11" height="11" viewBox="0 0 16 16" aria-hidden="true">
+      <rect x="3" y="7" width="10" height="7" rx="1.5" fill="currentColor" />
+      <path d="M5 7V5a3 3 0 0 1 6 0v2" fill="none" stroke="currentColor" strokeWidth="1.6" />
+    </svg>
+  );
 }
 
 /**
@@ -843,6 +1042,7 @@ function SheetRail({
             hairline as the rail's, one tap from where you already are. */}
         <HostedFoot {...(onNavigate ? { onNavigate } : {})} />
       </div>
+      <IdentityFoot />
     </nav>
   );
 }
@@ -2378,6 +2578,24 @@ function TabRow({
       : { label: 'Mark as unread', onSelect: () => onSetUnread(true) },
     { label: 'Change icon…', onSelect: () => setPicker({ x: at.x, y: at.y }) },
     { label: 'Rename', onSelect: () => setEditing({ kind: 'tab', id: tab.id }) },
+    // team-muxpad: team-visible by default; the owner (or an admin) can hide
+    // a chat from the team. The server refuses anyone else with a 403.
+    //
+    // ON A TEAM SERVER ONLY. A single-person install has no team to share
+    // with, and the route persists the change anyway — so "Make private"
+    // there silently set a flag that nothing reads and "Share with team"
+    // offered to share with nobody. Both landed on the owner's own menu after
+    // the merge, two items down from Rename.
+    ...(isTeamShell()
+      ? [
+          tab.visibility === 'private'
+            ? { label: 'Share with team', onSelect: () => void setTabVisibility(tab.id, 'team') }
+            : {
+                label: 'Make private',
+                onSelect: () => void setTabVisibility(tab.id, 'private'),
+              },
+        ]
+      : []),
     // "New pane" only for a tab that takes panes (terminals, web views, an
     // empty tab). A chat's second pane was never a second chat — no parent, no
     // ── "Another chat here" IS GONE, AND SO IS THE SPLIT ──────────────────
@@ -2674,6 +2892,7 @@ function TabRow({
           <span className="navtree-name-text" dir="auto">
             {tab.name}
           </span>
+          <OwnerMarks tab={tab} />
         </Link>
       )}
       {/* THE trailing group, and it renders only when it has something in it —
@@ -2906,6 +3125,7 @@ function TabRow({
               55px and `Orbit Builder` truncates. The time is still on the
               row's own title. Only on a row that HAS sub-chats: a chat
               without them keeps its `◷ 09:00` exactly as before. */}
+          <OwnerMarks tab={tab} />
           {tab.crons ? <CronMark tab={tab} /> : null}
           {/* ONE control, and it opens the menu that already had everything.
               See TabRowAffordances.menuButton for the measurement that

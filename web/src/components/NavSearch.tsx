@@ -179,6 +179,7 @@ export function MessageResult({
             it came from is the answer to "where", and goes underneath. FTS5
             already marked the matched terms in it (see snippetParts). */}
         <span className="navsearch-row-snippet" dir="auto">
+          {row.hit.author ? <span className="navsearch-row-author">{row.hit.author}: </span> : null}
           {snippetParts(row.hit.snippet).map((part, i) =>
             part.hit ? (
               // biome-ignore lint/suspicious/noArrayIndexKey: the parts have no identity of their own and the whole row is rebuilt per response.

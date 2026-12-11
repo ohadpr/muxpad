@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { brotliCompressSync, gzipSync } from 'node:zlib';
 import { Hono } from 'hono';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { COOKIE_NAME, apiCredential, initApiAuth, resetApiAuthForTest } from './api-auth.js';
 import { cachePolicy, ifNoneMatchSatisfied, mountStaticWeb } from './static-assets.js';
 
@@ -393,6 +393,17 @@ describe('the credential handed out with the shell', () => {
 
   it('is served on /index.html as well as /', async () => {
     expect(cookieOf(await get('/index.html'))).toContain(COOKIE_NAME);
+  });
+
+  describe('never on a team server, whichever mode names the person', () => {
+    afterEach(() => vi.unstubAllEnvs());
+    // The check used to say `mode === 'proxy'`: tailscale mode would have
+    // handed every browser the install key, i.e. made every person the install.
+    for (const mode of ['proxy', 'tailscale'])
+      it(mode, async () => {
+        vi.stubEnv('MUXPAD_AUTH_MODE', mode);
+        expect(cookieOf(await get('/'))).toBe('');
+      });
   });
 
   it('is NOT Secure over plain http, or the browser would drop it', async () => {

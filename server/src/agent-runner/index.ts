@@ -109,7 +109,8 @@ const ANSI_RE = /\x1b\[[0-9;]*m/g;
 let logFile: string | null = null;
 try {
   const dir = join(process.env.MUXPAD_DATA_DIR ?? join(homedir(), '.muxpad'), 'agent-logs');
-  mkdirSync(dir, { recursive: true });
+  // Private to this account whatever the umask (review R3, L10).
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
   logFile = join(dir, `${paneId}.log`);
 } catch {
   logFile = null;
@@ -117,7 +118,9 @@ try {
 const fileLog = (line: string) => {
   if (!logFile) return;
   try {
-    appendFileSync(logFile, `${new Date().toISOString()} ${line.replace(ANSI_RE, '')}\n`);
+    appendFileSync(logFile, `${new Date().toISOString()} ${line.replace(ANSI_RE, '')}\n`, {
+      mode: 0o600,
+    });
   } catch {
     logFile = null; // disk gone/unwritable — don't retry per line
   }
@@ -302,6 +305,7 @@ function connect(): void {
   // Absent is silent. In the default `off` mode the server asks for nothing,
   // and a header we cannot supply must not stop a runner connecting.
   const key = readApiSecret();
+  const paneKey = process.env.MUXPAD_PANE_KEY ?? process.env.MUXPAD_PANE_PROOF ?? null;
   // ── ON A HOST, THE LINK IS WHAT WE ARE DIALLING ───────────────────────
   //
   // A runner on a remote host cannot reach the server, so its MUXPAD_API_URL
@@ -316,6 +320,9 @@ function connect(): void {
   const nodeToken = readNodeTokenIfHost();
   const sock = new WebSocket(wsUrl, {
     headers: {
+      // Its own pane's credentials first (team mode binds a runner socket to
+      // the pane it proves), the install key as the solo-mode fallback.
+      ...(paneKey ? { 'x-muxpad-pane': paneId as string, 'x-muxpad-pane-key': paneKey } : {}),
       ...(key ? { 'x-muxpad-key': key } : {}),
       ...(nodeToken ? { 'x-muxpad-node-token': nodeToken } : {}),
     },

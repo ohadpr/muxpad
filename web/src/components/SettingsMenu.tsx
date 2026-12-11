@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from '../api';
+import { OPEN_SETTINGS_EVENT, isTeamShell } from '../lib/team';
+import { AccountSection } from './AccountSection';
+import { ClaudeAccountsSection } from './ClaudeOnboarding';
+import { TeamSection, useIsTeamAdmin } from './TeamSection';
 
 import { type PushState, disablePush, enablePush, getPushState, sendTestPush } from '../lib/push';
 import {
@@ -13,7 +17,9 @@ import {
   updateSettings,
   useSettings,
 } from '../settings';
+import { InstallationSettings } from './InstallationSettings';
 import { MachinesSettings } from './MachinesSettings';
+import { SecretsSettings } from './SecretsSettings';
 import { SlackPasskeySettings } from './SlackPasskeySettings';
 import './SettingsMenu.css';
 
@@ -35,9 +41,21 @@ export function SettingsMenu() {
   // and this is a permission the browser grants to a device. Its own section
   // also gives the push state somewhere to explain itself (see PushSection),
   // which a one-line row never had room for.
-  const [section, setSection] = useState<'general' | 'notifications' | 'integrations' | 'machines'>(
-    'general',
-  );
+  const [section, setSection] = useState<
+    'general' | 'notifications' | 'secrets' | 'integrations' | 'machines' | 'installation' | 'team'
+  >('general');
+  const teamAdmin = useIsTeamAdmin();
+  // team-muxpad (identity batch): the sidebar's "who you are" opens General.
+  useEffect(() => {
+    const onOpen = (e: Event) => {
+      const want = (e as CustomEvent<{ section?: string }>).detail?.section;
+      if (want === 'general') setSection('general');
+      setOpenedOnce(true);
+      setOpen(true);
+    };
+    window.addEventListener(OPEN_SETTINGS_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_SETTINGS_EVENT, onOpen);
+  }, []);
   useEffect(() => {
     if (!open) return;
     const el = dialog.current;
@@ -118,18 +136,53 @@ export function SettingsMenu() {
             <div className="settings-layout">
               <aside className="settings-sidebar">
                 <nav aria-label="Settings sections">
-                  {(['general', 'notifications', 'integrations', 'machines'] as const).map(
-                    (item) => (
-                      <button
-                        key={item}
-                        type="button"
-                        aria-current={section === item ? 'page' : undefined}
-                        onClick={() => setSection(item)}
-                      >
-                        {item.charAt(0).toUpperCase() + item.slice(1)}
-                      </button>
-                    ),
-                  )}
+                  {/* INTEGRATIONS IS THE OWNER'S, and it came back. The
+                      merge dropped the only mount of SlackPasskeySettings,
+                      which is where the passkey is enrolled, where setup is
+                      done, and where a timed grant is REVOKED — so a new
+                      personal install had no way to enrol and an owner with a
+                      live grant had no way to take it back. The component and
+                      its server routes survived untouched; nothing rendered
+                      them. A team install has no passkey and no broker, so it
+                      does not get the section. */}
+                  {/* `secrets` is in BOTH lists: it is not one person's
+                      integration, it is somewhere an API key can live that is
+                      not a transcript, and a team server needs that more than
+                      a laptop does. `integrations` stays personal-only — that
+                      is the passkey and the broker. */}
+                  {/* INSTALLATION is the install's own configuration: the owner's
+                      on a personal install, admins' on a team one. A member
+                      never sees it — and the server refuses them anyway
+                      (routes/install.ts); hiding it is courtesy, not the lock. */}
+                  {(teamAdmin
+                    ? ([
+                        'general',
+                        'notifications',
+                        'secrets',
+                        'machines',
+                        'installation',
+                        'team',
+                      ] as const)
+                    : isTeamShell()
+                      ? (['general', 'notifications', 'secrets', 'machines'] as const)
+                      : ([
+                          'general',
+                          'notifications',
+                          'secrets',
+                          'integrations',
+                          'machines',
+                          'installation',
+                        ] as const)
+                  ).map((item) => (
+                    <button
+                      key={item}
+                      type="button"
+                      aria-current={section === item ? 'page' : undefined}
+                      onClick={() => setSection(item)}
+                    >
+                      {item.charAt(0).toUpperCase() + item.slice(1)}
+                    </button>
+                  ))}
                 </nav>
               </aside>
               {/* NO SECTION HEADING. It printed the selected nav item back at
@@ -141,12 +194,24 @@ export function SettingsMenu() {
                   <MachinesSettings />
                 </section>
                 <section hidden={section !== 'general'} aria-label="General settings">
+                  <AccountSection />
+                  <ClaudeAccountsSection />
                   <ThemePicker chosen={themeInForce(settings)} />
                 </section>
+                {teamAdmin && (
+                  <section hidden={section !== 'team'} aria-label="Team">
+                    {section === 'team' && <TeamSection />}
+                  </section>
+                )}
                 <section hidden={section !== 'notifications'} aria-label="Notification settings">
                   <PushSection />
                 </section>
-                <SlackPasskeySettings active={open} section={section} />
+                <SecretsSettings active={open && section === 'secrets'} />
+                {(teamAdmin || !isTeamShell()) && (
+                  <InstallationSettings active={open && section === 'installation'} />
+                )}
+                {/* Renders its own <section hidden={section !== 'integrations'}>. */}
+                {!isTeamShell() && <SlackPasskeySettings active={open} section={section} />}
               </div>
             </div>
           </dialog>,

@@ -1,0 +1,38 @@
+/* The page a team server's browser sees when it is nobody (SignedOut.tsx). */
+.signed-out {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--bg, #1a1b26);
+  color: var(--fg, #c0caf5);
+  font-family: var(--ui-font);
+}
+.signed-out-card {
+  max-width: 560px;
+  line-height: 1.5;
+}
+.signed-out-card h1 {
+  font-size: 20px;
+  margin: 0 0 16px;
+}
+.signed-out-card p {
+  margin: 0 0 10px;
+}
+.signed-out-mode {
+  opacity: 0.6;
+  font-size: 13px;
+}
+.signed-out-card button {
+  margin-top: 8px;
+  padding: 6px 14px;
+  border-radius: 6px;
+  border: 1px solid var(--border, #3b4261);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}

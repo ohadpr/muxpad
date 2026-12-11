@@ -1,16 +1,3 @@
-/**
- * How one message in the transcript is drawn — the rows, the bubbles, the
- * mention chips, the media and the modals.
- *
- * Split out of ChatPane.tsx, which was over 7,000 lines and twice the size of
- * anything else in the repo. Nothing here changed in the move.
- *
- * The seam is a real one rather than an arbitrary cut at a line count: this is
- * everything that renders a message that has ALREADY ARRIVED. It holds no
- * socket, no session and no turn state — give it an event and it returns
- * markup — which is why it can be read, and tested, without the 4,000 lines of
- * lifecycle above it.
- */
 import {
   type AgentQuestion,
   type ChatEvent,
@@ -42,6 +29,20 @@ import {
   parseReportMarker,
 } from '../lib/chat-mention';
 import { fireTime } from '../lib/chat-voice';
+/**
+ * How one message in the transcript is drawn — the rows, the bubbles, the
+ * mention chips, the media and the modals.
+ *
+ * Split out of ChatPane.tsx, which was over 7,000 lines and twice the size of
+ * anything else in the repo. Nothing here changed in the move.
+ *
+ * The seam is a real one rather than an arbitrary cut at a line count: this is
+ * everything that renders a message that has ALREADY ARRIVED. It holds no
+ * socket, no session and no turn state — give it an event and it returns
+ * markup — which is why it can be read, and tested, without the 4,000 lines of
+ * lifecycle above it.
+ */
+import { splitAuthorTag } from '../lib/message-authors';
 import { type SendKind, unconfirmedNote } from '../lib/question-sending';
 import type { SpawnWork } from '../lib/spawn-work';
 import { HighlightedText, Markdown } from './ChatMarkdown';
@@ -83,6 +84,14 @@ interface ChatMentionResolver {
    * it always has. An absent entry is never an invitation to guess.
    */
   inbound?: ReadonlyMap<string, string> | undefined;
+  /**
+   * team-muxpad (identity batch): WHO TYPED each human message — event id →
+   * name, from the server's verified record. Present only on a team server,
+   * where every human bubble is labelled (see lib/message-authors).
+   */
+  authors?: ReadonlyMap<string, string> | undefined;
+  /** A team server: label human bubbles even when only the tag names them. */
+  team?: boolean | undefined;
 }
 export const ChatMentionContext = createContext<ChatMentionResolver>({
   corpus: [],
@@ -115,7 +124,7 @@ export function MentionMessage({
   onOpenImage?: OpenMedia | undefined;
   hl?: readonly string[] | undefined;
 }) {
-  const { corpus, open, inbound } = useContext(ChatMentionContext);
+  const { corpus, open, inbound, authors, team } = useContext(ChatMentionContext);
   const report = parseReportMarker(text);
   const direct = report ? null : parseDirectMarker(text);
   const marker = report?.marker ?? direct?.marker;
@@ -142,6 +151,28 @@ export function MentionMessage({
           forceOpen={!!hl?.length}
           {...(sender ? { onOpen: () => open(sender) } : {})}
         />
+      );
+    }
+    if (team) {
+      // team-muxpad: a person's message names its author — always, so a viewer
+      // of a shared chat can tell who said what (the owner included). The
+      // recorded row wins; a leading server tag is the fallback, and it is
+      // not printed twice.
+      const tag = splitAuthorTag(text);
+      const recorded = eventId ? authors?.get(eventId) : undefined;
+      const name = recorded ?? tag?.name;
+      const shown = tag && (!recorded || recorded === tag.name) ? tag.rest : text;
+      return (
+        <>
+          {name ? (
+            <div className="chat-author" data-author={name}>
+              {name}
+            </div>
+          ) : null}
+          <div className="chat-bubble" dir="auto">
+            <UserText text={shown} onOpenImage={onOpenImage} hl={hl} />
+          </div>
+        </>
       );
     }
     return (

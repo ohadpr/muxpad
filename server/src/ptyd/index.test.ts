@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { decodeServerMessage, encodeInput } from '@muxpad/shared';
@@ -148,6 +148,24 @@ describe('ptyd control RPCs', () => {
     expect(has.ok).toBe(true);
     if (has.ok) expect(has.result).toEqual({ has: true });
   });
+
+  it('stop hangs up panes and waits for them to finish (review R1, L8)', async () => {
+    const { call } = await setupPtyd();
+    const marker = join(dir, 'flushed');
+    const script = join(dir, 'slow-hup.sh');
+    writeFileSync(
+      script,
+      `trap 'sleep 2.5; echo done > "${marker}"; exit 0' HUP\nwhile :; do sleep 0.1; done\n`,
+    );
+    await call('ensurePane', {
+      spec: { id: 'g1', shell: '/bin/sh', startup_cmd: `exec /bin/sh ${script}`, cwd: dir },
+    });
+    await new Promise((r) => setTimeout(r, 500));
+    const h = handle;
+    handle = null;
+    await h?.stop({ graceMs: 5000 });
+    expect(existsSync(marker)).toBe(true);
+  }, 15_000);
 
   it('killPane removes a previously-ensured pane', async () => {
     const { call } = await setupPtyd();

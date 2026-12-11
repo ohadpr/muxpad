@@ -7,7 +7,7 @@
 <h3 align="center">A browser-based cockpit for terminals and agents, on a box you keep around.</h3>
 
 <p align="center">
-  <a href="https://github.com/ohadpr/muxpad/actions/workflows/ci.yml"><img src="https://github.com/ohadpr/muxpad/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="https://github.com/trayoai/muxpad-team/actions/workflows/ci.yml"><img src="https://github.com/trayoai/muxpad-team/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <img src="https://img.shields.io/badge/node-%E2%89%A522-5a5a5a" alt="Node 22+" />
   <img src="https://img.shields.io/badge/license-MIT-5a5a5a" alt="MIT" />
   <img src="https://img.shields.io/badge/auth-none%20(tailnet%20only)-b45309" alt="No authentication; bind to a trusted interface" />
@@ -17,7 +17,7 @@ A pane is a shell, a web page, or a chat with an agent. The PTYs and the agent s
 
 Half of what runs in here is a codebase. The other half is a market scan, a launch plan, a vendor decision — same panes, same status model, same phone.
 
-One person, one machine. No auth, no accounts, no multi-tenancy.
+A small trusted team, one shared Linux VM, Google sign-in behind Tailscale (see [docs/team](docs/team/)). Upstream muxpad is one person, one machine.
 
 <p align="center">
   <img src="docs/tour.gif" alt="a tour: a chat asked to price five vendors spawns two sub-chats, a vendor table and two pinned cards land, the drawer on the chat's right lists both workers running, clicking one shows it writing, then their reports arrive and the chat publishes the teardown and posts to Slack — one post sent, one failed" width="960" />
@@ -76,23 +76,13 @@ A pane can hold a **chat-native agent session** — rendered as HTML, not a TUI 
 
 Nothing about any of that is specific to code. The question above is a shipping contract; the agent that asked it has never opened a file in a repo.
 
-## Connectors: Slack and your mail
+## Team fork
 
-**muxpad needs none of this.** Panes, chats, crons, apps and publishing work with no
-broker and no connector; skip this section until you want a chat to reach something
-outside the machine *on your behalf*.
-
-When you do, credentials live in an isolated root-owned broker running as its own
-account — never in muxpad, and never within reach of an agent. An agent asks for an
-*action*; the broker describes it, waits for a passkey approval (or an active timed
-grant), and executes it. All workspaces can request Slack; configure it in
-**Settings → Integrations → Slack**. Denying a request does not grant access.
-Workspaces organize chats; they have no tool switches or custom agent instructions.
-
-Installing the broker, wiring Slack or the mail archive, verifying each step, and the
-failures that have actually happened — with their exact error text — are in
-**[docs/connectors.md](docs/connectors.md)**. It is written to be followed by a person
-or by an agent setting it up for one.
+This is **team-muxpad**, the Trayo engineering team's multiplayer fork of muxpad.
+The personal connectors (mail archive, Slack-as-you through a passkey broker) are
+removed; the team's Slack bot and GitHub App connectors, Google sign-in, owner /
+visibility and the audit log are described in **[docs/team/](docs/team/)** —
+start with `DECISIONS.md`, `PROGRESS.md` and `SETUP.md`.
 
 ## Pinned cards
 
@@ -302,8 +292,6 @@ Read this section before you point it at anything.
 
 **There is no authentication.** Reachability is authorization. Bind to an interface you actually trust — typically your Tailscale IPv4 — and never to `0.0.0.0` on an unfiltered network. Anyone who can reach the port can open a WebSocket into a live shell. Note that `pnpm serve` falls back to `0.0.0.0` when there is no `MUXPAD_HOST` and no Tailscale; set it explicitly.
 
-**Slack approval is separate from workspace organization.** Credentials and Slack execution live in the isolated broker, not the muxpad server. Pane keys route requests back to their originating chats; passkey verification authorizes access.
-
 **Artifacts are public on purpose.** The listener is a *second* one on its own port — no API, no WebSocket, no directory listings. Access control is an unguessable slug, and a named slug is a URL you chose to hand out. Publishing something publishes it; check the directory first.
 
 One practical wrinkle: `tailscale funnel` puts the artifact listener on **:8443**, and plenty of real networks block outbound to non-standard HTTPS ports — so a discovered funnel link works for you and fails for the person you sent it to. That is what `MUXPAD_PUBLIC_BASE_URL` (a permanent domain) and `muxpad publish --set-base` (an ephemeral tunnel on :443) are for; `publish --base` shows which origin links are currently built from and whether it is answering.
@@ -340,11 +328,6 @@ muxpad agent new --name='vat rules' "audit the eu-vat rule table for gaps"
 
 # Same verb, no code involved
 muxpad agent new --name='returns quotes' "compare the two returns quotes on total cost"
-
-# Read, search and post in Slack — passkey approval or an active timed grant
-muxpad slack read '#eng' --since=2h
-muxpad slack post @teammate "the PR feedback"
-# All workspaces use the same protected approval flow.
 
 # Put a finished thing on a URL and print the link
 muxpad publish ./report --name=market-teardown

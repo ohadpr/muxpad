@@ -625,7 +625,7 @@ function SvgPrompt() {
  * ── A LINK YOU CAN SEE THE SHELF LIFE OF, AND ACT ON ─────────────────────
  *
  * `publish.create` is the most-used action muxpad has — 118 of 230 recorded
- * acts, more than every msgvault call combined. Until now this panel listed
+ * acts, more than every connector call combined. Until now this panel listed
  * the links and nothing else: no term, no warning, no way to keep one alive.
  * A link quietly 410s after seven days and the only place that fact existed
  * was `muxpad publish --list` in a terminal.

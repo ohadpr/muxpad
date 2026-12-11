@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { Server } from 'node:http';
 import type { Duplex } from 'node:stream';
 import {
@@ -48,6 +49,7 @@ import {
   verifyCredential,
 } from './api-auth.js';
 import { readAttachmentForRelay } from './attachment-files.js';
+import { parseBrowserProxyPath } from './browser/BrowserProxy.js';
 import { TaskStore } from './chat/TaskStore.js';
 import { TranscriptTail, identityNormalize, muxpadLocate } from './chat/TranscriptReader.js';
 import { agentPaneHasMessages } from './chat/has-messages.js';
@@ -62,6 +64,7 @@ import {
 } from './chat/question-route.js';
 import { shouldContinue } from './chat/task-continue.js';
 import { remoteHostName } from './chat/transcript-access.js';
+import { CronStore } from './cron/CronStore.js';
 import type { EventBus } from './events.js';
 import type { HostLinks } from './node-link/HostLinks.js';
 import type { PaneOps } from './node-link/PaneRouter.js';
@@ -93,6 +96,24 @@ import { TabStore } from './store/TabStore.js';
 import { WorkspaceStore } from './store/WorkspaceStore.js';
 import { TabActivity } from './tab-activity.js';
 import { tabLifecycle } from './tab-clock.js';
+import { canActOnPane, canSeePane } from './team/access.js';
+import { runAs } from './team/actor.js';
+import { recordAudit } from './team/audit.js';
+import { recordAuthor, stampSend } from './team/authorship.js';
+import { browserAccess } from './team/browser-access.js';
+import { capBreachForPane, onSpend, recordUsage, turnLimitBreach } from './team/costs.js';
+import { queuedCronRefused } from './team/cron-access.js';
+import { filterEventFor, subscriberView } from './team/event-filter.js';
+import {
+  type Principal,
+  funnelUpgrade,
+  principalForNodeHeaders,
+  teamAuthConfig,
+} from './team/identity.js';
+import { freshPrincipal, mayAct, recheckLiveSockets, trackLiveSocket } from './team/live-access.js';
+import { paneOwnerDisabled } from './team/revoke.js';
+import { sessionClaimRefused } from './team/session-access.js';
+import { ptyAttachRefusal, ptyInputRefusal } from './team/terminal-access.js';
 
 export interface WsServerHandle {
   close(): Promise<void>;
@@ -380,6 +401,31 @@ export function evictOverflowEntries(subagents: Map<string, unknown>): string[] 
  * would be a far better attack than the one we are closing. Hence the no-op
  * listener before the write, and the try/catch around both calls.
  */
+/** Events after which an open socket's access must be decided again. */
+const ACCESS_EVENTS = new Set<string>([
+  'tab.updated',
+  'tab.removed',
+  'workspace.updated',
+  'workspace.removed',
+  'pane.updated',
+  'pane.removed',
+  'pane.added',
+]);
+
+/**
+ * May this caller open `/ws/agent-runner/:paneId`? The runner socket is
+ * newest-wins control of a live chat, so: never a signed-in PERSON, and a
+ * PANE credential speaks for that pane only (review R1, critical — before,
+ * any pane's key could displace any other pane's runner). The install key
+ * (system) and solo mode (no principal resolved) keep upstream behaviour.
+ * Returns why it is refused, or null.
+ */
+export function runnerUpgradeRefusal(p: Principal | null, paneId: string): string | null {
+  if (p?.kind === 'user') return 'agent-runner sockets are for runners';
+  if (p?.kind === 'pane' && p.paneId !== paneId) return 'a pane may only run its own agent';
+  return null;
+}
+
 function refuseUpgrade(socket: Duplex, why: string): void {
   socket.on('error', () => {
     // The peer is being refused; a reset mid-write is expected, not news.
@@ -600,6 +646,24 @@ export function attachWsServer(deps: {
     deps.allowedOrigins ?? parseAllowedOrigins(process.env.MUXPAD_ALLOWED_ORIGINS);
   const logRefusal = makeRefusalLogger(deps.logRefusal ?? ((line: string) => console.warn(line)));
   const panes = new PaneStore(deps.db);
+  // Review R1 (I3/V3): anything that can change who sees a pane re-decides
+  // every open chat/terminal socket. Coalesced: a burst of events is one pass.
+  let recheckQueued = false;
+  const unsubAccess = deps.events.subscribe((e) => {
+    if (!ACCESS_EVENTS.has(e.type) || recheckQueued) return;
+    recheckQueued = true;
+    queueMicrotask(() => {
+      recheckQueued = false;
+      recheckLiveSockets();
+      // Review R3 (F11): and queued schedule work is re-authorized too, so a
+      // private schedule's pending prompt never shows in a chat just shared.
+      try {
+        purgeAllRefusedCronWork();
+      } catch {
+        /* best effort; dispatch re-checks anyway */
+      }
+    });
+  });
   // Which machine owns a pane. One resolver, so no two call sites can
   // disagree about where a chat actually lives.
   const nodes = new NodeStore(deps.db);
@@ -1125,6 +1189,9 @@ export function attachWsServer(deps: {
     clearTimeout(partedTurns.get(paneId)?.timer);
     const timer = setTimeout(() => {
       partedTurns.delete(paneId);
+      // Review R3 (F6): the parked turn held its owner's slot under the
+      // running-turn limit; it is over now, so queued work elsewhere may go.
+      drainOthers(paneId);
       // Nothing came back. The turn is over and it did not finish — which is
       // what `fatal` says, and what the retirement settle, the crashed mark on
       // the card and `holdOpen` all already handle.
@@ -1152,6 +1219,7 @@ export function attachWsServer(deps: {
     clearTimeout(parked.timer);
     partedTurns.delete(paneId);
     if (stillMidTurn) return true;
+    queueMicrotask(() => drainOthers(paneId)); // its slot is free (R3, F6)
     deps.events.emit({
       type: 'agent_turn',
       pane_id: paneId,
@@ -1302,7 +1370,14 @@ export function attachWsServer(deps: {
       // "unknown", not as 1970.
       return conn && conn.lastHumanSendAt > 0 ? conn.lastHumanSendAt : null;
     };
-    deps.agentBridge.slash = (paneId, cmd) => sendToRunner(paneId, { t: 'slash', cmd });
+    // A /compact is a paid turn: over a cap it does not start (R1, A5), and
+    // it takes a running-turn slot like a send (R3, F6).
+    deps.agentBridge.slash = (paneId, cmd) => {
+      if (slashRefusal(paneId, cmd)) return false;
+      if (!sendToRunner(paneId, { t: 'slash', cmd })) return false;
+      reserveSlashTurn(paneId, cmd);
+      return true;
+    };
     /**
      * STOP A TURN FROM OUTSIDE THE BROWSER.
      *
@@ -1882,11 +1957,71 @@ export function attachWsServer(deps: {
   // Runs one message per call; the next drains when this message's turn-done
   // arrives (or when the runner reconnects), keeping the batch strictly serial
   // and each pending bubble visible until its own turn actually starts.
+  // Review R3 (F6): a turn whose runner's SOCKET dropped is still running
+  // until the runner hellos back idle or the reconnect grace gives it up
+  // (`partedTurns`), so it keeps its slot — or a send in that gap would take
+  // it, and the hello would restore a second busy turn over the limit.
+  const runningTurns = () => [
+    ...new Set([
+      ...[...agentRunners].filter(([, c]) => c.turnActive).map(([id]) => id),
+      ...partedTurns.keys(),
+    ]),
+  ];
+  // Review R3 (F6): a /compact is a paid turn, so it takes a slot like a
+  // send. Null = it may go; else why it waits. A runner already mid-turn
+  // queues it behind that turn and needs no second slot.
+  const slashRefusal = (paneId: string, cmd: string): string | null => {
+    if (cmd !== 'compact') return null;
+    const over = capBreachForPane(deps.db, paneId);
+    if (over) return `cost cap reached — ${over.message}`;
+    if (agentRunners.get(paneId)?.turnActive) return null;
+    return turnLimitBreach(deps.db, paneId, runningTurns());
+  };
+  const reserveSlashTurn = (paneId: string, cmd: string) => {
+    const conn = agentRunners.get(paneId);
+    if (cmd !== 'compact' || !conn || conn.turnActive) return;
+    // Only Claude runs /compact as a turn (the others log "not supported" and
+    // would never end one, leaving the chat busy forever).
+    if (conn.backend !== 'claude') return;
+    // Optimistic, like a send's: the runner's turn-start/turn-done settle it.
+    conn.turnActive = true;
+    deps.cache.setAgentBusy(paneId, true);
+  };
+  // A finished turn may free a slot under the per-person turn limit for a
+  // DIFFERENT chat's queued work; offer it to every idle runner with a queue.
+  const drainOthers = (except: string) => {
+    for (const [id, c] of agentRunners)
+      if (id !== except && !c.turnActive && queue.count(id) > 0) drainQueue(id);
+  };
+  // Review R3 (F11): queued text from a schedule is dropped once that
+  // schedule may no longer drive this chat (deleted, owner disabled, or a
+  // private schedule whose chat is now shared). Returns true if any went.
+  const purgeRefusedCronWork = (paneId: string): boolean => {
+    let dropped = false;
+    for (const r of queue.list(paneId))
+      if (queuedCronRefused(deps.db, r.text, paneId) && queue.remove(r.id, paneId)) dropped = true;
+    if (dropped) broadcastQueue(paneId);
+    return dropped;
+  };
+  const purgeAllRefusedCronWork = () => {
+    const ids = deps.db.prepare('SELECT DISTINCT pane_id FROM agent_queue').all() as {
+      pane_id: string;
+    }[];
+    for (const { pane_id } of ids) purgeRefusedCronWork(pane_id);
+  };
   const drainQueue = (paneId: string) => {
     const conn = agentRunners.get(paneId);
     if (!conn || conn.turnActive) return; // no runner, or busy → wait
+    purgeRefusedCronWork(paneId);
     const next = queue.peek(paneId);
     if (!next) return;
+    // team-muxpad (review R1, A5): the cap is checked at DISPATCH, not only at
+    // admission — a turn that crossed it must not let queued work start. The
+    // work stays queued (its owner can cancel it) until the window rolls.
+    if (capBreachForPane(deps.db, paneId) || paneOwnerDisabled(deps.db, paneId)) return;
+    // Review R2 (B4): and only so many of one person's turns run at once —
+    // this stays queued until one of theirs finishes (drainOthers).
+    if (turnLimitBreach(deps.db, paneId, runningTurns())) return;
     if (sendToRunner(paneId, { t: 'send', text: next.text })) {
       // Claim busy immediately: the runner's turn-start reaffirms it, but a
       // second drain must not fire before it echoes back.
@@ -2037,13 +2172,25 @@ export function attachWsServer(deps: {
     if (!t) return { status: 'rejected', reason: 'empty message' };
     const pane = panes.getById(paneId);
     if (!pane) return { status: 'rejected', reason: ROW_NOT_FOUND };
+    // team-muxpad M7: over a cost cap, nothing new starts here.
+    const overCap = capBreachForPane(deps.db, paneId);
+    if (overCap) return { status: 'rejected', reason: `cost cap reached — ${overCap.message}` };
+    // Review R2 (D3): a disabled person's chats start nothing new.
+    if (paneOwnerDisabled(deps.db, paneId))
+      return { status: 'rejected', reason: "this chat's owner has been disabled by an admin" };
     // An attempted send is attention even when rejected, but only accepted
     // work may revive the chat or open a worker round. Record recency here;
     // noteUserMessage below runs after relay/enqueue, before turn-start.
     activity.touchTab(pane.tab_id, { force: true });
     const conn = agentRunners.get(paneId);
     // Fast path: agent free and nothing queued ahead of it → run immediately.
-    if (conn && !conn.turnActive && queue.count(paneId) === 0) {
+    // Review R2 (B4): over the per-person turn limit it queues instead.
+    if (
+      conn &&
+      !conn.turnActive &&
+      queue.count(paneId) === 0 &&
+      !turnLimitBreach(deps.db, paneId, runningTurns())
+    ) {
       if (sendToRunner(paneId, { t: 'send', text: t })) {
         activity.noteUserMessage(pane.tab_id);
         noteHumanForTasks(pane.tab_id, t);
@@ -2141,6 +2288,13 @@ export function attachWsServer(deps: {
 
   deps.http.on('upgrade', (req, socket, head) => {
     const url = new URL(req.url ?? '/', 'http://x');
+    // TAILSCALE FUNNEL IS THE PUBLIC INTERNET (tailscale mode). Refused first,
+    // above every other arm: before the origin check, the install-key gate,
+    // the pane key and any exemption, so no credential can carry it in.
+    if (funnelUpgrade(req.headers)) {
+      refuseUpgrade(socket, 'unauthenticated');
+      return;
+    }
     // CSRF for WebSockets. FIRST, above the path dispatch, so it covers every
     // arm below — /ws/pane/:id, /ws/agent-runner/:paneId, /ws/chat/:paneId,
     // /ws/events — and any arm added later without anyone remembering this.
@@ -2206,7 +2360,9 @@ export function attachWsServer(deps: {
     //
     // Default `off` installs nothing; see api-auth.ts on the rollout.
     const wsAuth = authMode();
-    if (wsAuth !== 'off' && !isExempt(url.pathname)) {
+    // Team sign-in supersedes the legacy shared-secret gate, exactly as the
+    // HTTP stack does (server.ts): browsers never hold the install key there.
+    if (wsAuth !== 'off' && teamAuthConfig().mode === 'off' && !isExempt(url.pathname)) {
       const rawKey = req.headers['x-muxpad-key'];
       const headerBag = {
         get: (name: string): string | null => {
@@ -2234,6 +2390,15 @@ export function attachWsServer(deps: {
         }
       }
     }
+    // ── TEAM SIGN-IN (team-muxpad M3) ─────────────────────────────────────
+    // The same resolution as the HTTP middleware (team/identity.ts). Only
+    // refuses in MUXPAD_AUTH_MODE=proxy; the principal is kept for the
+    // per-socket visibility filters (M4).
+    const upgradePrincipal = principalForNodeHeaders(req.headers, deps.db);
+    if (!upgradePrincipal && !isExempt(url.pathname)) {
+      refuseUpgrade(socket, 'unauthenticated');
+      return;
+    }
     // App-level event stream. One socket per browser; receives JSON-encoded
     // MuxpadEvent frames for structural state changes (panes/tabs/workspaces).
     // PTY I/O still goes through /ws/pane/:id below.
@@ -2242,10 +2407,29 @@ export function attachWsServer(deps: {
     // is the main reason it lives here rather than on the host's own port.
     if (url.pathname.startsWith('/browser/') && url.pathname.endsWith('/ws')) {
       const target = deps.browserViewerSocket?.(url.pathname);
-      if (!target) {
+      const viewerProfile = parseBrowserProxyPath(url.pathname)?.profile ?? null;
+      // team-muxpad (review R1, V11): someone who may see the owning chat
+      // may WATCH; only someone who may act on it may drive (input frames are
+      // dropped for everyone else).
+      const viewerVerdict = viewerProfile
+        ? browserAccess(deps.db, upgradePrincipal, viewerProfile, true)
+        : 'hidden';
+      const viewerSees =
+        viewerVerdict === 'ok' ||
+        (viewerProfile !== null &&
+          browserAccess(deps.db, upgradePrincipal, viewerProfile, false) === 'ok');
+      if (!target || !viewerSees) {
         refuseUpgrade(socket, 'no such browser');
         return;
       }
+      // team-muxpad (review R2): decided AGAIN, not once — input is checked on
+      // every frame against the CURRENT principal, and the socket registers
+      // for revocation so it closes when the chat turns private, the binding
+      // goes, or the person is demoted.
+      const viewerMay = (write: boolean) =>
+        !!viewerProfile &&
+        browserAccess(deps.db, freshPrincipal(deps.db, upgradePrincipal), viewerProfile, write) ===
+          'ok';
       wss.handleUpgrade(req, socket, head, (ws) => {
         // A plain byte pipe in both directions. Nothing here inspects frames:
         // the host already validates every input message, and a second opinion
@@ -2260,15 +2444,33 @@ export function attachWsServer(deps: {
             upstream.close();
           } catch {}
         };
-        upstream.on('open', () => {
-          ws.on('message', (d) => upstream.readyState === 1 && upstream.send(d));
+        const untrack = trackLiveSocket({
+          db: deps.db,
+          principal: upgradePrincipal,
+          paneId: '',
+          close: closeBoth,
+          check: () => viewerMay(false),
         });
+        upstream.on('open', () => {
+          // Revoked during the handshake: never start relaying.
+          if (!viewerMay(false)) return closeBoth();
+          ws.on('message', (d) => viewerMay(true) && upstream.readyState === 1 && upstream.send(d));
+        });
+        // Review R3 (F9): OUTBOUND frames are decided too. A profile rebound
+        // to a private chat is a database write with no access event, so the
+        // revocation pass may never run; each frame checks the current
+        // binding (a few indexed reads) and the socket closes on the first
+        // frame it may no longer see.
         upstream.on('message', (d, isBinary) => {
+          if (!viewerMay(false)) return closeBoth();
           if (ws.readyState === 1) ws.send(d, { binary: isBinary });
         });
         upstream.on('close', closeBoth);
         upstream.on('error', closeBoth);
-        ws.on('close', closeBoth);
+        ws.on('close', () => {
+          untrack();
+          closeBoth();
+        });
         ws.on('error', closeBoth);
       });
       return;
@@ -2279,8 +2481,11 @@ export function attachWsServer(deps: {
         // Mark this socket alive on attach + pong so it doesn't get
         // terminated as a ghost on the next round.
         keepAlive(ws);
+        const view = subscriberView(deps.db, upgradePrincipal);
         const unsub = deps.events.subscribe((e) => {
-          if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(e));
+          // team-muxpad: private rows never reach a socket that may not see them.
+          const out = filterEventFor(deps.db, upgradePrincipal, e, deps.cache, view);
+          if (out && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(out));
         });
         ws.on('close', unsub);
         ws.on('error', unsub);
@@ -2295,7 +2500,17 @@ export function attachWsServer(deps: {
     // frames fan out to the pane's chat clients; sends/stops relay back.
     const runnerMatch = url.pathname.match(/^\/ws\/agent-runner\/([^/]+)$/);
     if (runnerMatch) {
+      // team-muxpad: the runner socket is newest-wins control of a live chat.
+      // Runners present the install key or their pane's key; a signed-in
+      // PERSON has no business here.
       const paneId = runnerMatch[1] as string;
+      // Review R1 (critical): checked before the registry is touched, so a
+      // refused attempt cannot displace the live runner.
+      const runnerRefusal = runnerUpgradeRefusal(upgradePrincipal, paneId);
+      if (runnerRefusal) {
+        refuseUpgrade(socket, runnerRefusal);
+        return;
+      }
       const runnerPane = panes.getById(paneId);
       if (!runnerPane) {
         socket.destroy();
@@ -2516,6 +2731,23 @@ export function attachWsServer(deps: {
               !/^[A-Za-z0-9._-]{1,128}$/.test(frame.sid) ||
               typeof frame.cwd !== 'string'
             ) {
+              return;
+            }
+            // Review R2 (F4): a hello may not claim a session bound to a
+            // chat this runner's pane has no rights over — the same rule as
+            // the HTTP register/hook routes. Re-decided against the CURRENT
+            // owner, not the principal captured at upgrade.
+            if (
+              sessionClaimRefused(
+                deps.db,
+                freshPrincipal(deps.db, upgradePrincipal),
+                paneId,
+                frame.sid,
+              )
+            ) {
+              console.warn(
+                `[agent] pane ${paneId}: refused a hello claiming session ${frame.sid}, bound to another chat`,
+              );
               return;
             }
             // ACCEPTED (re)hello = new runner process or new session id — the
@@ -2744,6 +2976,20 @@ export function attachWsServer(deps: {
             } else {
               if (typeof frame.delta !== 'string' || !frame.delta) return;
               bcast({ t: 'speak-delta', id: frame.id, delta: frame.delta });
+            }
+          } else if (frame.t === 'usage') {
+            // team-muxpad M7: spend for the cost caps (team/costs.ts).
+            if (typeof frame.session === 'string' && typeof frame.total_usd === 'number') {
+              if (
+                recordUsage(deps.db, {
+                  paneId,
+                  session: frame.session,
+                  totalUsd: frame.total_usd,
+                }) > 0
+              )
+                onSpend(deps.db, paneId, {
+                  disableCron: (id) => new CronStore(deps.db).setEnabled(id, false),
+                });
             }
           } else if (frame.t === 'turn-done') {
             conn.turnActive = false;
@@ -3082,6 +3328,7 @@ export function attachWsServer(deps: {
             // that drains a batch with no browser open: turn-done → drain →
             // turn-start → … until the queue empties.
             drainQueue(paneId);
+            drainOthers(paneId);
             if (carryOn.continue && openTask) {
               const text = renderTaskContinuation(
                 { id: openTask.id, attempt: carryOn.attempt, limit: carryOn.limit },
@@ -3477,6 +3724,13 @@ export function attachWsServer(deps: {
         socket.destroy();
         return;
       }
+      // team-muxpad M4: a private chat is invisible to non-owners; a team chat
+      // is WATCHABLE by anyone and drivable only by its owner or an admin.
+      if (!canSeePane(deps.db, upgradePrincipal, chatPaneId)) {
+        socket.destroy();
+        return;
+      }
+      const chatReadOnly = !canActOnPane(deps.db, upgradePrincipal, chatPaneId);
       wss.handleUpgrade(req, socket, head, (ws) => {
         keepAlive(ws);
         const send = (obj: unknown) => {
@@ -3512,6 +3766,17 @@ export function attachWsServer(deps: {
         };
         ws.on('close', unregister);
         ws.on('error', unregister);
+        // Review R1 (I3/V3): re-decided whenever access changes.
+        const untrackChat = trackLiveSocket({
+          db: deps.db,
+          principal: upgradePrincipal,
+          paneId: chatPaneId,
+          close: () => {
+            unregister();
+            ws.close(4403, 'access revoked');
+          },
+        });
+        ws.on('close', untrackChat);
         const bcast = (obj: unknown) => bcastToPane(chatPaneId, obj);
         // Session + tail lifecycle. The session row (and its current_sid) can
         // change AFTER this socket connects: `muxpad claude` launches later, a
@@ -3957,6 +4222,24 @@ export function attachWsServer(deps: {
             send({ t: 'pong' });
             return;
           }
+          // A watcher's socket is a window, not a keyboard — decided NOW, not
+          // at upgrade (review R1): a chat moved or a person demoted since.
+          if (chatReadOnly || !mayAct(deps.db, upgradePrincipal, chatPaneId)) {
+            // Review R1 (A10): a watcher trying to drive is on record.
+            if (msg.t === 'send' || msg.t === 'stop' || msg.t === 'slash')
+              runAs(upgradePrincipal ?? { kind: 'system' }, () =>
+                recordAudit(deps.db, {
+                  verb: msg.t === 'send' ? 'chat.send' : `chat.${msg.t}`,
+                  target: chatPaneId,
+                  outcome: 'refused',
+                }),
+              );
+            send({
+              t: 'error',
+              message: 'read-only: only the owner (or an admin) can drive this chat',
+            });
+            return;
+          }
           if (msg.t === 'stop') {
             // Relay when a turn is active OR a send was just relayed —
             // turnActive lags a fresh send by a full round trip, and
@@ -4018,11 +4301,18 @@ export function attachWsServer(deps: {
                 msg.cmd === 'compact' && typeof msg.args === 'string'
                   ? msg.args.slice(0, 2000)
                   : undefined;
+              // A /compact is a paid turn: over a cap it does not start (R1,
+              // A5), and it takes a running-turn slot like a send (R3, F6).
+              const refused = slashRefusal(chatPaneId, msg.cmd);
+              if (refused) {
+                send({ t: 'notice', message: refused });
+                return;
+              }
               if (
                 !sendToRunner(chatPaneId, { t: 'slash', cmd: msg.cmd, ...(args ? { args } : {}) })
               ) {
                 send({ t: 'notice', message: 'agent is reconnecting — try again in a moment' });
-              }
+              } else reserveSlashTurn(chatPaneId, msg.cmd);
             }
             return;
           }
@@ -4084,7 +4374,34 @@ export function attachWsServer(deps: {
           // reconnecting agent enqueues instead of dropping, and the server
           // drains it later even with no browser open. (TUI sessions are
           // terminal-driven; chat is a read-only view and submitSend rejects.)
-          const outcome = submitSend(chatPaneId, msg.text);
+          // Identity batch: the author is the socket's VERIFIED identity, read
+          // fresh now — never a field of the frame (a client-sent `author` is
+          // ignored). A non-owner's words reach the agent tagged.
+          const sender = freshPrincipal(deps.db, upgradePrincipal);
+          const delivered = stampSend(deps.db, sender, chatPaneId, msg.text);
+          const outcome = submitSend(chatPaneId, delivered);
+          if (outcome.status !== 'rejected') recordAuthor(deps.db, sender, chatPaneId, delivered);
+          // team-muxpad M6: a person typing into a chat is an act on record
+          // (hash + size only — the transcript already holds the words).
+          // Recorded once the OUTCOME is known (review R1, A10: a cap-refused
+          // send was logged `ok`), sized in UTF-8 bytes (A13).
+          if (upgradePrincipal?.kind === 'user') {
+            const bytes = Buffer.from(msg.text, 'utf8');
+            runAs(upgradePrincipal, () =>
+              recordAudit(deps.db, {
+                verb: 'chat.send',
+                target: chatPaneId,
+                outcome: outcome.status === 'rejected' ? 'refused' : 'ok',
+                detail: {
+                  bytes: bytes.length,
+                  sha256: createHash('sha256').update(bytes).digest('hex'),
+                  ...(outcome.status === 'rejected' && outcome.reason
+                    ? { reason: outcome.reason.slice(0, 120) }
+                    : {}),
+                },
+              }),
+            );
+          }
           if (outcome.status === 'rejected') {
             send({
               t: 'error',
@@ -4115,6 +4432,20 @@ export function attachWsServer(deps: {
       socket.destroy();
       return;
     }
+    // team-muxpad M4: same rule as the chat socket — see, or see and type.
+    if (!canSeePane(deps.db, upgradePrincipal, paneId)) {
+      socket.destroy();
+      return;
+    }
+    // Review R3 (L1): a member in team mode never attaches to a terminal,
+    // and watches an agent chat's pty read-only (it is a shell underneath).
+    const noAttach = ptyAttachRefusal(deps.db, upgradePrincipal, paneId);
+    if (noAttach) {
+      refuseUpgrade(socket, noAttach);
+      return;
+    }
+    const paneReadOnly =
+      !canActOnPane(deps.db, upgradePrincipal, paneId) || !!ptyInputRefusal(upgradePrincipal);
     // ── THE PTY STREAM'S RULE IS ASYMMETRIC, AND THE FIRST DRAFT WAS NOT ──
     //
     // Two different callers reach this arm and they deserve different answers:
@@ -4146,6 +4477,15 @@ export function attachWsServer(deps: {
       return;
     }
     wss.handleUpgrade(req, socket, head, (ws) => {
+      // Review R1 (I3/V3): a terminal viewer who loses sight of the pane is
+      // disconnected, not left reading its output.
+      const untrackPty = trackLiveSocket({
+        db: deps.db,
+        principal: upgradePrincipal,
+        paneId,
+        close: () => ws.close(4403, 'access revoked'),
+      });
+      ws.on('close', untrackPty);
       // Liveness on anything this socket sends, not only on pongs — a
       // terminal that is pouring output is alive. See keepAlive.
       keepAlive(ws);
@@ -4196,6 +4536,11 @@ export function attachWsServer(deps: {
             paneId: pane.id,
             browser: ws,
             replay,
+            // Per frame, against current access (review R1, I3/V3).
+            readOnly: () =>
+              paneReadOnly ||
+              !mayAct(deps.db, upgradePrincipal, pane.id) ||
+              !!ptyInputRefusal(freshPrincipal(deps.db, upgradePrincipal)),
             // Discount the echo the user's own typing produces from busy
             // detection (see PtydCache.noteInput / markBusy).
             onInput: () => {
@@ -4229,6 +4574,7 @@ export function attachWsServer(deps: {
     submitSend,
     close: () =>
       new Promise<void>((resolve) => {
+        unsubAccess();
         clearInterval(heartbeat);
         clearInterval(respawnSweep);
         clearInterval(parkSweep);

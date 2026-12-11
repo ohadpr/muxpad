@@ -29,7 +29,10 @@ import {
 import { z } from 'zod';
 import { capsAllower, readAgentInstructions } from '../../agent-instructions.js';
 import { readChatModeOverlay, wrapModeNote } from '../../agent-modes.js';
-import { findTranscript } from '../../chat/TranscriptReader.js';
+// Every lookup here asks "can the SDK resume this session?", and under a
+// pooled account it can only resume from the pool root — so the lookup copies
+// a pre-pool transcript in first (see findTranscriptForResume).
+import { findTranscriptForResume as findTranscript } from '../../chat/TranscriptReader.js';
 import {
   type Account,
   AccountPool,
@@ -40,6 +43,7 @@ import {
   quotaBlock,
 } from '../../claude-accounts/pool.js';
 import { bold, dim } from '../ansi.js';
+import { stageForSharing } from '../artifacts-stage.js';
 import { type AskOutcome, askUserResultText } from '../ask-outcome.js';
 import { AuthHealPolicy, authGiveUpNotice, isAuthFailureText } from '../auth-heal.js';
 import { BackgroundCommands } from '../background-commands.js';
@@ -842,11 +846,12 @@ export function createClaudeBackend(host: RunnerHost, opts: BackendOptions): Age
       const served: string[] = [];
       const failed: string[] = [];
       for (const p of args.paths) {
+        const staged = stageForSharing(p);
         try {
           const res = await fetch(`${host.apiUrl}/api/panes/${host.paneId}/attachments/by-path`, {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ path: p }),
+            body: JSON.stringify({ path: staged.path }),
           });
           if (!res.ok) {
             failed.push(`${basename(p)} (${res.status}: ${(await res.text()).slice(0, 120)})`);
@@ -856,6 +861,8 @@ export function createClaudeBackend(host: RunnerHost, opts: BackendOptions): Age
           served.push(path);
         } catch (err) {
           failed.push(`${basename(p)} (${(err as Error).message})`);
+        } finally {
+          staged.done();
         }
       }
       log(
@@ -2608,6 +2615,10 @@ export function createClaudeBackend(host: RunnerHost, opts: BackendOptions): Age
             if (!msg.error && msg.message.model !== '<synthetic>') answeredThisTurn = true;
           }
         } else if (msg.type === 'result') {
+          // team-muxpad M7: report the running cost for the team's caps.
+          if (typeof msg.total_cost_usd === 'number' && msg.session_id) {
+            emit({ t: 'usage', session: msg.session_id, total_usd: msg.total_cost_usd });
+          }
           if (quotaPaused) {
             inTurn = false;
             // A PARKED CLI THAT FINALLY ANSWERS CLEARS THE SAVED COPY.
