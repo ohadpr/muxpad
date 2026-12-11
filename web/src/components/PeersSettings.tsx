@@ -232,8 +232,8 @@ function PeerCard({
             ) : null}
           </dl>
           <p className="install-dim">
-            In your rail: the last section, “On another muxpad · {peer.label}”. Opening a chat there
-            reads it here; replying opens it in {peer.label}.
+            In your rail: a heading named {peer.label}, marked remote, with its chats under it. They
+            open here read-only; replying opens them in {peer.label}.
           </p>
           {busy && !result ? <p className="install-dim">Dialling {peer.label}…</p> : null}
           {result ? <CheckList checks={result.checks} /> : null}
