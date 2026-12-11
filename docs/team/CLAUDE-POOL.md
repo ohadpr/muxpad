@@ -80,36 +80,76 @@ caller's own account.
   every other audited body, the code submission is kept only as a sha256 and
   a byte count. The code is single-use and bound to the CLI's PKCE verifier.
 
-## `assertSharedHistory` with several people
+## Whose profile the accounts share: a muxpad-owned pool root
 
-`assertSharedHistory` requires every enabled account's `projects` to be one
-directory. It was written for one person's several logins. With several
-people, every contributed profile's `projects` links to the FIRST account's.
-On a typical install that is the owner's own `~/.claude/projects`.
+Every account in the pool links `projects`, `skills`, `plugins`, `commands`
+and `settings.json` to one shared place. `assertSharedHistory` requires the
+`projects` to resolve to one root: a session that fails over mid-conversation
+is resumed from the same transcript file. That check is a real safety
+property and **is unchanged**.
 
-What that does and does not mean:
+The question is who owns that shared place.
 
-- **It is not each person's personal history.** A person's profile on the
-  server is a fresh directory that muxpad created. Their laptop's Claude Code
-  history never comes here. The transcripts in the shared root are the team
-  server's own agent sessions.
-- **It is required for the pool to work.** A session that fails over
-  mid-conversation from Alice's subscription to Bob's is resumed from the same
-  transcript file. Separate roots would make every failover start an empty
-  conversation, and that is exactly what the check prevents. **We kept the
-  check unchanged.**
-- **But a session's turns go to Anthropic under more than one person's
-  account.** After a failover, Bob's subscription is sent the whole
-  conversation so far, including what an agent did on Alice's. Each
-  subscription holder's account processes prompts that other people wrote.
-  This is inherent to pooling, not to the shared directory.
-- **If the first account is the owner's real `~/.claude`**, the shared root
-  is also where the owner's own non-muxpad Claude Code sessions on this
-  machine live. Agents could already read it (same OS user). The link adds no
-  file access, but it mixes the team's transcripts into the owner's personal
-  history. **Recommendation:** on a dedicated team server, make the first
-  account a profile created for the server (`--dir=` under the data dir), not
-  a person's everyday `~/.claude`.
+- **Before:** `add` shared from `accounts[0]`, the implicit default login
+  (`CLAUDE_CONFIG_DIR` or `~/.claude`). On a team server that is the
+  operator's **personal** profile. So pooling people would have linked every
+  contributor's account into one person's history, skills, plugins, commands
+  and settings.json (hooks, permissions, env).
+- **Now:** a file with `"shared": "pool"` links every account to
+  `<dataDir>/claude-pool/`. muxpad creates and owns it (0700, an empty
+  `settings.json`, empty skills, plugins and commands). The default login is
+  **not** a pool member. A contributor supplies a credential and nothing
+  else. `assertSharedHistory` passes because every enabled account's
+  `projects` resolves to the pool root.
+
+**How solo is kept exactly as it was:**
+
+- A file without `shared` (every file that existed before this change) means
+  "share the first account's profile", as before. Nothing reads it
+  differently.
+- With no file, the CLI writes the old shape. It writes a pool file only when
+  asked (`add … --pool`) or when it runs on a team server
+  (`MUXPAD_AUTH_MODE=proxy|tailscale`).
+- An existing solo file stays solo, even on a team server.
+- `use` and `remove` keep whatever `shared` says.
+- Team onboarding only ever writes pool files, and only runs in team mode.
+
+**Transcripts follow the root.** In pool mode, sessions write under
+`claude-pool/projects`. So `projectsDir()` (the chat mirror, and the archive
+at boot) returns that directory. Lookups still find files from before the
+switch under the server's own login. When the runner is about to **resume**
+such a session under a pooled account, it first copies that one transcript
+into the pool, since a pooled account can only resume from there. The
+original stays where it was.
+
+**An existing personal-sharing file is detected and never rewritten on its
+own.**
+
+- Onboarding refuses to connect anyone into it, with a sentence saying why.
+  Nobody is shown a reminder they cannot act on.
+- Admins see the plan in Settings → Team → Claude subscriptions:
+  - which accounts are **relinked** (profiles muxpad created; their links
+    move to the pool root);
+  - which **leave the pool**, switched off with their files untouched.
+    Detected as personal profiles: the source itself, or any profile that
+    holds its own shared entries;
+  - what is lost.
+- The repair runs only on an explicit, confirmed
+  `POST /api/team/claude-pool/convert {"confirm": true}` from a signed-in
+  admin. It copies the transcripts of muxpad's own Claude chats (the sids in
+  `agent_sessions`) into the pool and nothing else of the personal history.
+- It refuses if no account would remain.
+
+Consequences the admin confirms:
+
+- Agents lose the personal profile's skills, plugins, commands and settings.
+  The pool profile starts empty; team-wide ones are put there deliberately.
+- New work runs on a different subscription.
+- The archive follows the new root after a restart.
+
+**Still true with a neutral root:** after a failover, the next subscription
+is sent the whole conversation so far. Each contributor's account processes
+prompts other people wrote. That is inherent to pooling.
 
 ## The residual: a person's credential on a shared box
 
@@ -167,9 +207,14 @@ Worth doing before this runs anywhere with untrusted agents.
 - **A person cannot disconnect their own account from the UI.** Revoking at
   Anthropic works (it then shows as signed out). Removing the row is still
   `muxpad claude-account remove <id>`, run by an admin.
-- **The install's own accounts have no owner.** Accounts added with the CLI,
-  including the owner's `primary`, show as "install (no owner)". The owner
-  sees the "connect yours" prompt like everyone else, and can dismiss it.
+- **CLI-added accounts have no owner.** They show as "install (no owner)".
+  In pool mode the operator's own default login is not in the pool at all.
+  To contribute their own subscription, the operator connects it through
+  onboarding like anyone else.
+- **The first contribution switches a team server from the default login to
+  the pool.** New chats run on contributed subscriptions from then on. A chat
+  that started earlier has its transcript copied into the pool when it next
+  resumes.
 - **People who were already on the team see the welcome once too.** The
   "seen it" mark (`users.onboarded_at`, team migration 12) did not exist
   before, so it is empty for everyone.
