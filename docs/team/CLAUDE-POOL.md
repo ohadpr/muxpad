@@ -119,10 +119,25 @@ The question is who owns that shared place.
 - A file without `shared` (every file that existed before this change) means
   "share the first account's profile", as before. Nothing reads it
   differently.
-- With no file, the CLI writes the old shape. It writes a pool file only when
-  asked (`add … --pool`) or when it runs on a team server
-  (`MUXPAD_AUTH_MODE=proxy|tailscale`).
-- An existing solo file stays solo, even on a team server.
+- With no file, the CLI writes the old shape, unless the DATA DIRECTORY
+  belongs to a team server or `--pool` is passed. "Team server" means a
+  team-mode boot wrote `.team-adopted` and no solo boot has written
+  `.solo-since-team` since (`install-mode.ts`). The caller's environment does
+  **not** count. It used to (`MUXPAD_AUTH_MODE`), and on the team VM an admin's
+  SSH shell lacked the systemd unit's variable, so `add` linked a new account
+  into `/home/muxpad/.claude`. The one window left is a CLI run before the
+  first team boot of a fresh data dir; `--pool` covers it.
+- A personal-sharing file on a team data dir is **reported, not converted**:
+  - `status` prints a WARNING, and `--json` reports
+    `personalProfileShared: true`.
+  - A team boot logs the same.
+  - `add` refuses to extend it.
+  - `muxpad claude-account pool-convert` prints the plan and its consequences
+    and changes nothing without `--yes`.
+  - The admin route in Settings → Team does the same repair, and also copies
+    the chats' transcripts at once. After the CLI repair, each chat's
+    transcript is copied when it next resumes.
+- An existing solo file on a personal data dir stays solo.
 - `use` and `remove` keep whatever `shared` says.
 - Team onboarding only ever writes pool files, and only runs in team mode.
 
