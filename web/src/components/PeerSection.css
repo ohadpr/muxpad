@@ -13,29 +13,64 @@
   padding: 4px 0 6px;
 }
 
+/* The header answers, top to bottom: where (another muxpad), which (its
+   name). It is text; the chevron beside it is the collapse control. */
 .peer-head {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 2px 8px;
+  padding: 2px 4px 4px 10px;
 }
 
-.peer-head-toggle {
+.peer-head-text {
   flex: 1;
   min-width: 0;
   display: flex;
-  align-items: center;
-  gap: 6px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+}
+
+.peer-eyebrow {
+  max-width: 100%;
+  color: var(--rail-ink-dim);
+  font-size: var(--chrome-size-sm);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.peer-collapse {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
   background: none;
   border: 0;
-  padding: 2px 0;
-  color: var(--rail-ink);
+  border-radius: 6px;
+  color: var(--rail-ink-dim);
   font: inherit;
+  font-size: 1rem;
   cursor: pointer;
-  text-align: left;
+  transition-property: background-color, color, transform;
+  transition-duration: 150ms;
+  transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+}
+
+.peer-collapse:hover {
+  background: var(--rail-hover);
+  color: var(--rail-ink);
+}
+
+.peer-collapse:active {
+  transform: scale(0.96);
 }
 
 .peer-badge {
+  max-width: 100%;
   background: var(--peer-ink);
   color: #1a1b26;
   font-size: var(--chrome-size-sm);
@@ -44,28 +79,59 @@
   text-transform: uppercase;
   padding: 1px 6px;
   border-radius: 3px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.peer-head-title {
-  color: var(--rail-ink-dim);
-  font-size: var(--chrome-size-sm);
+.peer-chevron {
+  display: inline-block;
+  transition: transform 150ms cubic-bezier(0.2, 0, 0, 1);
 }
 
+.peer-chevron[data-open="true"] {
+  transform: rotate(90deg);
+}
+
+/* WHOSE CHATS: both options visible, the chosen one filled. A choice has to
+   look like one — the old single pill read as a caption. */
 .peer-scope {
-  flex: none;
+  display: flex;
+  margin: 2px 8px 6px 10px;
+  padding: 2px;
+  gap: 2px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--rail-ink) 8%, transparent);
+}
+
+.peer-scope button {
+  flex: 1;
+  min-height: 24px;
   background: none;
-  border: 1px solid color-mix(in srgb, var(--peer-ink) 50%, transparent);
+  border: 0;
+  border-radius: 5px;
   color: var(--rail-ink-dim);
   font: inherit;
   font-size: var(--chrome-size-sm);
-  border-radius: 10px;
-  padding: 0 8px;
   cursor: pointer;
+  transition-property: background-color, color, transform;
+  transition-duration: 150ms;
+  transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
 }
 
-.peer-scope[data-scope="team"] {
-  color: var(--peer-ink);
-  border-color: var(--peer-ink);
+.peer-scope button:hover {
+  color: var(--rail-ink);
+}
+
+.peer-scope button:active {
+  transform: scale(0.96);
+}
+
+.peer-scope button[aria-pressed="true"] {
+  background: var(--peer-ink);
+  color: #1a1b26;
+  font-weight: 600;
 }
 
 .peer-list {
@@ -92,26 +158,36 @@
   background: color-mix(in srgb, var(--peer-ink) 22%, transparent);
 }
 
-.peer-row-badge {
-  flex: none;
-  width: 16px;
-  height: 16px;
-  border-radius: 3px;
-  background: var(--peer-ink);
-  color: #1a1b26;
-  font-size: 10px;
-  font-weight: 700;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
 .peer-row-name {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.peer-row-name[data-untitled] {
+  color: var(--rail-ink-dim);
+  font-style: italic;
+}
+
+.peer-list[data-stale] .peer-row {
+  opacity: 0.55;
+  transition: opacity 150ms;
+}
+
+/* When it was last active, in the peer's clock. A footnote column. */
+.peer-row-age {
+  flex: none;
+  min-width: 2.2em;
+  text-align: right;
+  color: var(--rail-ink-dim);
+  font-size: var(--chrome-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.peer-row-age[data-busy] {
+  color: var(--rail-ink);
 }
 
 .peer-row-mark {
@@ -121,8 +197,18 @@
 
 .peer-row-owner {
   flex: none;
-  color: var(--rail-ink-dim);
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--rail-ink);
   font-size: var(--chrome-size-sm);
+}
+
+/* "you" is the expected case; another person's name is the news. */
+.peer-row-owner[data-mine="true"],
+.peer-row-owner[data-shared="true"] {
+  color: var(--rail-ink-dim);
 }
 
 .peer-note {

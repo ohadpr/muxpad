@@ -19,6 +19,7 @@ import {
 } from '../settings';
 import { InstallationSettings } from './InstallationSettings';
 import { MachinesSettings } from './MachinesSettings';
+import { PeersSettings } from './PeersSettings';
 import { SecretsSettings } from './SecretsSettings';
 import { SlackPasskeySettings } from './SlackPasskeySettings';
 import './SettingsMenu.css';
@@ -59,6 +60,7 @@ export function SettingsMenu() {
     | 'integrations'
     | 'machines'
     | 'installation'
+    | 'peers'
     | 'team'
   >(team ? 'account' : 'theme');
   const teamAdmin = useIsTeamAdmin();
@@ -190,6 +192,10 @@ export function SettingsMenu() {
                           'integrations',
                           'machines',
                           'installation',
+                          // OTHER MUXPADS (federation) is personal-only, as
+                          // /api/peers is: a team install reading through its
+                          // own tailnet identity is exactly what is refused.
+                          'peers',
                         ] as const)
                   ).map((item) => (
                     <button
@@ -198,7 +204,9 @@ export function SettingsMenu() {
                       aria-current={section === item ? 'page' : undefined}
                       onClick={() => setSection(item)}
                     >
-                      {item.charAt(0).toUpperCase() + item.slice(1)}
+                      {item === 'peers'
+                        ? 'Other muxpads'
+                        : item.charAt(0).toUpperCase() + item.slice(1)}
                     </button>
                   ))}
                 </nav>
@@ -232,6 +240,7 @@ export function SettingsMenu() {
                 {(teamAdmin || !isTeamShell()) && (
                   <InstallationSettings active={open && section === 'installation'} />
                 )}
+                {!isTeamShell() && <PeersSettings active={open && section === 'peers'} />}
                 {/* Renders its own <section hidden={section !== 'integrations'}>. */}
                 {!isTeamShell() && <SlackPasskeySettings active={open} section={section} />}
               </div>

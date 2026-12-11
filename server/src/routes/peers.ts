@@ -1,6 +1,16 @@
-import { Hono } from 'hono';
+import type Database from 'better-sqlite3';
+import { type Context, Hono } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { type PeerConfig, type PeerResult, peerGet, readPeers } from '../federation/peers.js';
+import {
+  checkPeer,
+  normalizePeerInput,
+  readPeerSettings,
+  removePeer,
+  savePeer,
+} from '../install/peers.js';
+import { recordAudit } from '../team/audit.js';
+import { isSignedInAdmin, principalOf } from '../team/identity.js';
 
 /**
  * /api/peers — the personal muxpad's view of other muxpad INSTANCES (the team
@@ -12,12 +22,20 @@ import { type PeerConfig, type PeerResult, peerGet, readPeers } from '../federat
  * Every answer about a peer's chats comes from the peer, already filtered
  * there for the person the peer's whois names. Nothing here widens, narrows
  * or caches it.
+ *
+ * SETTINGS (Settings → Other muxpads) lives here too, not under
+ * /api/install: it configures something that must exist only in solo mode,
+ * so it rides this solo-only mount. Same shape as install.ts — a GET for the
+ * view, a POST /check that DIALS the peer, writes that a signed-in owner
+ * makes (an agent acting for the owner does not reconfigure what the rail reads).
  */
 
 const TAB_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 export interface PeersRouteDeps {
   dataDir: string;
+  /** For the audit row a settings change writes. Optional in tests. */
+  db?: Database.Database;
   /** Test seam. */
   fetch?: typeof fetch;
 }
@@ -42,6 +60,81 @@ export function peersRoutes(deps: PeersRouteDeps) {
   const missing = (c: { json: (b: unknown, s: 404) => Response }, id: string) =>
     c.json({ error: { code: 'not_found', message: `no peer "${id}" in peers.json` } }, 404);
 
+  const bad = (c: Context, message: string) =>
+    c.json({ error: { code: 'invalid_request', message } }, 400);
+  const audit = (verb: string, target: string) => {
+    if (deps.db) recordAudit(deps.db, { verb, target });
+  };
+
+  // Writes need the owner himself, as install.ts does. `/check` changes nothing.
+  app.use('*', async (c, next) => {
+    const write = c.req.method !== 'GET' && c.req.method !== 'HEAD';
+    const isCheck = c.req.method === 'POST' && new URL(c.req.url).pathname.endsWith('/check');
+    if (write && !isCheck && !isSignedInAdmin(principalOf(c)))
+      return c.json(
+        {
+          error: {
+            code: 'forbidden',
+            message: 'the owner must make this change in person, not an agent',
+          },
+        },
+        403,
+      );
+    return next();
+  });
+
+  // ── Settings ────────────────────────────────────────────────────────────
+  app.get('/settings', (c) => c.json(readPeerSettings(deps.dataDir)));
+
+  /**
+   * `{ url, webUrl? }` checks a draft; `{ id }` checks a saved peer. Either way
+   * it dials the peer from here, now — the answer is what the rail will get.
+   */
+  app.post('/check', async (c) => {
+    const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+    let url: string;
+    let webUrl: string | null;
+    if (typeof body?.id === 'string') {
+      const peer = find(body.id);
+      if (!peer) return missing(c, body.id);
+      url = peer.url;
+      webUrl = peer.webUrl;
+    } else {
+      const n = normalizePeerInput({ label: 'check', url: body?.url, webUrl: body?.webUrl });
+      if (!n.ok) return bad(c, n.why);
+      url = n.peer.url;
+      webUrl = n.peer.webUrl;
+    }
+    return c.json(await checkPeer(url, webUrl, deps.fetch ? { fetchImpl: deps.fetch } : {}));
+  });
+
+  app.post('/', async (c) => {
+    const n = normalizePeerInput(await c.req.json().catch(() => null));
+    if (!n.ok) return bad(c, n.why);
+    const r = savePeer(deps.dataDir, null, n.peer);
+    if (!r.ok) return bad(c, r.why);
+    audit('peers.add', r.id);
+    return c.json({ id: r.id, settings: readPeerSettings(deps.dataDir) });
+  });
+
+  app.put('/:id', async (c) => {
+    const id = c.req.param('id');
+    const n = normalizePeerInput(await c.req.json().catch(() => null));
+    if (!n.ok) return bad(c, n.why);
+    const r = savePeer(deps.dataDir, id, n.peer);
+    if (!r.ok) return r.notFound ? missing(c, id) : bad(c, r.why);
+    audit('peers.edit', id);
+    return c.json({ id, settings: readPeerSettings(deps.dataDir) });
+  });
+
+  app.delete('/:id', (c) => {
+    const id = c.req.param('id');
+    if (!removePeer(deps.dataDir, id)) return missing(c, id);
+    audit('peers.remove', id);
+    return c.json({ settings: readPeerSettings(deps.dataDir) });
+  });
+
+  // ── Reading a peer ──────────────────────────────────────────────────────
   app.get('/', (c) =>
     c.json({
       peers: readPeers(deps.dataDir).map((p) => ({ id: p.id, label: p.label, webUrl: p.webUrl })),

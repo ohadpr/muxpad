@@ -62,6 +62,13 @@ export interface FedChat {
   status: string | null;
   last_activity_at: number | null;
   created_at: number;
+  /**
+   * Where this chat opens in THIS instance's own UI (`/w/<ws>/t/<tab>`), so
+   * the reading side can link straight to it rather than to the front page.
+   * Null when the slugs are missing. Added after the first federation build:
+   * an older peer omits it and the reader falls back to the instance's root.
+   */
+  path: string | null;
 }
 
 interface Row {
@@ -77,6 +84,8 @@ interface Row {
   status: string | null;
   last_activity_at: number | null;
   created_at: number;
+  tab_slug: string | null;
+  ws_slug: string | null;
 }
 
 function toChat(r: Row, user: UserRow): FedChat {
@@ -92,6 +101,10 @@ function toChat(r: Row, user: UserRow): FedChat {
     status: r.status,
     last_activity_at: r.last_activity_at,
     created_at: r.created_at,
+    path:
+      r.ws_slug && r.tab_slug
+        ? `/w/${encodeURIComponent(r.ws_slug)}/t/${encodeURIComponent(r.tab_slug)}`
+        : null,
   };
 }
 
@@ -112,7 +125,7 @@ export function listChatsFor(
               t.owner_id, u.email AS owner_email, t.visibility,
               (SELECT s.status FROM panes p JOIN agent_sessions s ON s.pane_id = p.id
                 WHERE p.tab_id = t.id ORDER BY p.created_at LIMIT 1) AS status,
-              t.last_activity_at, t.created_at
+              t.last_activity_at, t.created_at, t.slug AS tab_slug, w.slug AS ws_slug
          FROM tabs t
          LEFT JOIN workspaces w ON w.id = t.workspace_id
          LEFT JOIN users u ON u.id = t.owner_id
@@ -177,7 +190,7 @@ function chatRow(db: Database.Database, user: UserRow, tabId: string): FedChat |
     .prepare(
       `SELECT t.id, t.name, t.headline, t.icon, t.workspace_id, w.name AS ws_name,
               t.owner_id, u.email AS owner_email, t.visibility, NULL AS status,
-              t.last_activity_at, t.created_at
+              t.last_activity_at, t.created_at, t.slug AS tab_slug, w.slug AS ws_slug
          FROM tabs t
          LEFT JOIN workspaces w ON w.id = t.workspace_id
          LEFT JOIN users u ON u.id = t.owner_id

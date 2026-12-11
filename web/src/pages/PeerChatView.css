@@ -8,38 +8,43 @@
 }
 
 .peer-chat-banner {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 8px 14px;
+  display: grid;
+  gap: 2px;
+  padding: 8px 14px 9px;
   background: var(--peer-tint);
   border-bottom: 1px solid color-mix(in srgb, var(--peer-ink) 40%, transparent);
   font-size: var(--chrome-size);
 }
 
+.peer-chat-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--fg-dim);
+  font-size: var(--chrome-size-sm);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
 .peer-chat-title {
   font-weight: 600;
+  font-size: 1rem;
   color: var(--fg);
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  text-wrap: balance;
+}
+
+.peer-chat-title[data-untitled] {
+  color: var(--fg-dim);
+  font-style: italic;
 }
 
 .peer-chat-meta {
   color: var(--fg-dim);
   font-size: var(--chrome-size-sm);
-}
-
-.peer-chat-open {
-  margin-left: auto;
-  color: var(--peer-ink);
-  font-size: var(--chrome-size-sm);
-  text-decoration: none;
-  border: 1px solid var(--peer-ink);
-  border-radius: 10px;
-  padding: 1px 10px;
 }
 
 .peer-chat-scroll {
@@ -54,10 +59,82 @@
   font-size: var(--chrome-size-sm);
 }
 
-.peer-chat-foot {
-  padding: 8px 14px;
-  border-top: 1px solid color-mix(in srgb, var(--peer-ink) 40%, transparent);
-  background: var(--peer-tint);
+.peer-chat-note {
+  margin: 8px 0;
   color: var(--fg-dim);
   font-size: var(--chrome-size-sm);
+  text-wrap: pretty;
+}
+
+.peer-chat-note a {
+  color: inherit;
+}
+
+.peer-chat-problem {
+  margin: 8px 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border-left: 3px solid var(--status-working);
+  background: color-mix(in srgb, var(--status-working) 10%, transparent);
+  color: var(--fg);
+  font-size: var(--chrome-size-sm);
+  text-wrap: pretty;
+}
+
+.peer-chat-problem[data-kind="gone"],
+.peer-chat-problem[data-kind="refused"],
+.peer-chat-problem[data-kind="unknown-you"] {
+  border-left-color: var(--status-blocked);
+  background: color-mix(in srgb, var(--status-blocked) 10%, transparent);
+}
+
+/* The composer's place, the composer's size: replying is answered here. */
+.peer-chat-dock {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  margin: 10px 14px 12px;
+  padding: 12px 14px;
+  min-height: 48px;
+  border-radius: 10px;
+  border: 1px dashed color-mix(in srgb, var(--peer-ink) 55%, transparent);
+  background: var(--peer-tint);
+  color: var(--fg);
+  font-size: var(--chrome-size);
+}
+
+.peer-chat-dock-text {
+  flex: 1 1 16rem;
+  min-width: 0;
+  text-wrap: pretty;
+}
+
+.peer-chat-dock-hint {
+  color: var(--fg-dim);
+  font-size: var(--chrome-size-sm);
+}
+
+.peer-chat-reply {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 14px;
+  border-radius: 6px;
+  background: var(--peer-ink);
+  color: #1a1b26;
+  font-weight: 600;
+  text-decoration: none;
+  transition-property: transform, filter;
+  transition-duration: 150ms;
+  transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+}
+
+.peer-chat-reply:hover {
+  filter: brightness(1.08);
+}
+
+.peer-chat-reply:active {
+  transform: scale(0.96);
 }

@@ -31,6 +31,7 @@ export function SlackPasskeySettings({
     | 'integrations'
     | 'machines'
     | 'installation'
+    | 'peers'
     | 'team';
   active?: boolean;
 }) {

@@ -171,6 +171,8 @@ describe('opening a chat', () => {
       events: { text: string }[];
     };
     expect(body.chat).toMatchObject({ name: 'bo-team', mine: false, owner: 'bo@example.com' });
+    // Where it opens in the team app, so the reader can link to THIS chat.
+    expect((body.chat as unknown as { path: string }).path).toMatch(/^\/w\/[^/]+\/t\/[^/]+$/);
     expect(body.events.map((e) => e.text)).toEqual(['hello from bo']);
   });
 

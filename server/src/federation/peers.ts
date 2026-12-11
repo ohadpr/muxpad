@@ -35,60 +35,122 @@ export interface PeerConfig {
   webUrl: string | null;
 }
 
-const PEER_ID = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+export const PEER_ID = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 
 /**
  * The federation url must stay on the tailnet: a literal tailnet IPv4 or a
  * MagicDNS `*.ts.net` name. Anything else would send the request somewhere
  * whois means nothing — and since the request carries no credential, the
  * failure mode is "talks to a stranger", which is still worth refusing.
+ *
+ * Returns WHY a url is refused, in words a person can act on, or null when it
+ * is fine. Settings shows the sentence; readPeers logs it.
  */
-export function peerUrlOk(raw: string): boolean {
+export function peerUrlProblem(raw: string): string | null {
   let u: URL;
   try {
     u = new URL(raw);
   } catch {
-    return false;
+    return 'it is not a url — it needs to look like http://100.x.y.z:7830';
   }
-  if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
-  if (u.username || u.password) return false;
+  if (u.protocol !== 'http:' && u.protocol !== 'https:')
+    return `it must be http:// or https://, not ${u.protocol}//`;
+  if (u.username || u.password)
+    return 'it must not carry a user or password — the peer identifies you by tailscale, not by anything in the url';
   const host = u.hostname.toLowerCase();
-  return isTailscaleAddress(host) || (host.endsWith('.ts.net') && host.length > '.ts.net'.length);
+  if (isTailscaleAddress(host)) return null;
+  if (host.endsWith('.ts.net') && host.length > '.ts.net'.length) return null;
+  return `${host} is not on the tailnet. Use the peer's tailnet IPv4 (100.64.0.0/10 — run \`tailscale ip -4\` there) or its *.ts.net name; the peer only knows who you are when the request arrives over tailscale`;
+}
+
+export function peerUrlOk(raw: string): boolean {
+  return peerUrlProblem(raw) === null;
+}
+
+/** A web url (the peer's own UI): http(s), no credentials. Null when fine. */
+export function webUrlProblem(raw: string): string | null {
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return 'the web url is not a url';
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:')
+    return 'the web url must be http:// or https://';
+  if (u.username || u.password) return 'the web url must not carry a user or password';
+  return null;
 }
 
 export function peersPath(dataDir: string): string {
   return join(dataDir, 'peers.json');
 }
 
-/** Configured peers; invalid entries are dropped with a warning, never guessed at. */
-export function readPeers(dataDir: string): PeerConfig[] {
+/** One raw entry, judged the way readPeers judges it. */
+export function parsePeerEntry(
+  p: unknown,
+): { ok: true; peer: PeerConfig } | { ok: false; id: string; why: string } {
+  const o = (p ?? {}) as Record<string, unknown>;
+  const id = typeof o.id === 'string' ? o.id : '';
+  const url = typeof o.url === 'string' ? o.url : '';
+  if (!PEER_ID.test(id))
+    return {
+      ok: false,
+      id,
+      why: 'its "id" must be lowercase letters, digits, - or _ (at most 32)',
+    };
+  const problem = url ? peerUrlProblem(url) : 'it has no "url"';
+  if (problem) return { ok: false, id, why: problem };
+  const label = typeof o.label === 'string' && o.label.trim() ? o.label.trim() : id;
+  const webUrl =
+    typeof o.webUrl === 'string' && /^https?:\/\//.test(o.webUrl) && !webUrlProblem(o.webUrl)
+      ? o.webUrl
+      : null;
+  return {
+    ok: true,
+    peer: { id, label: label.slice(0, 40), url: url.replace(/\/+$/, ''), webUrl },
+  };
+}
+
+/** The raw `peers` array, or why there is none. Entries are NOT validated. */
+export function readPeersFile(
+  dataDir: string,
+): { file: 'absent' } | { file: 'unreadable'; problem: string } | { file: 'ok'; list: unknown[] } {
   let raw: string;
   try {
     raw = readFileSync(peersPath(dataDir), 'utf8');
-  } catch {
-    return [];
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { file: 'absent' };
+    return { file: 'unreadable', problem: `cannot read it: ${String(e)}` };
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
-    console.warn(`[federation] ${peersPath(dataDir)} is not JSON; no peers`);
-    return [];
+    return { file: 'unreadable', problem: 'it is not JSON' };
   }
   const list = (parsed as { peers?: unknown })?.peers;
-  if (!Array.isArray(list)) return [];
+  if (!Array.isArray(list)) return { file: 'unreadable', problem: 'it has no "peers" list' };
+  return { file: 'ok', list };
+}
+
+/** Configured peers; invalid entries are dropped with a warning, never guessed at. */
+export function readPeers(dataDir: string): PeerConfig[] {
+  const f = readPeersFile(dataDir);
+  if (f.file === 'absent') return [];
+  if (f.file === 'unreadable') {
+    console.warn(`[federation] ${peersPath(dataDir)}: ${f.problem}; no peers`);
+    return [];
+  }
   const out: PeerConfig[] = [];
-  for (const p of list) {
-    const o = (p ?? {}) as Record<string, unknown>;
-    const id = typeof o.id === 'string' ? o.id : '';
-    const url = typeof o.url === 'string' ? o.url : '';
-    if (!PEER_ID.test(id) || !peerUrlOk(url) || out.some((x) => x.id === id)) {
-      console.warn(`[federation] ignoring peer ${JSON.stringify(id)}: bad id or non-tailnet url`);
+  for (const p of f.list) {
+    const r = parsePeerEntry(p);
+    if (!r.ok || out.some((x) => x.id === r.peer.id)) {
+      console.warn(
+        `[federation] ignoring peer ${JSON.stringify(r.ok ? r.peer.id : r.id)}: ${r.ok ? 'duplicate id' : r.why}`,
+      );
       continue;
     }
-    const label = typeof o.label === 'string' && o.label.trim() ? o.label.trim() : id;
-    const webUrl = typeof o.webUrl === 'string' && /^https?:\/\//.test(o.webUrl) ? o.webUrl : null;
-    out.push({ id, label: label.slice(0, 40), url: url.replace(/\/+$/, ''), webUrl });
+    out.push(r.peer);
   }
   return out;
 }

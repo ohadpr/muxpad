@@ -80,6 +80,6 @@ export function mountPersonalFeatures(app: Hono, deps: PersonalFeatureDeps): str
   // as HIM (the team instance names him by tailscaled whois). On a team
   // install this would let every member read through the box's tailnet
   // identity, so it exists only here. With no peers.json it lists nothing.
-  app.route('/api/peers', peersRoutes({ dataDir: deps.dataDir }));
+  app.route('/api/peers', peersRoutes({ db: deps.db, dataDir: deps.dataDir }));
   return ['slack', 'msgvault', 'peers'];
 }

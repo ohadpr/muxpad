@@ -14,7 +14,7 @@ import './InstallationSettings.css';
  */
 
 type State = 'ok' | 'warn' | 'blocked' | 'unknown';
-interface Check {
+export interface Check {
   id: string;
   question: string;
   state: State;
@@ -113,7 +113,7 @@ export function CheckList({ checks }: { checks: Check[] }) {
   );
 }
 
-function Summary({ checks }: { checks: Check[] | null }) {
+export function Summary({ checks }: { checks: Check[] | null }) {
   if (!checks) return null;
   const s = worst(checks);
   return <span className={`install-summary install-summary--${s}`}>{WORD[s]}</span>;

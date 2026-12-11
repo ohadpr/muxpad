@@ -53,7 +53,28 @@ MUXPAD_FEDERATION_PORT=7830                 # default; must differ from MUXPAD_P
 The service user must be able to read tailscaled's LocalAPI (on Linux any
 local user can, for whois), and tailnet ACLs must let the Mac reach that port.
 
-On the Mac, `~/.muxpad/peers.json` (read per request, no restart):
+On the Mac: **Settings → Other muxpads** — add (name, federation address,
+optional web address), edit, remove. Every saved peer is DIALLED when the
+section opens, and Check dials a draft before it is saved. The check runs the
+rail's own requests and reports each step:
+
+1. `whoami` — reachable, and who the peer says you are (login and role), or
+   why not: connection REFUSED (nothing on that port — listener off or wrong
+   port), no answer in 8 s (ACL, machine down), not a federation listener
+   (usually the web port), 401 (the peer cannot name you — a tagged machine),
+   403 (named, not admitted).
+2. `chats?scope=mine` — the list the rail shows, and how many are yours.
+3. the web address, from this machine — a warning only, since the browser that
+   follows the link may reach what the server cannot.
+
+A refused url is refused with the reason (`peerUrlProblem`). Edits keep any
+entry or key Settings does not understand, and a file that is not JSON is
+reported, never overwritten. The settings routes live on `/api/peers`
+(`/settings`, `/check`, `POST /`, `PUT|DELETE /:id`), so they too exist only in
+solo mode. Changes reach the rail without a reload.
+
+The file is `~/.muxpad/peers.json` (read per request, no restart), and can still
+be written by hand:
 
 ```json
 { "peers": [ { "id": "team", "label": "Team",
@@ -95,20 +116,34 @@ the team app uses.
 ## The UI (personal side)
 
 - Each peer is its own section at the bottom of the desktop rail's Home view,
-  below every local workspace, with its own colour stripe, the instance's
-  name as a badge, and that badge on every row. Other people's chats (widened
-  scope) show the owner's login. The widen switch is the pill on the section
-  header (`mine` / `mine + team`), remembered per device, off by default.
-- A peer chat opens at `/peer/<peer>/<tab>`: a banner naming the instance,
-  whose chat it is, and who the peer thinks you are; the transcript (tool
-  calls folded to a count); a footer saying nothing typed here reaches it.
-  It refreshes every 5 s; the list every 20 s.
+  below every local workspace, with its own colour stripe. The header reads
+  top to bottom: "On another muxpad · read-only", then the peer's name as a
+  badge, then a two-option control — **Mine** / **Whole team** — remembered
+  per device, Mine by default. Rows carry the OWNER, not the instance: in
+  Whole team every row names whose it is ("you", "alona"); in Mine none needs
+  to. An unnamed "New chat" shows the peer's headline instead.
+  Each row ends with when it was last active (the peer's clock; never
+  negative), or "working" while a turn runs. A chat with no owner (made by
+  the install itself) says "shared".
+- A peer chat opens at `/peer/<peer>/<tab>`: a banner ("On another muxpad ·
+  TEAM", the title, whose chat it is, who the peer thinks you are); the
+  transcript, tool runs folded to their names ("Ran Bash ×2, Read"); and, where
+  the composer would be, a dock that says it is read-only BEFORE anyone types,
+  with **Reply in <peer>** — a deep link to that chat in the peer's UI (the
+  peer's chats carry `path`; an older peer without it links to its front
+  page). A long chat says it is showing the recent part. If the peer becomes
+  unreachable mid-read, the loaded copy stays with "trying again"; if the chat
+  is deleted or made private, the copy stays, polling stops, and the reply
+  link goes. It refreshes every 5 s; the list every 20 s.
+- Failures everywhere go through one wording (`peerProblem` in
+  `web/src/lib/peers.ts`): unreachable, can't tell who you are, won't let you
+  in, gone.
 
 ## Writes: none
 
 Federation is **read-only** in both directions. The listener serves only
 GET (anything else is 405), and the peer chat view has no composer. To write,
-the banner's "Write in <peer>" link opens the team muxpad's own UI. Sending
+the dock's "Reply in <peer>" opens that chat in the team muxpad's own UI. Sending
 from the personal UI into a team chat would need a POST route on the
 listener, gated by the same `canActOnTab` member-lens rule — deliberately
 not built until the owner decides it is wanted.
