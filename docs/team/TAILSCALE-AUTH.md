@@ -172,7 +172,7 @@ Yes, in two ways. Neither is better than trusting the login header:
 only identity available, and they are only as good as "nothing but serve
 can reach the port".
 
-**Federation (not built here).** whois is the right tool for a *direct* tailnet
+**Federation (built: see FEDERATION.md).** whois is the right tool for a *direct* tailnet
 connection, such as a Mac dialling the VM. It is authoritative because tailscaled
 derives it from the socket's source address. Nothing here gets in the way of
 that. One rule does apply: the loopback check only covers the main HTTP

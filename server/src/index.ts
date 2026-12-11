@@ -54,6 +54,13 @@ import { isDefaultInstall, loadConfig, voiceApiKey } from './config.js';
 import { CronScheduler } from './cron/CronScheduler.js';
 import { ResultDelivery } from './cron/result-delivery.js';
 import { EventBus } from './events.js';
+import {
+  createFederationApp,
+  federationConfig,
+  federationStartupError,
+  startFederationListener,
+} from './federation/listener.js';
+import { tailscaledWhois } from './federation/whois.js';
 import { createTailscaleFunnel, localFunnel } from './funnel.js';
 import { HostLinks } from './node-link/HostLinks.js';
 import { NodeLinks } from './node-link/NodeLinks.js';
@@ -101,6 +108,14 @@ captureServiceSecrets();
 const teamAuthProblem = teamAuthStartupError();
 if (teamAuthProblem) {
   console.error(`muxpad: refusing to start — ${teamAuthProblem}`);
+  process.exit(78); // EX_CONFIG
+}
+// Federation (docs/team/FEDERATION.md): a second listener, on the tailnet IP,
+// naming callers by tailscaled whois. Checked separately from the main
+// listener's loopback rule, which it does not loosen.
+const federationProblem = federationStartupError();
+if (federationProblem) {
+  console.error(`muxpad: refusing to start — ${federationProblem}`);
   process.exit(78); // EX_CONFIG
 }
 mkdirSync(config.dataDir, { recursive: true });
@@ -701,6 +716,13 @@ const publicServer = serve(
 publicServer.on('error', (err) => {
   console.error(`[public] listener failed (${String(err)}) — public serving disabled`);
 });
+
+// Team instance only, and only when MUXPAD_FEDERATION_HOST is set: unset
+// (every solo install) binds nothing.
+const federation = federationConfig();
+if (federation) {
+  startFederationListener(federation, createFederationApp({ db, whois: tailscaledWhois() }));
+}
 
 const httpServer = server as unknown as Server;
 // Chat-runner turn-done / question frames don't ring BEL — push them here.

@@ -48,7 +48,7 @@ describe('mountPersonalFeatures', () => {
     const prev = process.env.MUXPAD_AUTH_MODE;
     process.env.MUXPAD_AUTH_MODE = '';
     try {
-      expect(mountPersonalFeatures(app, deps())).toEqual(['slack', 'msgvault']);
+      expect(mountPersonalFeatures(app, deps())).toEqual(['slack', 'msgvault', 'peers']);
     } finally {
       if (prev === undefined) process.env.MUXPAD_AUTH_MODE = '';
       else process.env.MUXPAD_AUTH_MODE = prev;

@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import type { Hono } from 'hono';
+import { peersRoutes } from './routes/peers.js';
 import { connectorRoutes } from './routes/slack.js';
 
 /**
@@ -75,5 +76,10 @@ export function mountPersonalFeatures(app: Hono, deps: PersonalFeatureDeps): str
   // Its own top-level path: the archive is not part of Slack, and the two
   // only share the approval funnel behind them.
   app.route('/api/msgvault', connectors.archive);
-  return ['slack', 'msgvault'];
+  // Federation, the personal side: reading the owner's chats on a team muxpad
+  // as HIM (the team instance names him by tailscaled whois). On a team
+  // install this would let every member read through the box's tailnet
+  // identity, so it exists only here. With no peers.json it lists nothing.
+  app.route('/api/peers', peersRoutes({ dataDir: deps.dataDir }));
+  return ['slack', 'msgvault', 'peers'];
 }

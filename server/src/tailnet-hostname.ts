@@ -49,7 +49,7 @@ export interface TailnetHostnameDeps {
  * treating all of 100/8 as tailnet would reverse-resolve a stranger's host and
  * then believe whatever name came back.
  */
-function isTailscaleAddress(ip: string): boolean {
+export function isTailscaleAddress(ip: string): boolean {
   const parts = ip.split('.');
   if (parts.length !== 4) return false;
   const nums = parts.map((p) => (/^\d{1,3}$/.test(p) ? Number(p) : Number.NaN));
