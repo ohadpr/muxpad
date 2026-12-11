@@ -444,6 +444,23 @@ export const INSTRUCTION_TOPICS: Readonly<Record<string, string>> = {
   from yesterday") was this and nothing else. The sync was fine; the query was
   reading 2031 calendar rows as the newest mail.
 
+  **\`[verification content masked]\` IS NOT A BUG, AND NOT YOURS TO ROUTE
+  AROUND.** msgvault classifies some mail as carrying a login code and returns
+  that string for its subject, snippet and body. It is the control that stops
+  an agent reading someone's 2FA codes out of their inbox, it lives in the
+  msgvault binary, and nothing on this side can change it.
+
+  It misfires. A Thermador parts order confirmation came back fully masked on
+  2026-12-10. Report it to the owner if it blocks you and move on — do NOT
+  propose showing the subject line as a fix, which is the obvious suggestion
+  and the wrong one: "123456 is your verification code" is the commonest shape
+  of the mail being protected, so unmasking subjects defeats the control in
+  precisely its main case.
+
+  THE METADATA IS NOT MASKED and is usually enough: sender, date, labels,
+  attachment names and the message id all come through. A masked order
+  confirmation is still identifiable as one.
+
   CALENDAR — \`--account\` MUST NAME AN ACCOUNT THAT HAS CALENDAR CONTROL,
   and that is the whole rule. A mail address that happens to exist is not one.
 
