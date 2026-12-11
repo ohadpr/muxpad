@@ -121,13 +121,13 @@
 
 .peer-row-owner {
   flex: none;
-  color: var(--rail-ink-faint);
+  color: var(--rail-ink-dim);
   font-size: var(--chrome-size-sm);
 }
 
 .peer-note {
   margin: 2px 10px;
-  color: var(--rail-ink-faint);
+  color: var(--rail-ink-dim);
   font-size: var(--chrome-size-sm);
 }
 

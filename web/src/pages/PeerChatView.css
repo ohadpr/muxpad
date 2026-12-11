@@ -50,7 +50,7 @@
 
 .peer-chat-tools {
   margin: 2px 0;
-  color: var(--fg-faint);
+  color: var(--fg-dim);
   font-size: var(--chrome-size-sm);
 }
 
