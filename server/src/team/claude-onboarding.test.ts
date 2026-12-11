@@ -227,7 +227,9 @@ describe('who may connect', () => {
       body: { id: 'sess1', url: 'https://claude.ai/oauth/authorize?x' },
     });
     expect(stub.start).toHaveBeenLastCalledWith(
-      expect.objectContaining({ email: 'alice@example.com', name: 'Alice' }),
+      // Tailscale names are not taken any more (4d47fdc3, TAILSCALE-AUTH.md):
+      // a person is their login, so the account is labelled from it.
+      expect.objectContaining({ email: 'alice@example.com', name: null }),
       undefined,
     );
     await call(a, 'POST', '/api/me/claude/connect', ALICE, { accountId: 'alice-2' });
@@ -282,7 +284,7 @@ describe('the admin view', () => {
     const alice = body.accounts.find((x: any) => x.id === 'alice');
     expect(alice).toMatchObject({
       label: 'Alice',
-      owner: { email: 'alice@example.com', name: 'Alice' },
+      owner: { email: 'alice@example.com', name: null },
       health: { state: 'ok' },
       usage: [{ scope: 'five_hour', utilization: 41 }],
     });
