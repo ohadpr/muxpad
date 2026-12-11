@@ -7,11 +7,11 @@ import { apiCredential, initApiAuth, resetApiAuthForTest } from '../api-auth.js'
 import { __resetPaneKeys, initPaneKeys, paneKeyFor } from '../pane-key.js';
 import { openDb } from '../store/db.js';
 import { UserStore } from './UserStore.js';
-import { personName } from './authorship.js';
+import { authorTag, personName } from './authorship.js';
 import {
   MAX_TAILSCALE_LOGIN,
-  decodeTailscaleHeader,
   emailAllowed,
+  hasInvisibleOrControl,
   isLoopbackHost,
   tailscaleLogin,
   teamAuth,
@@ -65,7 +65,7 @@ const tailscale = (extra: Record<string, string> = {}) => {
 };
 
 describe('tailscale mode: who the tailnet says you are', () => {
-  it('creates the account on first sight, named by Tailscale, with no allowlist needed', async () => {
+  it('creates the account on first sight, keyed and named by the login, with no allowlist needed', async () => {
     tailscale();
     const { a, db } = app();
     const first = await me(a, viaServe());
@@ -73,14 +73,15 @@ describe('tailscale mode: who the tailnet says you are', () => {
     expect(first.body).toMatchObject({ mode: 'tailscale', kind: 'user', signOutUrl: null });
     expect(first.body.user).toMatchObject({
       email: 'ohadpr@gmail.com',
-      name: 'Ohad',
+      name: null,
       role: 'member',
     });
     const again = await me(a, viaServe());
     expect(again.body.user.id).toBe(first.body.user.id);
     expect(db.prepare('SELECT COUNT(*) AS n FROM users').get()).toEqual({ n: 1 });
-    // What ownership chips, people lists and authorship tags print.
-    expect(personName(first.body.user)).toBe('Ohad');
+    // What ownership chips, people lists and authorship tags print: the
+    // login's local part — never the IdP profile name (review #4).
+    expect(personName(first.body.user)).toBe('ohadpr');
   });
 
   it('MUXPAD_ADMINS promotes, through the same upsertSeen path as proxy mode', async () => {
@@ -91,25 +92,43 @@ describe('tailscale mode: who the tailnet says you are', () => {
     expect(body.admin).toBe(true);
   });
 
-  it('a login with no name falls back to the email, and a rename follows the tailnet', async () => {
+  /**
+   * Review (codex/antigravity) #4 — the R3 live #5 attack, via the IdP instead
+   * of the browser. serve stops a browser forging Tailscale-User-Name, but the
+   * value is the member's own profile name: Bob renames his Google profile
+   * "Ohad" or "boss@trayo.ai", and personName()/attribution prefer user.name.
+   */
+  it('a display name from the tailnet is never taken: Bob renamed "Ohad" is still bob', async () => {
     tailscale();
     const { a } = app();
-    const bare = await me(a, viaServe('ana@example.com', ''));
-    expect(bare.body.user.name).toBeNull();
-    expect(personName(bare.body.user)).toBe('ana');
-    const named = await me(a, viaServe('ana@example.com', 'Ana B'));
-    expect(named.body.user.name).toBe('Ana B');
+    for (const spoof of ['Ohad', 'boss@trayo.ai', 'ohadpr@gmail.com']) {
+      const { body } = await me(a, viaServe('bob@example.com', spoof));
+      expect(body.user.name).toBeNull();
+      expect(personName(body.user)).toBe('bob');
+      expect(authorTag(personName(body.user))).toBe('[from bob]');
+    }
   });
 
-  it('decodes the RFC 2047 form Tailscale uses for a non-ASCII name', async () => {
+  it('a name an earlier build stored from the header is forgotten on the next request', async () => {
+    tailscale();
+    const { a, db } = app();
+    const users = new UserStore(db);
+    users.upsertSeen('bob@example.com', { name: 'Ohad' });
+    const { body } = await me(a, viaServe('bob@example.com', 'Ohad'));
+    expect(body.user.name).toBeNull();
+    expect(users.byEmail('bob@example.com')?.name).toBeNull();
+  });
+
+  it('decodes the RFC 2047 form Tailscale uses for a non-ASCII login', async () => {
     tailscale();
     const { a } = app();
-    const { body } = await me(a, viaServe('jose@example.com', '=?utf-8?q?Jos=C3=A9_P=C3=A9rez?='));
-    expect(body.user.name).toBe('José Pérez');
-    expect(decodeTailscaleHeader('=?utf-8?q?=C3=A9?= =?utf-8?q?=C3=A9?=')).toBe('éé');
-    expect(decodeTailscaleHeader('=?UTF-8?B?w6k=?=')).toBe('é');
-    expect(decodeTailscaleHeader('plain Ohad')).toBe('plain Ohad');
-    expect(decodeTailscaleHeader('a\u0000b\nc')).toBe('abc');
+    const { body } = await me(a, viaServe('=?utf-8?q?jos=C3=A9@example.com?=', 'X'));
+    expect(body.user.email).toBe('josé@example.com');
+    expect(tailscaleLogin('=?utf-8?q?a=C3=A9?= =?utf-8?q?=C3=A9@x.io?=')).toEqual({
+      ok: true,
+      login: 'aéé@x.io',
+    });
+    expect(tailscaleLogin('=?UTF-8?B?w6lAeC5pbw==?=')).toEqual({ ok: true, login: 'é@x.io' });
   });
 
   it('with no tailscale identity the API refuses, and says why', async () => {
@@ -362,13 +381,58 @@ describe('the login is an account key: lossless, or refused', () => {
     const { a, db } = app();
     const r = await get(a, '/api/workspaces', viaServe('bo\u0007ss@example.com', 'X'));
     expect(r.status).toBe(401);
-    expect(r.body.error.message).toMatch(/control characters/);
+    expect(r.body.error.message).toMatch(/control, invisible or space characters/);
     expect(db.prepare('SELECT COUNT(*) AS n FROM users').get()).toEqual({ n: 0 });
     expect(tailscaleLogin('=?utf-8?q?bo=07ss@example.com?=')).toMatchObject({ ok: false });
   });
+});
 
-  it('the display name keeps its 120-character cap (it is only shown)', () => {
-    expect(decodeTailscaleHeader('n'.repeat(300))).toHaveLength(120);
+/**
+ * Review (codex/antigravity) #5: the old filter stopped only ASCII C0 and DEL.
+ * C1 controls (incl. CSI), zero-width and BiDi format characters, NBSP and the
+ * line/paragraph separators all survived it into an identity that is rendered
+ * in chips, [from …] tags and Slack attribution. Each is now refused — in the
+ * tailscale login AND in any mode's email (emailAllowed).
+ */
+describe('an identity may not contain invisible, reordering or control characters', () => {
+  const BAD: Array<[string, string]> = [
+    ['U+202E RLO', '\u202e'],
+    ['U+200F RLM', '\u200f'],
+    ['U+2066 LRI', '\u2066'],
+    ['U+200B ZWSP', '\u200b'],
+    ['U+00AD soft hyphen', '\u00ad'],
+    ['U+00A0 NBSP', '\u00a0'],
+    ['U+0085 NEL (C1)', '\u0085'],
+    ['U+009B CSI (C1)', '\u009b'],
+    ['U+2028 line sep', '\u2028'],
+    ['U+2029 paragraph sep', '\u2029'],
+    ['U+FEFF BOM', '\ufeff'],
+  ];
+
+  for (const [label, ch] of BAD)
+    it(`tailscale login with ${label} is refused, and no account is made`, async () => {
+      tailscale();
+      const { a, db } = app();
+      // As Tailscale would send it: non-ASCII arrives RFC 2047 Q-encoded.
+      const q = [...Buffer.from(ch, 'utf8')]
+        .map((b) => `=${b.toString(16).toUpperCase().padStart(2, '0')}`)
+        .join('');
+      const r = await get(a, '/api/workspaces', viaServe(`=?utf-8?q?bo${q}b@example.com?=`, 'X'));
+      expect(r.status).toBe(401);
+      expect(db.prepare('SELECT COUNT(*) AS n FROM users').get()).toEqual({ n: 0 });
+    });
+
+  it('the same characters cannot name a person in proxy mode either', () => {
+    const cfg = teamAuthConfig({
+      MUXPAD_AUTH_MODE: 'proxy',
+      MUXPAD_AUTH_ALLOWED_DOMAIN: 'trayo.ai',
+    });
+    expect(emailAllowed('ana@trayo.ai', cfg)).toBe(true);
+    for (const [, ch] of BAD) expect(emailAllowed(`an${ch}a@trayo.ai`, cfg)).toBe(false);
+  });
+
+  it('ordinary non-ASCII letters are still fine', () => {
+    expect(hasInvisibleOrControl('josé.müller@example.com')).toBe(false);
   });
 });
 

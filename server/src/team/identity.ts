@@ -45,8 +45,12 @@ import { serviceSecret } from './service-secrets.js';
  * TAILSCALE MODE (`MUXPAD_AUTH_MODE=tailscale`) — see docs/team/TAILSCALE-AUTH.md.
  * For a tailnet-only deployment published with `tailscale serve`: being on
  * the tailnet IS the authorisation, and the person is whoever Tailscale says
- * they are (`tailscale-user-login`, `tailscale-user-name`). What makes those
- * headers worth anything:
+ * they are: `tailscale-user-login`, which serve derives from WhoIs on the
+ * connection. `tailscale-user-name` is NOT taken (review: codex/antigravity
+ * #4) — it is whatever the member typed into their IdP profile, so "Ohad" or
+ * "boss@trayo.ai" is one profile edit away; the R3 live #5 rule holds in
+ * every mode: a person is their login. What makes the login header worth
+ * anything:
  *   · `tailscale serve` DELETES any incoming `Tailscale-User-*` before setting
  *     its own (ipn/ipnlocal/serve.go addTailscaleIdentityHeaders; verified
  *     live — a forged login sent through serve arrived as the real one);
@@ -181,6 +185,9 @@ export function isConfiguredAdmin(email: string, cfg: TeamAuthConfig = teamAuthC
 export function emailAllowed(email: string, cfg: TeamAuthConfig): boolean {
   const e = email.toLowerCase();
   if (!/^[^@\s]+@[^@\s]+$/.test(e)) return false;
+  // An identity is shown in chips, `[from …]` tags and attribution: nothing
+  // invisible or reordering may be part of one (any mode).
+  if (hasInvisibleOrControl(e)) return false;
   if (cfg.mode === 'tailscale' && !cfg.allowedDomains.length && !cfg.allowedEmails.length)
     return true;
   if (cfg.allowedEmails.includes(e)) return true;
@@ -230,13 +237,16 @@ function decodeRfc2047(raw: string | null | undefined): string {
   return out;
 }
 
-const isControl = (ch: string) => ch < ' ' || ch === '\u007f';
-
-/** A DISPLAY name: decoded, control characters dropped, capped — it is only
- *  shown in chips and tags, never compared. */
-export function decodeTailscaleHeader(raw: string | null | undefined): string {
-  const printable = [...decodeRfc2047(raw)].filter((ch) => !isControl(ch)).join('');
-  return printable.trim().slice(0, 120);
+/**
+ * Characters that must never be part of an identity: controls (Cc — C0, DEL
+ * and C1 including CSI), format characters (Cf — zero-width, BiDi overrides
+ * such as U+202E RLO and U+2066 LRI, U+200F RLM, soft hyphen), and every
+ * separator (Zs incl. U+00A0 NBSP, Zl U+2028, Zp U+2029). Review #5: the
+ * old filter stopped only ASCII C0 and DEL.
+ */
+const INVISIBLE_OR_CONTROL = /[\p{Cc}\p{Cf}\p{Zs}\p{Zl}\p{Zp}]/u;
+export function hasInvisibleOrControl(s: string): boolean {
+  return INVISIBLE_OR_CONTROL.test(s);
 }
 
 /** Longest login accepted: an email address's RFC 5321 limit. */
@@ -245,7 +255,8 @@ export const MAX_TAILSCALE_LOGIN = 254;
 /**
  * The LOGIN, which is the account key: decoded, lowercased, and otherwise
  * exactly as sent. Never shortened or cleaned — a login that would need it
- * (too long, a control character) is REFUSED (`ok: false`), because
+ * (too long; a control, invisible, BiDi or space character) is REFUSED
+ * (`ok: false`), because
  * truncation made two logins sharing their first 120 characters one account,
  * and one of them possibly an admin. Empty means "no login header".
  */
@@ -256,7 +267,8 @@ export function tailscaleLogin(
   if (!login) return null;
   if (login.length > MAX_TAILSCALE_LOGIN)
     return { ok: false, why: `longer than ${MAX_TAILSCALE_LOGIN} characters` };
-  if ([...login].some(isControl)) return { ok: false, why: 'contains control characters' };
+  if (hasInvisibleOrControl(login))
+    return { ok: false, why: 'contains control, invisible or space characters' };
   return { ok: true, login };
 }
 
@@ -267,10 +279,10 @@ export function isFunnelRequest(get: HeaderGet, cfg: TeamAuthConfig = teamAuthCo
 }
 
 /** Who tailscale serve says this is, or null. Read ONLY in tailscale mode. */
-function tailscaleIdentity(get: HeaderGet): { login: string; name: string } | null {
+function tailscaleIdentity(get: HeaderGet): { login: string } | null {
   const login = tailscaleLogin(get('tailscale-user-login'));
   if (!login?.ok) return null;
-  return { login: login.login, name: decodeTailscaleHeader(get('tailscale-user-name')) };
+  return { login: login.login };
 }
 
 /** Only an explicit header counts for `system` — never the legacy browser
@@ -351,14 +363,17 @@ export function resolvePrincipal(get: HeaderGet, deps: ResolveDeps): Principal |
     const who = tailscaleIdentity(get);
     if (who) {
       if (!emailAllowed(who.login, cfg)) return null;
-      // Unlike proxy mode (review R3, live #5), the name IS taken here: serve
-      // deletes any incoming Tailscale-User-Name and sets the one the tailnet
-      // holds for this login, so a browser cannot choose it. An empty one
-      // (no name on the account) keeps whatever was stored.
-      const user = users.upsertSeen(who.login, {
-        name: who.name || null,
-        admin: cfg.admins.includes(who.login),
-      });
+      // NO display name from `tailscale-user-name` — the same decision as
+      // proxy mode (review R3, live #5), reached again for this mode by review
+      // #4. serve stops a BROWSER forging the header, but the value is the
+      // member's own IdP profile name: Bob renames his Google profile "Ohad"
+      // (or "boss@trayo.ai") and every [from …] tag and Slack attribution,
+      // which prefer user.name, would carry it. The login is the part
+      // Tailscale vouches for (WhoIs on the connection), so a person is their
+      // login, shown as its local part. A name an earlier build stored from
+      // this header is forgotten.
+      let user = users.upsertSeen(who.login, { admin: cfg.admins.includes(who.login) });
+      if (user.name !== null) user = users.forgetName(user.id) ?? user;
       if (isDisabled(user)) return null;
       return { kind: 'user', user };
     }

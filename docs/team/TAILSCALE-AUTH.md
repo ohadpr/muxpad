@@ -27,7 +27,8 @@ tailscale serve --bg --https=7821 http://127.0.0.1:7821
 ```
 
 Then open `https://<machine>.<tailnet>.ts.net:7821/`. You land in muxpad with
-no sign-in step.
+no sign-in step, shown as your login's local part (`ohadpr`, not "Ohad"; see
+below for why).
 
 ## Who you are
 
@@ -43,21 +44,42 @@ tailscale-headers-info:     https://tailscale.com/s/serve-headers
 
 `tailscale-user-login` is the account. It goes through the same
 `UserStore.upsertSeen` path as proxy mode's email, so the account is created
-the first time it is seen and `MUXPAD_ADMINS` promotes it. `tailscale-user-name`
-is the display name on ownership chips, people lists and `[from …]` tags.
-Nothing after identity knows which mode produced the person. A non-ASCII value
-arrives RFC 2047-encoded (`=?utf-8?q?Jos=C3=A9?=`) and is decoded.
+the first time it is seen and `MUXPAD_ADMINS` promotes it. Nothing after
+identity knows which mode produced the person. A non-ASCII login arrives
+RFC 2047-encoded (`=?utf-8?q?jos=C3=A9@…?=`) and is decoded.
 
 The login is an account key, so it is never altered. It is decoded and
-lowercased, and that is all. A login longer than 254 characters, or one that
-contains a control character, is refused. It is never shortened or cleaned:
-a shortened login could merge two people into one account, or make the wrong
-one admin. `MUXPAD_ADMINS` and the allowlists are compared against the full
-login. Only the display name is cleaned and capped at 120 characters, because
-it is only ever shown.
+lowercased, and that is all. Some logins are refused: any longer than 254
+characters, and any that contain a control character (Cc: C0, DEL, C1
+including CSI), a format character (Cf: zero-width characters, BiDi
+overrides such as U+202E, soft hyphen, BOM), or any separator (NBSP, U+2028,
+U+2029). They are never shortened or cleaned. A shortened login could merge
+two people into one account or make the wrong one admin, and an invisible
+character would make one person look like another wherever the login is
+shown. `MUXPAD_ADMINS` and the allowlists are compared against the full
+login. The same character rule applies to proxy mode's email
+(`emailAllowed`).
 
-Proxy mode still takes no name from a header (review R3, live #5). Here the
-name is taken, because serve replaces whatever the browser sent (see below).
+### `tailscale-user-name` is NOT used: a decision
+
+**The display name is ignored. A person is their login, shown as its local
+part, exactly as in proxy mode.** Proxy mode stopped taking a name from a
+header after review R3 (live #5), when Bob signed Slack posts and PRs as
+"boss@trayo.ai". A first version of this mode took
+`tailscale-user-name`, reasoning that serve overwrites whatever the browser
+sends. That only stops a forged *request header*. It does not stop **the
+member editing their own IdP profile**: on a Google, GitHub or OIDC tailnet,
+Bob can rename himself "Ohad", or "ohadpr@gmail.com", and serve forwards
+that unchanged. `personName()` (`[from …]` tags) and connector attribution
+both prefer `user.name`, so Bob's messages would reach agents as
+`[from Ohad]`. That is the attack already closed once (adversarial review
+#4). The login is the part Tailscale actually vouches for: it comes from
+WhoIs on the connection, and the member cannot set it. A name stored by an
+earlier build of this mode is forgotten on the person's next request.
+
+If a friendlier name is wanted later, it has to come from somewhere the
+member cannot write: an admin setting it, or a mapping in config. Never
+from a header.
 
 Some requests carry no identity, and they are refused:
 
@@ -105,9 +127,19 @@ not assumed.
    and processes on this machine.
 
 3. **Each mode reads only its own headers.** Proxy mode never reads
-   `tailscale-user-*`. Tailscale mode never reads `x-forwarded-email` or
+   `tailscale-user-*`. Tailscale mode reads only `tailscale-user-login` and
+   the funnel marker. Tailscale mode never reads `x-forwarded-email` or
    `x-muxpad-proxy-secret`. Single-user mode reads neither. Tests cover all
    three (`identity-tailscale.test.ts`).
+
+4. **The dev server is not a way around this.** `web/vite.config.ts` proxies
+   `/api` and `/ws` to the server, and accepts `.ts.net` hosts. Started with
+   `--host`, it would be a second hop that carries a forged
+   `tailscale-user-login` from any tailnet peer onto loopback, while the
+   loopback check still passes. The dev proxy therefore removes every
+   tailscale identity header on HTTP and on the WebSocket upgrade
+   (`web/src/vite-proxy-identity.test.ts`, run against the real config). As a
+   result, team mode cannot sign anyone in through vite. That is intended.
 
 ### Why not the LocalAPI `whois`?
 

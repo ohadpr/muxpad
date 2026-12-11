@@ -30,9 +30,45 @@ const muxpadVersion: string = (() => {
 // Defaults match the original hardcoded values.
 const webPort = Number(process.env.MUXPAD_WEB_PORT ?? 5173);
 const serverPort = Number(process.env.MUXPAD_PORT ?? 7777);
-const apiProxy = {
-  '/api': `http://127.0.0.1:${serverPort}`,
-  '/ws': { target: `ws://127.0.0.1:${serverPort}`, ws: true },
+/**
+ * The dev proxy is a SECOND hop in front of the server, and a team server in
+ * MUXPAD_AUTH_MODE=tailscale believes `tailscale-user-*` because only
+ * `tailscale serve` can reach its loopback port. Vite with `--host` (and
+ * `allowedHosts: ['.ts.net']` below) would carry a forged login from any
+ * tailnet peer straight through. serve strips these before setting its own;
+ * so does this hop. (A request served by `tailscale serve` → vite would lose
+ * its identity here — the dev server is not a way to run team mode.)
+ */
+const TAILSCALE_IDENTITY_HEADERS = [
+  'tailscale-user-login',
+  'tailscale-user-name',
+  'tailscale-user-profile-pic',
+  'tailscale-headers-info',
+  'tailscale-app-capabilities',
+];
+type ProxyLike = {
+  on(
+    ev: 'proxyReq' | 'proxyReqWs',
+    fn: (req: { removeHeader(name: string): void }) => void,
+  ): unknown;
+};
+const stripTailscaleIdentity = (proxy: ProxyLike) => {
+  const strip = (req: { removeHeader(name: string): void }) => {
+    for (const h of TAILSCALE_IDENTITY_HEADERS) req.removeHeader(h);
+  };
+  proxy.on('proxyReq', strip);
+  proxy.on('proxyReqWs', strip);
+};
+export const apiProxy = {
+  '/api': {
+    target: `http://127.0.0.1:${serverPort}`,
+    configure: (proxy: ProxyLike) => stripTailscaleIdentity(proxy),
+  },
+  '/ws': {
+    target: `ws://127.0.0.1:${serverPort}`,
+    ws: true,
+    configure: (proxy: ProxyLike) => stripTailscaleIdentity(proxy),
+  },
 };
 
 /**
