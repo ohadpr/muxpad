@@ -53,7 +53,7 @@ const get = async (a: Hono, path: string, headers: Record<string, string> = {}) 
 };
 const me = (a: Hono, headers: Record<string, string> = {}) => get(a, '/api/me', headers);
 /** Exactly what serve sent on this machine, measured 2026-12-10. */
-const viaServe = (login = 'ohadpr@gmail.com', name = 'Ohad') => ({
+const viaServe = (login = 'owner@example.com', name = 'Olivia') => ({
   'tailscale-user-login': login,
   'tailscale-user-name': name,
   'tailscale-user-profile-pic': 'https://lh3.googleusercontent.com/a/x',
@@ -72,7 +72,7 @@ describe('tailscale mode: who the tailnet says you are', () => {
     expect(first.status).toBe(200);
     expect(first.body).toMatchObject({ mode: 'tailscale', kind: 'user', signOutUrl: null });
     expect(first.body.user).toMatchObject({
-      email: 'ohadpr@gmail.com',
+      email: 'owner@example.com',
       name: null,
       role: 'member',
     });
@@ -81,11 +81,11 @@ describe('tailscale mode: who the tailnet says you are', () => {
     expect(db.prepare('SELECT COUNT(*) AS n FROM users').get()).toEqual({ n: 1 });
     // What ownership chips, people lists and authorship tags print: the
     // login's local part — never the IdP profile name (review #4).
-    expect(personName(first.body.user)).toBe('ohadpr');
+    expect(personName(first.body.user)).toBe('owner');
   });
 
   it('MUXPAD_ADMINS promotes, through the same upsertSeen path as proxy mode', async () => {
-    tailscale({ MUXPAD_ADMINS: 'ohadpr@gmail.com' });
+    tailscale({ MUXPAD_ADMINS: 'owner@example.com' });
     const { a } = app();
     const { body } = await me(a, viaServe());
     expect(body.user.role).toBe('admin');
@@ -96,12 +96,12 @@ describe('tailscale mode: who the tailnet says you are', () => {
    * Review (codex/antigravity) #4 — the R3 live #5 attack, via the IdP instead
    * of the browser. serve stops a browser forging Tailscale-User-Name, but the
    * value is the member's own profile name: Bob renames his Google profile
-   * "Ohad" or "boss@trayo.ai", and personName()/attribution prefer user.name.
+   * "Olivia" or "boss@trayo.ai", and personName()/attribution prefer user.name.
    */
-  it('a display name from the tailnet is never taken: Bob renamed "Ohad" is still bob', async () => {
+  it('a display name from the tailnet is never taken: Bob renamed "Olivia" is still bob', async () => {
     tailscale();
     const { a } = app();
-    for (const spoof of ['Ohad', 'boss@trayo.ai', 'ohadpr@gmail.com']) {
+    for (const spoof of ['Olivia', 'boss@trayo.ai', 'owner@example.com']) {
       const { body } = await me(a, viaServe('bob@example.com', spoof));
       expect(body.user.name).toBeNull();
       expect(personName(body.user)).toBe('bob');
@@ -113,8 +113,8 @@ describe('tailscale mode: who the tailnet says you are', () => {
     tailscale();
     const { a, db } = app();
     const users = new UserStore(db);
-    users.upsertSeen('bob@example.com', { name: 'Ohad' });
-    const { body } = await me(a, viaServe('bob@example.com', 'Ohad'));
+    users.upsertSeen('bob@example.com', { name: 'Olivia' });
+    const { body } = await me(a, viaServe('bob@example.com', 'Olivia'));
     expect(body.user.name).toBeNull();
     expect(users.byEmail('bob@example.com')?.name).toBeNull();
   });
@@ -222,7 +222,7 @@ describe('each mode reads only its own identity headers', () => {
     // Even WITH the proxy's proof, the person is the proxy's email and the
     // tailscale name is not taken (review R3 live #5 still holds there).
     const both = await me(a, {
-      ...viaServe('ohadpr@gmail.com', 'Mallory'),
+      ...viaServe('owner@example.com', 'Mallory'),
       'x-forwarded-email': 'ana@gmail.com',
       'x-muxpad-proxy-secret': TEST_PROXY_SECRET,
     });
@@ -267,8 +267,8 @@ describe('tailscale mode: boot', () => {
       'LOCALHOST',
       '0.0.0.0',
       '',
-      '100.118.83.18',
-      'dt-mac-mini.west-hydra.ts.net',
+      '100.64.0.1',
+      'this-machine.example-tailnet.ts.net',
     ])
       expect(
         teamAuthStartupError({ MUXPAD_AUTH_MODE: 'tailscale', MUXPAD_HOST: host }),

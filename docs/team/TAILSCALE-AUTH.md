@@ -27,7 +27,7 @@ tailscale serve --bg --https=7821 http://127.0.0.1:7821
 ```
 
 Then open `https://<machine>.<tailnet>.ts.net:7821/`. You land in muxpad with
-no sign-in step, shown as your login's local part (`ohadpr`, not "Ohad"; see
+no sign-in step, shown as your login's local part (`owner`, not "Olivia"; see
 below for why).
 
 ## Who you are
@@ -36,8 +36,8 @@ Every request that `tailscale serve` forwards carries these headers (measured
 on 2026-12-10, Tailscale 1.104.1):
 
 ```
-tailscale-user-login:       ohadpr@gmail.com
-tailscale-user-name:        Ohad
+tailscale-user-login:       owner@example.com
+tailscale-user-name:        Olivia
 tailscale-user-profile-pic: https://lh3.googleusercontent.com/...
 tailscale-headers-info:     https://tailscale.com/s/serve-headers
 ```
@@ -69,10 +69,10 @@ header after review R3 (live #5), when Bob signed Slack posts and PRs as
 `tailscale-user-name`, reasoning that serve overwrites whatever the browser
 sends. That only stops a forged *request header*. It does not stop **the
 member editing their own IdP profile**: on a Google, GitHub or OIDC tailnet,
-Bob can rename himself "Ohad", or "ohadpr@gmail.com", and serve forwards
+Bob can rename himself "Olivia", or "owner@example.com", and serve forwards
 that unchanged. `personName()` (`[from …]` tags) and connector attribution
 both prefer `user.name`, so Bob's messages would reach agents as
-`[from Ohad]`. That is the attack already closed once (adversarial review
+`[from Olivia]`. That is the attack already closed once (adversarial review
 #4). The login is the part Tailscale actually vouches for: it comes from
 WhoIs on the connection, and the member cannot set it. A name stored by an
 earlier build of this mode is forgotten on the person's next request.
@@ -110,7 +110,7 @@ not assumed.
    `WhoIs` on the real tailnet source address. **Verified live:** a request sent
    through serve with `Tailscale-User-Login: evil@example.com`,
    `Tailscale-User-Name: Evil` and `Tailscale-Funnel-Request: ?1` reached the
-   backend as `ohadpr@gmail.com` / `Ohad`, with no funnel marker. A forged
+   backend as `owner@example.com` / `Olivia`, with no funnel marker. A forged
    `X-Forwarded-For` was also overwritten with the real tailnet address.
 
 2. **The server only listens on loopback, and it enforces that.** If
@@ -157,7 +157,7 @@ Yes, in two ways. Neither is better than trusting the login header:
 
 - **HTTP serve** (what we use) sets `X-Forwarded-For` to the real tailnet
   source. It overwrites a forged value: we sent `1.2.3.4` and it arrived as
-  `100.118.83.18`. But serve already sets `tailscale-user-login` from that
+  `100.64.0.1`. But serve already sets `tailscale-user-login` from that
   same address. On the serve path the two are equally good. On a direct
   loopback connection both are forgeable.
 - **TCP serve** (`--tcp` / `--tls-terminated-tcp`) can send a PROXY-protocol
@@ -197,7 +197,7 @@ just make its request through serve.
   account").
 - **A process on the box that goes through serve becomes the box's own
   tailnet user.** Measured: `curl https://<this-mac>.ts.net:…` from this Mac
-  arrived as `ohadpr@gmail.com`. On a dedicated server, tag the node
+  arrived as `owner@example.com`. On a dedicated server, tag the node
   (`tailscale up --advertise-tags=tag:server`). Tailscale then sends no user
   headers for traffic from it, so this path names nobody.
 - **Two ways this is wider than proxy mode on a Linux box with more than one
