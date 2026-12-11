@@ -42,6 +42,11 @@ would do on a laptop. That login is the shared account's, which is the whole
 point of §"What a shared account means" below: `claude` there bills the shared
 plan, and anyone with a terminal on that VM is inside that session.
 
+**Tailnet-only deployment? Skip steps 2 and 3.** `MUXPAD_AUTH_MODE=tailscale`
+takes the person from `tailscale serve`'s identity headers. You need no Google
+client and no oauth2-proxy. See `TAILSCALE-AUTH.md`, including what that mode
+does not protect against on a multi-account Linux box.
+
 ---
 
 ## 1. Tailscale

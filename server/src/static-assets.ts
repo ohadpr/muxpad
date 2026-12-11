@@ -361,7 +361,7 @@ export function mountStaticWeb(app: Hono, webRoot: string): void {
 function setBrowserCredential(c: Context): void {
   // Team sign-in: a browser is a PERSON (the proxy names them). Handing it the
   // install secret would let every browser act as the install itself.
-  if (teamAuthConfig().mode === 'proxy') return;
+  if (teamAuthConfig().mode !== 'off') return;
   const key = apiCredential();
   if (!key) return;
   // Remember that a browser holds it: switching this install to team sign-in

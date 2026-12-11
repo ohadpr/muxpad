@@ -534,7 +534,7 @@ export async function createWorkspaceAndGo(
  */
 export function IdentityFoot() {
   const me = useTeamMe();
-  if (!me || me.mode !== 'proxy' || !me.user) return null;
+  if (!me || me.mode === 'off' || !me.user) return null;
   return <IdentityMenu me={me} />;
 }
 

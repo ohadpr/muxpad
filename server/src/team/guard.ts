@@ -339,7 +339,7 @@ export function teamGuard(deps: { db: Database.Database }): MiddlewareHandler {
     // So: in single-user mode there is no team to scope to, every caller is
     // the owner, and what protects the install is api-auth. Nothing below
     // this line has anything to say.
-    if (teamAuthConfig().mode !== 'proxy') return next();
+    if (teamAuthConfig().mode === 'off') return next();
     const p = principalOf(c);
     if (!p || p.kind === 'system') return next();
     const path = new URL(c.req.url).pathname;

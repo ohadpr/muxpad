@@ -62,6 +62,18 @@ systemd system units and the permissions in place. The live harness
 (`test/live-team/`) would gain the reviewer's terminal checks (TM1–TM5) and
 must run on that VM.
 
+## Tailscale sign-in needs one more piece (0.5–1 day)
+
+`MUXPAD_AUTH_MODE=tailscale` (TAILSCALE-AUTH.md) trusts `tailscale-user-*`
+headers on loopback. The split stops agents reading the proxy secret, but
+`muxpad-agents` could still connect to `127.0.0.1:<port>` and send a login
+header, so the split alone does not protect this mode. The missing piece: the
+server listens on a unix socket as well (`muxpad:muxpad`, 0660 or so,
+reachable by tailscaled as root), `tailscale serve` points at
+`unix:<path>`, and identity headers are honoured only on connections that
+came in through that socket. Panes keep using TCP with their pane key. The
+WebSocket upgrade path needs the same marker.
+
 ## What stays exposed even after the split
 
 All agents share one UID, so one person's terminal can read another's agent

@@ -306,11 +306,11 @@ export function createApp(deps: AppDeps): Hono {
   // which wrote no marker) may have handed to a browser is replaced on the
   // first team-mode boot, and again after any stint that issued it to one.
   // Scripts re-read the file each call; runners re-read it on every dial.
-  if (teamAuthConfig().mode === 'proxy' && rotateForTeamMode(resolved.dataDir))
+  if (teamAuthConfig().mode !== 'off' && rotateForTeamMode(resolved.dataDir))
     console.warn('[team] install key rotated: it was not minted by a team-mode boot');
   // TEAM SIGN-IN (team-muxpad M3). Resolves the caller — a person via the
   // auth proxy, a pane via its key, or the install — for every route below,
-  // and in `MUXPAD_AUTH_MODE=proxy` refuses anyone it cannot name. It
+  // and in a team mode (proxy or tailscale) refuses anyone it cannot name. It
   // supersedes the shared-secret gate below, which would refuse browsers
   // (team mode never hands them the install cookie). See team/identity.ts.
   app.use('*', teamAuth({ db: resolved.db }));
@@ -329,7 +329,7 @@ export function createApp(deps: AppDeps): Hono {
   // and a browser there never holds the install cookie — gating it here would
   // refuse every person who signed in properly). That condition is unchanged;
   // only the position is.
-  if (authMode() !== 'off' && teamAuthConfig().mode !== 'proxy')
+  if (authMode() !== 'off' && teamAuthConfig().mode === 'off')
     app.use(
       '*',
       apiAuth({

@@ -41,9 +41,27 @@ import { serviceSecret } from './service-secrets.js';
  *     request), instead of silently meaning "off".
  *   · a request that names a pane must prove it: a missing or wrong pane key
  *     is refused in proxy mode, never upgraded to the install.
+ *
+ * TAILSCALE MODE (`MUXPAD_AUTH_MODE=tailscale`) — see docs/team/TAILSCALE-AUTH.md.
+ * For a tailnet-only deployment published with `tailscale serve`: being on
+ * the tailnet IS the authorisation, and the person is whoever Tailscale says
+ * they are (`tailscale-user-login`, `tailscale-user-name`). What makes those
+ * headers worth anything:
+ *   · `tailscale serve` DELETES any incoming `Tailscale-User-*` before setting
+ *     its own (ipn/ipnlocal/serve.go addTailscaleIdentityHeaders; verified
+ *     live — a forged login sent through serve arrived as the real one);
+ *   · this server refuses to boot in this mode on anything but loopback, so
+ *     the only paths to it are `serve` and a process on this machine;
+ *   · a Funnel request (`tailscale-funnel-request`) is nobody, ever.
+ * The residual is the one already documented above: a process on this box
+ * can talk to loopback and claim anyone. Wider than proxy mode in one place —
+ * on a multi-account box ANY local account can, and the UID split alone does
+ * not close it (it needs a serve-only unix socket; UID-SPLIT-PLAN.md). Each mode reads
+ * ONLY its own identity headers: proxy mode never looks at `tailscale-user-*`
+ * and tailscale mode never looks at `x-forwarded-email` or the proxy secret.
  */
 
-export type TeamAuthMode = 'off' | 'proxy';
+export type TeamAuthMode = 'off' | 'proxy' | 'tailscale';
 
 export type Principal =
   | { kind: 'user'; user: UserRow }
@@ -51,7 +69,9 @@ export type Principal =
   | { kind: 'system' };
 
 export interface TeamAuthConfig {
-  /** `proxy` also for an UNKNOWN value — see `invalidMode`. */
+  /** `proxy` also for an UNKNOWN value — see `invalidMode`. Anything but
+   *  `off` is a TEAM server; nothing downstream of identity should care which
+   *  mode named the person. */
   mode: TeamAuthMode;
   /** The unrecognised MUXPAD_AUTH_MODE, if any. Everything is refused. */
   invalidMode: string | null;
@@ -62,6 +82,8 @@ export interface TeamAuthConfig {
   proxySecret: string | null;
   /** auth=off only: act as this person instead of as `system`. */
   devUser: string | null;
+  /** MUXPAD_HOST, as the server will bind it (config.ts default included). */
+  host: string;
 }
 
 const list = (raw: string | undefined): string[] =>
@@ -75,8 +97,10 @@ export function teamAuthConfig(env: NodeJS.ProcessEnv = process.env): TeamAuthCo
   // Unset and `off` are the upstream default. Anything else that is not
   // `proxy` is a typo, and a typo must not be the thing that turns sign-in off:
   // it behaves as proxy mode with nobody admitted (and boot refuses it).
-  const invalidMode = raw === '' || raw === 'off' || raw === 'proxy' ? null : raw;
-  const mode: TeamAuthMode = raw === '' || raw === 'off' ? 'off' : 'proxy';
+  const known = raw === '' || raw === 'off' || raw === 'proxy' || raw === 'tailscale';
+  const invalidMode = known ? null : raw;
+  const mode: TeamAuthMode =
+    raw === '' || raw === 'off' ? 'off' : raw === 'tailscale' ? 'tailscale' : 'proxy';
   const emailHeaders = list(env.MUXPAD_AUTH_EMAIL_HEADER);
   return {
     mode,
@@ -89,7 +113,19 @@ export function teamAuthConfig(env: NodeJS.ProcessEnv = process.env): TeamAuthCo
     admins: list(env.MUXPAD_ADMINS),
     proxySecret: serviceSecret('MUXPAD_AUTH_PROXY_SECRET', env)?.trim() || null,
     devUser: env.MUXPAD_DEV_USER?.trim().toLowerCase() || null,
+    // Exactly config.ts's reading: an EMPTY MUXPAD_HOST is bound as given.
+    host: env.MUXPAD_HOST ?? '127.0.0.1',
   };
+}
+
+/** Is MUXPAD_HOST a loopback-only bind? (`localhost` resolves to loopback;
+ *  an empty or wildcard host is every interface.) */
+export function isLoopbackHost(host: string): boolean {
+  const h = host
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '');
+  return h === 'localhost' || h === '::1' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h);
 }
 
 /**
@@ -100,7 +136,16 @@ export function teamAuthConfig(env: NodeJS.ProcessEnv = process.env): TeamAuthCo
 export function teamAuthStartupError(env: NodeJS.ProcessEnv = process.env): string | null {
   const cfg = teamAuthConfig(env);
   if (cfg.invalidMode)
-    return `MUXPAD_AUTH_MODE=${cfg.invalidMode} is not a mode; use "proxy" (team sign-in) or "off" (single user).`;
+    return `MUXPAD_AUTH_MODE=${cfg.invalidMode} is not a mode; use "tailscale" (team, identity from tailscale serve), "proxy" (team sign-in proxy) or "off" (single user).`;
+  if (cfg.mode === 'tailscale') {
+    // The identity headers are only as good as the path that set them. On
+    // loopback, the paths are `tailscale serve` (which strips forgeries) and
+    // processes on this machine (the documented same-box residual). Bound to
+    // a tailnet or LAN address, ANY peer could send `tailscale-user-login`.
+    if (!isLoopbackHost(cfg.host))
+      return `MUXPAD_AUTH_MODE=tailscale needs the server bound to loopback (MUXPAD_HOST=127.0.0.1, got "${cfg.host}"): it trusts the tailscale-user-* headers, which only \`tailscale serve\` may set, and anything that can reach the port directly could forge them. Publish it with \`tailscale serve --https=<port> http://127.0.0.1:<port>\` instead (docs/team/TAILSCALE-AUTH.md).`;
+    return null;
+  }
   if (cfg.mode !== 'proxy') return null;
   if (!cfg.proxySecret)
     return 'MUXPAD_AUTH_MODE=proxy needs MUXPAD_AUTH_PROXY_SECRET, injected by the auth proxy on every request (docs/team/SETUP.md §3). Without it any local process could claim to be anyone.';
@@ -117,10 +162,14 @@ export function isConfiguredAdmin(email: string, cfg: TeamAuthConfig = teamAuthC
   return cfg.admins.includes(email.toLowerCase());
 }
 
-/** Is this email allowed in at all? Fails CLOSED when nothing is configured. */
+/** Is this email allowed in at all? Fails CLOSED when nothing is configured
+ *  — except in tailscale mode, where the tailnet invitation IS the allowlist
+ *  and the domain/email lists, when someone sets them, are an extra filter. */
 export function emailAllowed(email: string, cfg: TeamAuthConfig): boolean {
   const e = email.toLowerCase();
   if (!/^[^@\s]+@[^@\s]+$/.test(e)) return false;
+  if (cfg.mode === 'tailscale' && !cfg.allowedDomains.length && !cfg.allowedEmails.length)
+    return true;
   if (cfg.allowedEmails.includes(e)) return true;
   const domain = e.slice(e.lastIndexOf('@') + 1);
   return cfg.allowedDomains.includes(domain);
@@ -133,6 +182,51 @@ function eq(a: string, b: string): boolean {
 }
 
 type HeaderGet = (name: string) => string | null | undefined;
+
+/**
+ * A `tailscale-user-*` value as a string. Tailscale RFC 2047 Q-encodes any
+ * non-ASCII value (`=?utf-8?q?Jos=C3=A9?=`, tailscale#11603) and leaves ASCII
+ * untouched, so "José" would otherwise be shown as its encoding. Adjacent
+ * encoded-words are joined without the whitespace between them (RFC 2047 §6.2).
+ * Control characters are dropped and the result capped: it is shown in chips.
+ */
+export function decodeTailscaleHeader(raw: string | null | undefined): string {
+  if (!raw) return '';
+  const word = /=\?([^?\s]+)\?([qQbB])\?([^?\s]*)\?=/g;
+  const joined = raw.replace(/(\?=)\s+(?==\?)/g, '$1');
+  const out = joined.replace(word, (whole, charset: string, enc: string, text: string) => {
+    if (!/^utf-?8$/i.test(charset)) return whole;
+    try {
+      const bytes =
+        enc.toLowerCase() === 'b'
+          ? Buffer.from(text, 'base64')
+          : Buffer.from(
+              text
+                .replace(/_/g, ' ')
+                .replace(/=([0-9A-Fa-f]{2})/g, (_m, h: string) =>
+                  String.fromCharCode(Number.parseInt(h, 16)),
+                ),
+              'latin1',
+            );
+      return bytes.toString('utf8');
+    } catch {
+      return whole;
+    }
+  });
+  const printable = [...out].filter((ch) => ch >= ' ' && ch !== '\u007f').join('');
+  return printable.trim().slice(0, 120);
+}
+
+/** Who tailscale serve says this is, or null. Read ONLY in tailscale mode. */
+function tailscaleIdentity(get: HeaderGet): { login: string; name: string } | null {
+  // Funnel traffic is the public internet. serve strips the user headers on
+  // it anyway; refusing on the marker means a future change there cannot
+  // quietly let a stranger in.
+  if (get('tailscale-funnel-request')) return null;
+  const login = decodeTailscaleHeader(get('tailscale-user-login')).toLowerCase();
+  if (!login) return null;
+  return { login, name: decodeTailscaleHeader(get('tailscale-user-name')) };
+}
 
 /** Only an explicit header counts for `system` — never the legacy browser
  *  cookie, which would let every browser act as the install. */
@@ -168,7 +262,7 @@ export function currentPaneUser(db: Database.Database, paneId: string): UserRow 
 
 /**
  * Work out who this is. Returns null when nobody is (only possible in
- * `proxy` mode — `off` always answers, so upstream single-user behaviour is
+ * a team mode — `off` always answers, so upstream single-user behaviour is
  * the default and every test that never heard of users keeps passing).
  */
 export function resolvePrincipal(get: HeaderGet, deps: ResolveDeps): Principal | null {
@@ -205,21 +299,38 @@ export function resolvePrincipal(get: HeaderGet, deps: ResolveDeps): Principal |
     }
   }
 
+  if (cfg.mode === 'tailscale') {
+    const who = tailscaleIdentity(get);
+    if (who) {
+      if (!emailAllowed(who.login, cfg)) return null;
+      // Unlike proxy mode (review R3, live #5), the name IS taken here: serve
+      // deletes any incoming Tailscale-User-Name and sets the one the tailnet
+      // holds for this login, so a browser cannot choose it. An empty one
+      // (no name on the account) keeps whatever was stored.
+      const user = users.upsertSeen(who.login, {
+        name: who.name || null,
+        admin: cfg.admins.includes(who.login),
+      });
+      if (isDisabled(user)) return null;
+      return { kind: 'user', user };
+    }
+  }
+
   const paneId = get('x-muxpad-pane')?.trim();
   const paneKey = (get('x-muxpad-pane-key') ?? get('x-muxpad-pane-proof'))?.trim();
   if (paneId && paneKey && verifyPaneKey(paneId, paneKey)) {
     // In team mode a key speaks only for a pane that EXISTS: a deleted
     // chat's key (still a valid HMAC forever) is nobody (review R1).
-    if (cfg.mode === 'proxy' && !deps.db.prepare('SELECT 1 FROM panes WHERE id = ?').get(paneId))
+    if (cfg.mode !== 'off' && !deps.db.prepare('SELECT 1 FROM panes WHERE id = ?').get(paneId))
       return null;
     const owner = paneOwner(paneId);
     // Review R2 (D3): nor does a disabled person's agent speak for them.
-    if (cfg.mode === 'proxy' && isDisabled(owner)) return null;
+    if (cfg.mode !== 'off' && isDisabled(owner)) return null;
     return { kind: 'pane', paneId, user: owner };
   }
   // A caller that NAMES a pane and cannot prove it is refused in team mode —
   // never quietly promoted to the install because it also sent the key.
-  if (cfg.mode === 'proxy' && paneId) return null;
+  if (cfg.mode !== 'off' && paneId) return null;
 
   if (systemCredential(get)) return { kind: 'system' };
 
@@ -314,17 +425,94 @@ export function teamAuth(deps: { db: Database.Database }): MiddlewareHandler {
     if (p) return runAs(p, () => next());
     const path = new URL(c.req.url).pathname;
     if (isExempt(path)) return next();
-    return c.json(
-      {
-        error: {
-          code: 'unauthenticated',
-          message:
-            'sign in through the team proxy (Google, over Tailscale), or call from inside a muxpad pane',
-        },
-      },
-      401,
-    );
+    return c.json({ error: { code: 'unauthenticated', ...explainUnauthenticated(get) } }, 401);
   };
+}
+
+/**
+ * WHY NOBODY. The web app used to spin forever on a 401 it already had in
+ * hand (measured: /api/health 200, /api/workspaces 401, UI "loading" — four
+ * probes to diagnose). The refusal now says who the server thinks you are,
+ * what was missing, and what to do; the UI shows it as a page (SignedOut).
+ * It names only what the caller itself sent — nothing about anyone else.
+ */
+export interface UnauthenticatedReason {
+  message: string;
+  mode: TeamAuthMode | 'invalid';
+  /** Who the request claimed to be, if anyone (the caller's own header). */
+  claimed: string | null;
+  /** What to do about it, in one sentence. */
+  hint: string;
+}
+
+export function explainUnauthenticated(
+  get: HeaderGet,
+  cfg: TeamAuthConfig = teamAuthConfig(),
+): UnauthenticatedReason {
+  if (cfg.invalidMode)
+    return {
+      mode: 'invalid',
+      claimed: null,
+      message: `this server's MUXPAD_AUTH_MODE=${cfg.invalidMode} is not a mode, so it admits nobody`,
+      hint: 'the server admin must fix MUXPAD_AUTH_MODE and restart it',
+    };
+  if (get('x-muxpad-pane'))
+    return {
+      mode: cfg.mode,
+      claimed: null,
+      message:
+        'this request names a pane but its pane key is missing, wrong, or for a deleted chat',
+      hint: 'call from inside a live muxpad pane (the CLI sends the key itself)',
+    };
+  if (cfg.mode === 'tailscale') {
+    if (get('tailscale-funnel-request'))
+      return {
+        mode: cfg.mode,
+        claimed: null,
+        message:
+          'this request came through Tailscale Funnel (the public internet); nobody is admitted that way',
+        hint: 'open muxpad from a device on the tailnet instead',
+      };
+    const login = decodeTailscaleHeader(get('tailscale-user-login')).toLowerCase();
+    if (login)
+      return {
+        mode: cfg.mode,
+        claimed: login,
+        message: emailAllowed(login, cfg)
+          ? `Tailscale says you are ${login}, and that account is disabled here`
+          : `Tailscale says you are ${login}, which this server's MUXPAD_AUTH_ALLOWED_DOMAIN / MUXPAD_AUTH_ALLOWED_EMAILS do not admit`,
+        hint: 'ask an admin of this muxpad to let that account in',
+      };
+    return {
+      mode: cfg.mode,
+      claimed: null,
+      message:
+        'no Tailscale identity on this request: it reached muxpad without going through `tailscale serve` (e.g. http://127.0.0.1:<port> or the raw port), or from a tagged device, which Tailscale does not name',
+      hint: 'open muxpad at its tailnet https:// address (the one `tailscale serve` publishes), from a device signed in as a person',
+    };
+  }
+  if (cfg.mode === 'proxy') {
+    const email = cfg.emailHeaders.map((h) => get(h)?.trim()).find(Boolean) ?? null;
+    const proofOk =
+      !!cfg.proxySecret && eq(get('x-muxpad-proxy-secret')?.trim() ?? '', cfg.proxySecret);
+    if (email && proofOk)
+      return {
+        mode: cfg.mode,
+        claimed: email.toLowerCase(),
+        message: emailAllowed(email, cfg)
+          ? `signed in as ${email.toLowerCase()}, and that account is disabled here`
+          : `signed in as ${email.toLowerCase()}, which this server's allowed domains/emails do not admit`,
+        hint: 'ask an admin of this muxpad to let that account in',
+      };
+    return {
+      mode: cfg.mode,
+      claimed: null,
+      message:
+        'no signed-in person on this request: it did not come through the team sign-in proxy',
+      hint: 'open muxpad at the address its sign-in proxy serves (Google, over Tailscale), or call from inside a muxpad pane',
+    };
+  }
+  return { mode: cfg.mode, claimed: null, message: 'not signed in', hint: 'reload the page' };
 }
 
 /** Same resolution for a raw Node upgrade request (ws.ts). */

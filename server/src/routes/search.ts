@@ -143,7 +143,7 @@ export function searchRoutes(deps: {
     // in both modes, so the batch wraps the per-sid accessor the scan needs
     // rather than being replaced by it.
     const mayRead = sessionAccessFilter(deps.db, principalOf(c));
-    const scoped = teamAuthConfig().mode === 'proxy';
+    const scoped = teamAuthConfig().mode !== 'off';
     const hidePanes = scoped ? hiddenPaneIds(deps.db, principalOf(c)) : [];
     const metas = new Map<string, Record<string, unknown>>();
     /** One metadata read per distinct sid, batched where the caller lets us. */
@@ -314,7 +314,7 @@ export function archiveRoutes(deps: { db: Database.Database; archive: ArchiveDb 
     // Same shape as above: scope inside the scan (team), batch the history
     // lookup (both). `historyForIds` replaced one query per session.
     const mayRead = sessionAccessFilter(deps.db, principalOf(c));
-    const scoped = teamAuthConfig().mode === 'proxy';
+    const scoped = teamAuthConfig().mode !== 'off';
     const paneOf = (s: ArchiveSessionRow) =>
       s.pane_id ?? historyForIds(deps.db, [s.sid]).get(s.sid)?.pane_id ?? null;
     const listed = deps.archive.listSessions({

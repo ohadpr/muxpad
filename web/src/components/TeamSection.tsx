@@ -41,7 +41,7 @@ const usd = (n: number | null | undefined) => (n == null ? '—' : `$${n.toFixed
 
 export function useIsTeamAdmin(): boolean {
   const me = useMe();
-  return !!me && me.mode === 'proxy' && me.admin && me.kind === 'user';
+  return !!me && me.mode !== 'off' && me.admin && me.kind === 'user';
 }
 
 export function TeamSection() {

@@ -93,7 +93,7 @@ export function approvalsRoutes(deps: { db: Database.Database }): Hono {
     // Review R1 (C8): in team mode a request is filed BY AN AGENT in a chat
     // that has an owner — the person who will be asked. A request from a
     // person, the install, or an unowned legacy chat has nobody to ask.
-    if (teamAuthConfig().mode === 'proxy' && !tab?.owner_id) {
+    if (teamAuthConfig().mode !== 'off' && !tab?.owner_id) {
       recordAudit(db, { verb: 'approval.request', target: paneId, outcome: 'refused' });
       return c.json(
         {

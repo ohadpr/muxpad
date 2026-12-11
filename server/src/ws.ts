@@ -2291,7 +2291,7 @@ export function attachWsServer(deps: {
     const wsAuth = authMode();
     // Team sign-in supersedes the legacy shared-secret gate, exactly as the
     // HTTP stack does (server.ts): browsers never hold the install key there.
-    if (wsAuth !== 'off' && teamAuthConfig().mode !== 'proxy' && !isExempt(url.pathname)) {
+    if (wsAuth !== 'off' && teamAuthConfig().mode === 'off' && !isExempt(url.pathname)) {
       const rawKey = req.headers['x-muxpad-key'];
       const headerBag = {
         get: (name: string): string | null => {

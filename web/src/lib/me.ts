@@ -12,7 +12,7 @@ export interface TeamUser {
 }
 
 export interface Me {
-  mode: 'off' | 'proxy';
+  mode: 'off' | 'proxy' | 'tailscale';
   kind: 'user' | 'pane' | 'system' | null;
   user: TeamUser | null;
   admin: boolean;

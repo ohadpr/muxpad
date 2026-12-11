@@ -43,7 +43,7 @@ export function pushEndpointOwner(
  * can neither take it over nor delete it. Admins and solo mode: anything.
  */
 export function mayManagePushEndpoint(db: Database.Database, endpoint: string): boolean {
-  if (teamAuthConfig().mode !== 'proxy') return true;
+  if (teamAuthConfig().mode === 'off') return true;
   const p = currentPrincipal();
   if (!p || p.kind === 'system' || isAdmin(p)) return true;
   const owner = pushEndpointOwner(db, endpoint);
@@ -53,7 +53,7 @@ export function mayManagePushEndpoint(db: Database.Database, endpoint: string): 
 
 /** The caller's own endpoints, in team mode (everyone's otherwise). */
 export function ownPushEndpoints(db: Database.Database): (endpoint: string) => boolean {
-  if (teamAuthConfig().mode !== 'proxy' || !hasTable(db)) return () => true;
+  if (teamAuthConfig().mode === 'off' || !hasTable(db)) return () => true;
   const me = principalUser(currentPrincipal())?.id ?? null;
   return (endpoint) => !!me && pushEndpointOwner(db, endpoint) === me;
 }
@@ -61,7 +61,7 @@ export function ownPushEndpoints(db: Database.Database): (endpoint: string) => b
 /** Whose presence holds back a push about this pane: the chat owner's in
  *  team mode; anyone's (undefined) otherwise or for an unowned chat. */
 export function pushPresenceUser(db: Database.Database, paneId: string): string | undefined {
-  if (teamAuthConfig().mode !== 'proxy') return undefined;
+  if (teamAuthConfig().mode === 'off') return undefined;
   const r = db
     .prepare('SELECT t.owner_id FROM panes p JOIN tabs t ON t.id = p.tab_id WHERE p.id = ?')
     .get(paneId) as { owner_id: string | null } | undefined;
@@ -76,7 +76,7 @@ export function pushRecipients(
   db: Database.Database,
   payload: { pane_id?: string | undefined; tab_id?: string | undefined; tag?: string | undefined },
 ): (endpoint: string) => boolean {
-  if (teamAuthConfig().mode !== 'proxy' || !hasTable(db)) return () => true;
+  if (teamAuthConfig().mode === 'off' || !hasTable(db)) return () => true;
   const owners = new Map(
     (
       db.prepare('SELECT endpoint, user_id FROM push_owners').all() as {

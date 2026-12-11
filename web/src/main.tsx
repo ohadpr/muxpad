@@ -23,6 +23,7 @@ import { router } from './router';
 import { refreshTabs } from './tabs';
 import { refreshWorkspaces, refreshWorkspacesSoon } from './workspaces';
 import './styles.css';
+import { SignedOut } from './components/SignedOut';
 import { SlackNoticeDiagnostic } from './components/SlackNoticeDiagnostic';
 import { installDemosceneFx } from './lib/demoscene-fx';
 import { installKeyboardModality } from './lib/keyboard-modality';
@@ -353,6 +354,7 @@ if (selfEmbedded) {
     <>
       <RouterProvider router={router} />
       <PushSinkGate />
+      <SignedOut />
       {/* ARMED BUT NEVER COLLECTING. The capture is opt-in: the server hands
           out a nonce, the cockpit is opened with it, and THIS is the only
           thing that reports back. The merge dropped the mount and kept the

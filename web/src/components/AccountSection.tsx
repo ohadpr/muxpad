@@ -6,7 +6,7 @@ import { displayName, useMe } from '../lib/me';
  */
 export function AccountSection() {
   const me = useMe();
-  if (!me || me.mode !== 'proxy' || !me.user) return null;
+  if (!me || me.mode === 'off' || !me.user) return null;
   return (
     <div className="settings-account" aria-label="Account">
       <p>
