@@ -102,6 +102,34 @@ forge the other. whois would only add something if the server accepted
 tailnet connections directly (its own TLS on the tailnet IP), and then it
 would be replacing serve, not checking it.
 
+Does serve pass the originating address on in some form you could whois?
+Yes, in two ways. Neither is better than trusting the login header:
+
+- **HTTP serve** (what we use) sets `X-Forwarded-For` to the real tailnet
+  source. It overwrites a forged value: we sent `1.2.3.4` and it arrived as
+  `100.118.83.18`. But serve already sets `tailscale-user-login` from that
+  same address. On the serve path the two are equally good. On a direct
+  loopback connection both are forgeable.
+- **TCP serve** (`--tcp` / `--tls-terminated-tcp`) can send a PROXY-protocol
+  header with the source address (serve.go `forwardTCPWithProxyProtocol`). A
+  local process that connects to the loopback port can write a PROXY header
+  of its own. That is the same forgeability as the login header, and the
+  server would also have to do TLS and HTTP parsing itself. serve.go also
+  refuses PROXY protocol to a unix-socket backend, so it cannot be combined
+  with the socket fix below.
+
+**Conclusion.** For traffic that comes through serve, the headers are the
+only identity available, and they are only as good as "nothing but serve
+can reach the port".
+
+**Federation (not built here).** whois is the right tool for a *direct* tailnet
+connection, such as a Mac dialling the VM. It is authoritative because tailscaled
+derives it from the socket's source address. Nothing here gets in the way of
+that. One rule does apply: the loopback check only covers the main HTTP
+listener in tailscale mode. So a federation endpoint must be its own
+listener on the tailnet IP, and it must take identity from whois on that
+socket, never from `tailscale-user-*`.
+
 ### Why not check which process connected?
 
 On this Mac, Tailscale is the App Store build. Its `IPNExtension` runs as the
