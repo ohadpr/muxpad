@@ -9,7 +9,7 @@
   padding: 24px;
   background: var(--bg, #1a1b26);
   color: var(--fg, #c0caf5);
-  font-family: system-ui, sans-serif;
+  font-family: var(--ui-font);
 }
 .signed-out-card {
   max-width: 560px;
