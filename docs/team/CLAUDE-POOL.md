@@ -1,7 +1,11 @@
 # Each person's Claude subscription in the pool
 
-On a team muxpad, the agents run on Claude subscriptions that the people on
-the team contribute. muxpad keeps them in one pool (`claude-accounts.json`,
+On a team muxpad, the agents run on a pool of Claude subscriptions. Anyone
+on the team MAY add theirs, and one person may add several (an owner can
+simply buy more subscriptions for the machine). **Adding one is optional.**
+The welcome suggests it and offers an equal Skip. Somebody who skips gets a
+fully working muxpad on whatever the pool already has, and is never reminded.
+muxpad keeps the subscriptions in one pool (`claude-accounts.json`,
 `server/src/claude-accounts/pool.ts`) and moves new work down the list when
 one is refused by a usage window. This page covers how a person connects
 theirs from a browser, what they are told when it drops out, and what the
@@ -61,14 +65,22 @@ after 10 minutes.
 | state | what it means | who is told |
 |---|---|---|
 | full | a usage window refused it; it ends by itself; the pool routes around it | nobody. It shows as "full until …" in the admin table |
-| signed out | an auth failure benched it (`CREDENTIAL_RETRY_MS`). This includes a mark whose retry window has passed but which has not succeeded since | **its owner only**: a reminder pill, "Reconnect" |
-| never connected | the person has no account in the pool | **that person only**: a reminder pill, "Connect" |
+| signed out | an auth failure benched it (`CREDENTIAL_RETRY_MS`). This includes a mark whose retry window has passed but which has not succeeded since | **its owner only**: a reminder pill naming that subscription, "Reconnect" |
 | switched off | an admin set `enabled: false` | nobody. That was the admin's decision |
+| never added | the person did not add one | **nobody, ever.** It is optional and nothing is broken |
 
-Each person dismisses the reminder separately for each kind. A dismissal ends
-when its condition ends. So hiding "your login died" does not hide the next
-time it dies after a reconnect. `/api/me/claude` only ever describes the
-caller's own account.
+There is one prompt kind (`signed_out`). It is dismissible, and a dismissal
+ends when none of the person's subscriptions is signed out any more. So the
+next failure, after a reconnect, is shown again. `/api/me/claude` only ever
+describes the caller's own subscriptions.
+
+**Several per person.** `POST /api/me/claude/connect` with no body adds
+another subscription: a new id and profile, labelled "Ana", then "Ana (2)",
+and so on. With `{"accountId": …}` it reconnects exactly that one, and only
+if it is the caller's. Enrolment matches rows by id, never by owner, so
+adding a second subscription can never sign over the first. Settings →
+General → Claude subscriptions lists each one with its state and offers
+"Add another".
 
 ## Who sees what
 
@@ -126,7 +138,7 @@ original stays where it was.
 own.**
 
 - Onboarding refuses to connect anyone into it, with a sentence saying why.
-  Nobody is shown a reminder they cannot act on.
+  This is information in Settings, not a reminder.
 - Admins see the plan in Settings → Team → Claude subscriptions:
   - which accounts are **relinked** (profiles muxpad created; their links
     move to the pool root);
@@ -206,11 +218,15 @@ Worth doing before this runs anywhere with untrusted agents.
   and later contributors' accounts sit idle until those are full.
 - **A person cannot disconnect their own account from the UI.** Revoking at
   Anthropic works (it then shows as signed out). Removing the row is still
-  `muxpad claude-account remove <id>`, run by an admin.
+  `muxpad claude-account remove <id>`, run by an admin. Until then the person
+  sees the signed-out prompt for it, and can dismiss it.
 - **CLI-added accounts have no owner.** They show as "install (no owner)".
   In pool mode the operator's own default login is not in the pool at all.
   To contribute their own subscription, the operator connects it through
   onboarding like anyone else.
+- **With no subscriptions added, a team server runs on its default login.**
+  That is the operator's, exactly as today. Skipping changes nothing for
+  anyone.
 - **The first contribution switches a team server from the default login to
   the pool.** New chats run on contributed subscriptions from then on. A chat
   that started earlier has its transcript copied into the pool when it next
