@@ -50,6 +50,7 @@ import { sweepImplausibleHeadlines } from './chat/headline.js';
 import { ReportDelivery } from './chat/report-delivery.js';
 import { paneCarryover } from './chat/summarize.js';
 import { setRemoteTranscriptReader, transcriptIsLocal } from './chat/transcript-access.js';
+import { accountDataDir, readAccountConfigOrNull } from './claude-accounts/pool.js';
 import { isDefaultInstall, loadConfig, voiceApiKey } from './config.js';
 import { CronScheduler } from './cron/CronScheduler.js';
 import { ResultDelivery } from './cron/result-delivery.js';
@@ -166,6 +167,17 @@ if (rescue.safe) {
     console.warn(
       `muxpad: the existing agent-notes.md predates team-muxpad and was moved to ${adopted.quarantined} — review it before copying anything back; team agents now get the team seed.`,
     );
+  // A TEAM server whose Claude accounts share somebody's personal profile
+  // (written by a CLI that could not tell it was on a team server — see
+  // install-mode.ts). Said, never repaired here: the repair rewrites links in
+  // profiles a person set up, so it is an admin's explicit act.
+  if (teamAuthConfig().mode !== 'off') {
+    const accounts = readAccountConfigOrNull(accountDataDir());
+    if (accounts && accounts.shared !== 'pool')
+      console.warn(
+        `muxpad: this team server's Claude accounts share ${accounts.accounts[0]?.configDir}, one person's profile. Nothing was changed. Review and repair: muxpad claude-account pool-convert, or Settings → Team → Claude subscriptions.`,
+      );
+  }
 }
 ensureAgentNotes(config.dataDir);
 const paneStore = new PaneStore(db);

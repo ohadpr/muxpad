@@ -425,7 +425,7 @@ export function planPoolConversion(dir: string): ConversionPlan {
     consequences: [
       `Accounts stop sharing ${source}. Its files are not moved, changed or deleted.`,
       `Agents on the pool lose that profile's skills, plugins, commands and settings.json (hooks, permissions, env). The pool profile starts empty; put team-wide ones in ${poolProfileRoot(dir)} deliberately.`,
-      "Transcripts of muxpad's own Claude chats are COPIED into the pool profile so they can still resume. Nothing else from the personal history is copied.",
+      "Each muxpad Claude chat's transcript is COPIED into the pool profile so it can still resume (all at once by the admin repair in Settings; one by one, as each chat next resumes, after the CLI repair). Nothing else from the personal history is copied.",
       ...steps
         .filter((s) => s.action === 'disable')
         .map(

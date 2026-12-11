@@ -9,6 +9,7 @@ import {
 import { join } from 'node:path';
 import { AGENT_NOTES_FILE, agentNotesPath } from '../agent-files.js';
 import { HELP_DIR, instructionTopics } from '../agent-instructions.js';
+import { SOLO_SINCE_MARKER, TEAM_ADOPTED_MARKER } from '../install-mode.js';
 
 /**
  * A DATA DIRECTORY THAT CAME FROM A PERSONAL INSTALL (review R1, L5).
@@ -25,12 +26,13 @@ import { HELP_DIR, instructionTopics } from '../agent-instructions.js';
  *           as-yourself Slack broker) are removed, every boot: the generated
  *           pages are rewritten from source, so anything else is stale.
  */
-export const TEAM_ADOPTED_MARKER = '.team-adopted';
+// The names live in install-mode.ts, which every reader of the mode shares.
+export { TEAM_ADOPTED_MARKER } from '../install-mode.js';
 /** The team notes seed carries this; a file without it predates the fork. */
 const TEAM_NOTES_MARK = 'TEAM NOTES';
 
 /** Review R2 (D7): written by a SOLO boot of an adopted directory. */
-export const SOLO_SINCE_MARKER = '.solo-since-team';
+export { SOLO_SINCE_MARKER } from '../install-mode.js';
 
 /**
  * Review R2 (D7): adoption happens on a TEAM-mode boot only, and its record

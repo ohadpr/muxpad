@@ -18,11 +18,14 @@
 import { existsSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { dataDirMode } from '../install-mode.js';
 import {
   type AccountConfig,
   assertProjectsJoinable,
+  convertToPoolRoot,
   defaultAccount,
   ensurePoolRoot,
+  planPoolConversion,
   realpathOr,
   shareProfile,
   unlinkShared,
@@ -52,8 +55,10 @@ const USAGE = `muxpad claude-account — run Claude Code chats across more than 
   status [--json]          what accounts exist, how full each one is, what is cooling off
   add <id> [--label=…] [--dir=…] [--pool]
                            create a second profile, share history with the first, enable failover
-                           (--pool, or a team server: share a muxpad-owned profile instead of yours)
+                           (--pool, or on a team server's data dir: share a muxpad-owned profile)
   remove <id>              drop an account from the pool (its profile directory is left alone)
+  pool-convert [--yes]     move the accounts off a personal profile onto a muxpad-owned one
+                           (prints the plan; changes nothing without --yes)
   use <id|auto>            prefer one account for new sessions; auto restores priority order
   reset <id>               clear a cooldown or a signed-out mark after you fix an account
 
@@ -90,9 +95,15 @@ function add(): void {
     // server / with --pool): the new profile links to the muxpad-owned
     // <dataDir>/claude-pool, and the default login is NOT added — on a team
     // server it is one person's personal profile.
-    const pool = existing
-      ? existing.shared === 'pool'
-      : flags.has('--pool') || /^(proxy|tailscale)$/.test(process.env.MUXPAD_AUTH_MODE ?? '');
+    //
+    // WHETHER THIS IS A TEAM SERVER COMES FROM THE DATA DIRECTORY, not from
+    // the caller's environment (see install-mode.ts for the incident: an SSH
+    // shell without the unit's MUXPAD_AUTH_MODE linked into a personal
+    // profile on the team VM).
+    const team = dataDirMode(dir) === 'team';
+    if (existing && existing.shared !== 'pool' && team)
+      throw new Error(personalOnTeam(existing.accounts[0]?.configDir ?? '(unknown)'));
+    const pool = existing ? existing.shared === 'pool' : flags.has('--pool') || team;
     const accounts = existing ? [...existing.accounts] : pool ? [] : [defaultAccount()];
     if (accounts.some((a) => a.id === id)) throw new Error(`Account "${id}" already exists`);
     const first = accounts[0];
@@ -221,6 +232,11 @@ function report(pool: AccountPool | null): void {
       JSON.stringify(
         {
           configured: Boolean(config),
+          // Read from the data directory (install-mode.ts), never the env.
+          installMode: dataDirMode(dir),
+          shared: config?.shared === 'pool' ? 'pool' : 'first-account',
+          personalProfileShared:
+            !!config && config.shared !== 'pool' && dataDirMode(dir) === 'team',
           preferred,
           accounts,
           cooldowns,
@@ -285,8 +301,56 @@ function report(pool: AccountPool | null): void {
       : `Shared profile: ${accounts[0]?.configDir} (the first account's — right for one person's logins, not for a team).`,
   );
   console.log('A refused usage window moves new work to the next eligible account.');
+  if (config.shared !== 'pool' && dataDirMode(dir) === 'team') {
+    console.log('');
+    console.log(personalOnTeam(accounts[0]?.configDir ?? '(unknown)'));
+  }
   if (accounts.some((a) => pool?.credential(a.id).state === 'dead'))
     console.log('A signed-out account is skipped entirely; it returns on its own once you log in.');
+}
+
+/** What is wrong when a TEAM data directory's accounts share a personal
+ *  profile, and the one command that repairs it. */
+function personalOnTeam(source: string): string {
+  return [
+    `WARNING: this is a team server, but its Claude accounts share ${source} —`,
+    "one person's profile. Every account's transcript history, skills, plugins,",
+    'commands and settings.json are linked into it. Nothing has been changed.',
+    'See what a repair would do:  muxpad claude-account pool-convert',
+  ].join('\n');
+}
+
+/** The explicit repair. Prints the plan; only `--yes` changes anything. */
+function poolConvert(): void {
+  const plan = planPoolConversion(dir);
+  if (!plan.needed) {
+    console.log(
+      'Nothing to do: the accounts already share the muxpad-owned pool profile (or there is no accounts file).',
+    );
+    return;
+  }
+  console.log(`The accounts share ${plan.source}.`);
+  if (dataDirMode(dir) !== 'team')
+    console.log(
+      'This data directory is a PERSONAL install; sharing your own profile is normal here.',
+    );
+  console.log('');
+  for (const step of plan.steps)
+    console.log(`  ${step.id.padEnd(10)} ${step.action.padEnd(8)} ${step.why}`);
+  console.log('');
+  for (const c of plan.consequences) console.log(`  - ${c}`);
+  console.log('');
+  if (plan.blocked) throw new Error(plan.blocked);
+  if (!flags.has('--yes')) {
+    console.log('Nothing was changed. Run again with --yes to do this.');
+    process.exitCode = 1;
+    return;
+  }
+  const done = convertToPoolRoot(dir);
+  console.log(
+    `Done. Relinked: ${done.relinked.join(', ') || 'none'}. Left the pool: ${done.disabled.join(', ') || 'none'}.`,
+  );
+  console.log('Restart muxpad so the archive follows the new history root.');
 }
 
 try {
@@ -294,6 +358,8 @@ try {
     console.log(USAGE);
   } else if (verb === 'add') {
     add();
+  } else if (verb === 'pool-convert') {
+    poolConvert();
   } else {
     // The pool only opens when a config file exists; every verb below treats a
     // missing one as "one account", not as a failure.

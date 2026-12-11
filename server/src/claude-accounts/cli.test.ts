@@ -334,8 +334,16 @@ describe('solo stays exactly as it was; team servers share a muxpad-owned profil
     expect(existsSync(join(data, 'claude-pool'))).toBe(false);
   });
 
-  it('a team server’s first add is a POOL: no default account, links into claude-pool', () => {
-    expect(runWith({ MUXPAD_AUTH_MODE: 'tailscale' }, 'add', 'alice').code).toBe(0);
+  /** What a team-mode server boot leaves in its data directory
+   *  (team/data-adopt.ts, install-mode.ts). */
+  const markTeam = () =>
+    writeFileSync(join(data, '.team-adopted'), 'team 2026-12-10T00:00:00.000Z\n');
+
+  it('a TEAM data dir chooses the pool with NO MUXPAD_AUTH_MODE in the caller’s env', () => {
+    // The VM incident: an admin over SSH has no systemd env. The answer has
+    // to come from the data directory.
+    markTeam();
+    expect(run('add', 'alice').code).toBe(0);
     const c = config();
     expect(c.shared).toBe('pool');
     expect(c.accounts.map((a: { id: string }) => a.id)).toEqual(['alice']);
@@ -347,6 +355,21 @@ describe('solo stays exactly as it was; team servers share a muxpad-owned profil
       expect(real).toBe(join(pool, name));
       expect(real.startsWith(`${personal()}/`)).toBe(false);
     }
+  });
+
+  it('the caller’s env no longer decides: MUXPAD_AUTH_MODE alone on a personal data dir stays personal', () => {
+    expect(runWith({ MUXPAD_AUTH_MODE: 'tailscale' }, 'add', 'backup').code).toBe(0);
+    expect(config()).not.toHaveProperty('shared');
+    expect(realpathSync(join(data, 'claude-accounts', 'backup', 'projects'))).toBe(
+      join(personal(), 'projects'),
+    );
+  });
+
+  it('a data dir booted solo since it was team is personal again', () => {
+    markTeam();
+    writeFileSync(join(data, '.solo-since-team'), 'x');
+    run('add', 'backup');
+    expect(config()).not.toHaveProperty('shared');
   });
 
   it('--pool does the same on a solo install, and a second add joins the same root', () => {
@@ -361,14 +384,53 @@ describe('solo stays exactly as it was; team servers share a muxpad-owned profil
     ).toBe(1);
   });
 
-  it('an existing solo file stays solo even when read on a team server', () => {
+  it('an existing personal-sharing file on a TEAM box is reported, never quietly converted', () => {
+    // The VM as found: written as non-pool, links already in the personal profile.
     run('add', 'backup');
-    expect(runWith({ MUXPAD_AUTH_MODE: 'tailscale' }, 'add', 'third').code).toBe(0);
+    markTeam();
+    const before = readFileSync(join(data, 'claude-accounts.json'), 'utf8');
+    const link = join(data, 'claude-accounts', 'backup', 'projects');
+    const target = realpathSync(link);
+
+    // status says what is wrong and how to see the repair…
+    const status = run('status');
+    expect(status.code).toBe(0);
+    expect(status.out).toContain('WARNING: this is a team server');
+    expect(status.out).toContain('muxpad claude-account pool-convert');
+    expect(JSON.parse(run('status', '--json').out)).toMatchObject({
+      installMode: 'team',
+      shared: 'first-account',
+      personalProfileShared: true,
+    });
+    // …add refuses to make it worse…
+    const add = run('add', 'third');
+    expect(add.code).toBe(1);
+    expect(add.err).toContain('WARNING: this is a team server');
+    expect(existsSync(join(data, 'claude-accounts', 'third'))).toBe(false);
+    // …and the repair only describes itself until told --yes.
+    const dry = run('pool-convert');
+    expect(dry.code).toBe(1);
+    expect(dry.out).toMatch(/primary\s+disable/);
+    expect(dry.out).toMatch(/backup\s+relink/);
+    expect(dry.out).toContain('Nothing was changed');
+    expect(readFileSync(join(data, 'claude-accounts.json'), 'utf8')).toBe(before);
+    expect(realpathSync(link)).toBe(target);
+  });
+
+  it('pool-convert --yes repairs it: the personal profile leaves, backup joins the pool root', () => {
+    run('add', 'backup');
+    markTeam();
+    const r = run('pool-convert', '--yes');
+    expect(r.code).toBe(0);
     const c = config();
-    expect(c).not.toHaveProperty('shared');
-    expect(realpathSync(join(data, 'claude-accounts', 'third', 'projects'))).toBe(
-      join(personal(), 'projects'),
+    expect(c.shared).toBe('pool');
+    expect(c.accounts.find((a: { id: string }) => a.id === 'primary').enabled).toBe(false);
+    expect(realpathSync(join(data, 'claude-accounts', 'backup', 'projects'))).toBe(
+      join(realpathSync(join(data, 'claude-pool')), 'projects'),
     );
+    // The personal profile itself is untouched.
+    expect(lstatSync(join(home, '.claude', 'projects')).isSymbolicLink()).toBe(false);
+    expect(run('status').out).not.toContain('WARNING');
   });
 
   it('use and remove keep the pool marking', () => {
