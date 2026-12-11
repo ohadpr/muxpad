@@ -54,7 +54,23 @@ export function peersRoutes(deps: PeersRouteDeps) {
     return relay(c, await peerGet(peer, '/federation/v1/whoami', opts));
   });
 
+  app.get('/:id/chats', async (c) => {
+    const peer = find(c.req.param('id'));
+    if (!peer) return missing(c, c.req.param('id'));
+    const scope = c.req.query('scope') ?? 'mine';
+    if (scope !== 'mine' && scope !== 'team')
+      return c.json({ error: { code: 'bad_request', message: 'scope is "mine" or "team"' } }, 400);
+    return relay(c, await peerGet(peer, `/federation/v1/chats?scope=${scope}`, opts));
+  });
+
+  app.get('/:id/chats/:tabId/events', async (c) => {
+    const peer = find(c.req.param('id'));
+    if (!peer) return missing(c, c.req.param('id'));
+    const tabId = c.req.param('tabId');
+    if (!TAB_ID.test(tabId))
+      return c.json({ error: { code: 'not_found', message: 'no such chat' } }, 404);
+    return relay(c, await peerGet(peer, `/federation/v1/chats/${tabId}/events`, opts));
+  });
+
   return app;
 }
-
-export { TAB_ID as PEER_TAB_ID };

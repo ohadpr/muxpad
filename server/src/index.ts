@@ -60,6 +60,7 @@ import {
   federationStartupError,
   startFederationListener,
 } from './federation/listener.js';
+import { mountFederationReads } from './federation/scope.js';
 import { tailscaledWhois } from './federation/whois.js';
 import { createTailscaleFunnel, localFunnel } from './funnel.js';
 import { HostLinks } from './node-link/HostLinks.js';
@@ -721,7 +722,10 @@ publicServer.on('error', (err) => {
 // (every solo install) binds nothing.
 const federation = federationConfig();
 if (federation) {
-  startFederationListener(federation, createFederationApp({ db, whois: tailscaledWhois() }));
+  startFederationListener(
+    federation,
+    createFederationApp({ db, whois: tailscaledWhois(), routes: mountFederationReads(db) }),
+  );
 }
 
 const httpServer = server as unknown as Server;

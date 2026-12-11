@@ -87,7 +87,7 @@ export function oneLine(text: string): string {
   return flat.length > PREVIEW_MAX_CHARS ? `${flat.slice(0, PREVIEW_MAX_CHARS - 1)}…` : flat;
 }
 
-function parseTailEvents(lines: readonly string[], assistant: string): ChatEvent[] {
+export function parseTailEvents(lines: readonly string[], assistant: string): ChatEvent[] {
   const claude = assistant === 'claude';
   const events: ChatEvent[] = [];
   for (const line of lines) {

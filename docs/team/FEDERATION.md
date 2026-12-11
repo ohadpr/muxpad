@@ -63,3 +63,31 @@ On the Mac, `~/.muxpad/peers.json` (read per request, no restart):
 
 The `url` must be a tailnet IPv4 or a `*.ts.net` name. No file = solo muxpad
 exactly as before. `/api/peers` exists only in solo mode.
+
+## Visibility (decided on the team instance)
+
+The team instance filters in its own SQL (`federation/scope.ts`); the
+personal side relays the answer and never receives a wider list to trim.
+
+- **The caller is judged as a member, whatever their role.** Admin is a
+  capability, not a lens: an admin's federated view is computed exactly as a
+  member's (tested by demoting the admin and comparing).
+- **Private stays private.** Another person's private chat, or any chat in
+  another person's private workspace, never crosses — in any scope, to anyone,
+  admin included. Opening one by id is a 404, the same as a chat that does
+  not exist.
+- **`scope=mine` (default):** the chats you own, your private ones included.
+- **`scope=team` (the widen switch):** mine plus every chat a member may
+  watch — team-visible chats in team-visible workspaces (or in your own
+  private workspace), and install-made chats.
+
+Why `mine` is the default rather than the member view: team mode is
+team-visible BY DEFAULT, so the member view is every colleague's chat — the
+"i dont want to pull alona's views" the owner ruled out. There is no
+per-person "shared with me" in team mode yet; when there is, it belongs in
+`mine`. If the owner wants the member view as the default instead, it is one
+line (`parseScope`).
+
+Terminals and retired chats are not listed. Opening a chat returns its recent
+tail (256 KB, at most 600 events), read through the same transcript chokepoint
+the team app uses.
