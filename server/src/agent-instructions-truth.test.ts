@@ -164,6 +164,9 @@ describe('the instructions name things that exist', () => {
       '--no-sandbox',
       '--host',
       '--help',
+      // python3 -m http.server, quoted in the publish topic for checking a
+      // page BEFORE publishing it.
+      '--bind',
     ]);
     const missing = [...flags].filter((f) => !notOurs.has(f) && !CLI.includes(f));
     expect(missing, `the doc names flags the CLI does not accept: ${missing}`).toEqual([]);

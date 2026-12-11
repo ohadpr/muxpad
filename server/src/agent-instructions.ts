@@ -502,6 +502,27 @@ export const INSTRUCTION_TOPICS_ALL: Readonly<Record<string, string>> = {
   \`thing2\`/\`thing3\`/\`thing-v2\` — a numbered pile of near-identical slugs
   means the user has to guess which one is current, which is precisely the
   problem \`--update\` exists to prevent.
+
+  **PUBLISH ONCE, AT THE END.** Iterating against the PUBLIC url — publish,
+  screenshot it, fix, republish — is the common shape and it is the wrong one.
+  Reported 2026-12-11: one turn did it five times and left five identical
+  "Published maui-week · SENT · Open" cards, four already stale. A republish
+  of the same slug now refreshes the one card instead of stacking another, so
+  the chat no longer fills up; the real cost is still yours, in round trips.
+
+  **TO CHECK IT BEFORE PUBLISHING, DO NOT USE \`file://\`.** The pane's
+  browser may not be on this machine — with a remote browser configured it
+  runs elsewhere, so \`muxpad browser probe file:///tmp/x/index.html\` reads
+  THAT machine's filesystem. Measured: a file that exists here came back
+  \`net::ERR_FILE_NOT_FOUND\`, and the worse outcome is a different file with
+  the same path answering instead. Serve it and probe over the tailnet:
+
+      cd <dir> && python3 -m http.server 8791 --bind 127.0.0.1 &
+      tailscale serve --bg --https=8791 http://127.0.0.1:8791
+      muxpad browser probe https://<this-machine>.<tailnet>.ts.net:8791/ --shot=/tmp/check.png
+
+  Then publish the finished thing once. Turn the serve entry off when done:
+  \`tailscale serve --https=8791 off\`.
 `,
   slack: `<!--cap:slack-->
 - \`muxpad slack\` — the company Slack, read/write, from any chat or terminal

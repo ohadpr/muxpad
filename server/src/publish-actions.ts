@@ -30,19 +30,33 @@ export function recordPublishAction(
     // A pane id from a request body is not evidence that the pane exists, and
     // the FK would throw rather than refuse.
     if (!new PaneStore(db).getById(input.pane)) return;
-    new ChatActionStore(db).record({
+    const store = new ChatActionStore(db);
+    const ref = `publish:${input.slug}`;
+    const detail = input.files === 1 ? '1 file' : `${input.files} files`;
+    // Republishing the same slug from the same chat updates the card it
+    // already has. See ChatActionStore.refreshByRef for the five-card turn
+    // that made this necessary.
+    if (
+      store.refreshByRef(input.pane, ref, {
+        title: `Published ${input.name}`,
+        url: input.url,
+        detail,
+      })
+    )
+      return;
+    store.record({
       pane_id: input.pane,
       kind: 'publish.create',
       title: `Published ${input.name}`,
       // The file count is the whole body: a published tree has no "content" to
       // fold, and the thing worth clicking is the url.
       body: null,
-      detail: input.files === 1 ? '1 file' : `${input.files} files`,
+      detail,
       url: input.url,
       state: 'sent',
       // The slug, so a republish of the same name can be recognised later —
       // and so the artifacts list has something stable to key on.
-      ref: `publish:${input.slug}`,
+      ref,
     });
   } catch {
     /* a card is a record of a publish, never a precondition for one */
