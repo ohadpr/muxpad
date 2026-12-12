@@ -195,11 +195,12 @@ async function viewerAnswers(viewerUrl: string): Promise<boolean> {
  * Idempotent on the slug. Calling it twice for one profile returns the same row
  * and never produces a second process.
  */
-const inFlightEnsure = new WeakMap<Database.Database, Map<string, Promise<BrowserAppState>>>();
+type InFlightEnsure = { start: boolean; result: Promise<BrowserAppState> };
+const inFlightEnsure = new WeakMap<Database.Database, Map<string, InFlightEnsure>>();
 const coldStartAt = new WeakMap<Database.Database, Map<string, number>>();
 const COLD_START_GRACE_MS = 15_000;
 
-function ensureMap(db: Database.Database): Map<string, Promise<BrowserAppState>> {
+function ensureMap(db: Database.Database): Map<string, InFlightEnsure> {
   let m = inFlightEnsure.get(db);
   if (!m) {
     m = new Map();
@@ -225,11 +226,17 @@ export async function ensureBrowserApp(
   const slug = browserAppSlug(profile);
   const inflight = ensureMap(deps.db);
   const running = inflight.get(slug);
-  if (running) return running;
+  const start = deps.start !== false;
+  if (running) {
+    if (!start || running.start) return running.result;
+    // Registration supplies the row; a launch still has to materialize it.
+    await running.result;
+    return ensureBrowserApp(profile, deps);
+  }
   const p = ensureBrowserAppInner(profile, slug, deps).finally(() => {
-    if (inflight.get(slug) === p) inflight.delete(slug);
+    if (inflight.get(slug)?.result === p) inflight.delete(slug);
   });
-  inflight.set(slug, p);
+  inflight.set(slug, { start, result: p });
   return p;
 }
 

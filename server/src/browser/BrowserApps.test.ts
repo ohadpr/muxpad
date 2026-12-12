@@ -85,6 +85,15 @@ describe('registering', () => {
     expect(registry.start).not.toHaveBeenCalled();
   });
 
+  it('starts the browser when a launch request overlaps registration', async () => {
+    const registering = ensureBrowserApp('shopping', deps({ start: false }));
+    const starting = ensureBrowserApp('shopping', deps());
+    expect((await registering).state).toBe('registered');
+    expect((await starting).state).toBe('started');
+    expect(registry.start).toHaveBeenCalledOnce();
+    expect(new AppStore(db).list()).toHaveLength(1);
+  });
+
   it('stores the VIEWER url, because that is what a person opens', async () => {
     const state = await ensureBrowserApp('shopping', deps());
     const row = new AppStore(db).getBySlug('browser-shopping');
