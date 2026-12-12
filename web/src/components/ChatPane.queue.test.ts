@@ -131,7 +131,7 @@ describe('a drained message is on screen in the same frame its pending row leave
   it('sets the queue, the working state and the echo together', () => {
     expect(QUEUE_ARM).toContain('setQueue(msg.items)');
     expect(QUEUE_ARM).toMatch(
-      /if \(msg\.started\) \{ setSending\(true\); setOptimisticUser\(msg\.started\.text\); \}/,
+      /if \(msg\.started\) \{ setSending\(true\); relabelEcho\(setOptimisticUser, landedEcho, msg\.started\.text\); \}/,
     );
   });
 });

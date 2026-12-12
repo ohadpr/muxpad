@@ -98,3 +98,25 @@ export function splitAuthorTag(text: string): { name: string; rest: string } | n
   if (!m) return null;
   return { name: (m[1] as string).trim(), rest: text.slice(m[0].length) };
 }
+
+/**
+ * What a person WROTE, with the server's tag taken off — team shell only.
+ *
+ * The tag is for the agent (it is how a shared chat's agent knows who is
+ * talking), and the server puts it on the text it DELIVERS. Two frames hand
+ * that delivered text back to this client before the transcript does: the
+ * runner's `turn-start` stamp and a queue row. Shown or compared verbatim,
+ * they put `[from ohadpr] Test` on screen as words, and told this client that
+ * "Test" and `[from ohadpr] Test` were two different messages.
+ *
+ * Solo never tags, so there the text is the text — a person who types
+ * `[from bob]` in their own muxpad sees exactly that.
+ */
+export function untaggedText(text: string, team: boolean): string {
+  return (team && splitAuthorTag(text)?.rest) || text;
+}
+
+/** Are these the same send — one as typed, one as the server stamped it? */
+export function sameSend(a: string, b: string, team: boolean): boolean {
+  return untaggedText(a, team).trim() === untaggedText(b, team).trim();
+}

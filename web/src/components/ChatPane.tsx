@@ -27,8 +27,11 @@ import { useNavigate } from '@tanstack/react-router';
 import {
   type ChangeEvent,
   type ComponentProps,
+  type Dispatch,
   Fragment,
+  type MutableRefObject,
   type ReactNode,
+  type SetStateAction,
   createContext,
   isValidElement,
   memo,
@@ -131,6 +134,9 @@ import {
   NO_AUTHORS,
   loadMessageAuthors,
   matchMessageAuthors,
+  sameSend,
+  splitAuthorTag,
+  untaggedText,
 } from '../lib/message-authors';
 import { showFolderChip } from '../lib/nav-row-affordances';
 import { type WorkspaceTabs, paneIndex } from '../lib/nav-search';
@@ -162,7 +168,7 @@ import { NO_ROUNDS, loadSpawnRounds } from '../lib/spawn-rounds';
 import { subChatIsOpen, subChatsOf } from '../lib/sub-chats';
 import { decideApproval, usePendingApprovals, useTabAccess } from '../lib/tab-access';
 import { mergeTabGroups, rankLiveThenHistory, useTabLookup } from '../lib/tab-lookup';
-import { isTeamShell } from '../lib/team';
+import { isTeamShell, useTeamMe } from '../lib/team';
 import { onlyReferenced, transcriptRefs } from '../lib/transcript-mentions';
 import { uploadError } from '../lib/upload-error';
 import {
@@ -754,6 +760,28 @@ export function newestUserEventId(events: readonly ChatEvent[], machine: boolean
     if (isMachineMessage(e.text) === machine) return e.id;
   }
   return null;
+}
+
+/**
+ * Seed the echo from a server stamp (`turn-start.text`, a queue drain's
+ * `started`). If the echo already on screen IS this message — the stamp is only
+ * the delivered form of what was typed — keep it untouched: same text, same
+ * anchor, nothing redrawn. And if the transcript has ALREADY retired the echo
+ * for this message (`landed`), the stamp is late news: putting it up again
+ * would draw the message twice until turn-done took the copy away.
+ */
+function relabelEcho(
+  set: Dispatch<SetStateAction<string | null>>,
+  landed: MutableRefObject<string | null>,
+  stamped: string,
+): void {
+  const team = isTeamShell();
+  const retired = landed.current;
+  landed.current = null;
+  set((prev) => {
+    if (prev !== null) return sameSend(prev, stamped, team) ? prev : stamped;
+    return retired !== null && sameSend(retired, stamped, team) ? null : stamped;
+  });
 }
 
 /**
@@ -2279,6 +2307,14 @@ export const ChatPane = memo(function ChatPane({
   // landed for this turn — see that function.
   const optimisticUserRef = useRef<string | null>(null);
   optimisticUserRef.current = optimisticUser;
+  /** The last echo THIS client put up from its own composer — so the echo can
+   *  carry the same author label the landed row will (team chats label every
+   *  person's message, the sender's own included). */
+  const ownEcho = useRef<string | null>(null);
+  /** The echo the transcript most recently RETIRED, until its turn ends. The
+   *  line can land before the stamp that names it, and a stamp arriving for a
+   *  message already on screen must not put it up a second time. */
+  const landedEcho = useRef<string | null>(null);
   // An agent question awaiting the user (the runner's ask_user tool) —
   // rendered as tappable option chips at the end of the conversation.
   const [question, setQuestion] = useState<PendingQuestion | null>(null);
@@ -2755,7 +2791,7 @@ export const ChatPane = memo(function ChatPane({
         // that was never delivered, and took its "not delivered" notice with
         // it. `send-ack` and `queued` go only to the socket that sent, so for
         // a socket that died this match IS the late evidence.
-        if (typeof msg.text === 'string') dropRestoredText(msg.text);
+        if (typeof msg.text === 'string') dropRestoredText(untaggedText(msg.text, isTeamShell()));
         setSending(true);
         // …AND THE NOTICE OUTLIVES AN UNRELATED TURN TOO. A turn starting is
         // normally the end of any connection chatter, but "your message was
@@ -2778,10 +2814,17 @@ export const ChatPane = memo(function ChatPane({
         // queued path never set one, and `turn-start.text` (the server's
         // correlation stamp for exactly this message) was being ignored.
         //
-        // Setting it again for an idle send is a no-op — same string, same
-        // slot — and a turn nobody started (a cron fire, a wakeup) carries no
-        // text and sets nothing.
-        if (msg.text) setOptimisticUser(msg.text);
+        // Setting it again for an idle send must be a no-op — and in a TEAM
+        // chat it was not: the stamp is the text as DELIVERED, `[from ohadpr]
+        // Test`, so it replaced the echo "Test" with a different string. A
+        // different string is a new echo with a new anchor (see the layout
+        // effect below), drawn raw — the owner's "message with my name in some
+        // prefix" — and, when the line had already landed, an anchor that IS
+        // that line, so the copy stayed beside it until turn-done took it
+        // away: "then message disappeared". `relabelEcho` keeps the echo that
+        // is already this message. A turn nobody started (a cron fire, a
+        // wakeup) carries no text and sets nothing.
+        if (msg.text) relabelEcho(setOptimisticUser, landedEcho, msg.text);
       } else if (msg.t === 'stream') {
         // Append to the BUFFER and re-derive, rather than appending to the
         // preview. The two only differ when the transcript and the buffer have
@@ -2794,6 +2837,7 @@ export const ChatPane = memo(function ChatPane({
           streamingPreview(streamBuffer.current, ordered.current, !!optimisticUserRef.current),
         );
       } else if (msg.t === 'turn-done') {
+        landedEcho.current = null;
         setSending(false);
         streamBuffer.current = '';
         setStreamingText('');
@@ -2851,7 +2895,7 @@ export const ChatPane = memo(function ChatPane({
         // which is a no-op.
         if (msg.started) {
           setSending(true);
-          setOptimisticUser(msg.started.text);
+          relabelEcho(setOptimisticUser, landedEcho, msg.started.text);
         }
         // A queued send is a message: the server counts it in
         // agentPaneHasMessages, so a chat with a pending bubble WILL 409 any
@@ -3168,6 +3212,8 @@ export const ChatPane = memo(function ChatPane({
     const ws = wsRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) return false;
     pendingText.current = outgoing;
+    ownEcho.current = outgoing;
+    landedEcho.current = null;
     setOptimisticUser(outgoing); // show it immediately, don't wait for the transcript
     ws.send(JSON.stringify({ t: 'send', text: outgoing }));
     // Your own message lands at the end, so that is where you go — see `sent`.
@@ -4671,6 +4717,7 @@ export const ChatPane = memo(function ChatPane({
       if (optimisticUser) return;
     }
     if (optimisticUser && optimisticEchoLanded(events, echoAnchor.current, echoIsMachine.current)) {
+      landedEcho.current = optimisticUser;
       setOptimisticUser(null);
     }
   }, [events, optimisticUser]);
@@ -5037,6 +5084,18 @@ export const ChatPane = memo(function ChatPane({
 
   const showTranscript =
     Boolean(session?.current_sid) && (events.length > 0 || Boolean(optimisticUser) || sending);
+
+  // team-muxpad: the echo and the queue are a person's words before the
+  // transcript has them, so they get the author the transcript row will get
+  // — the server's tag when it carries one, else this client's own person for
+  // a send it made itself — and never the tag as text.
+  const teamMe = useTeamMe();
+  const myName = team && teamMe?.user ? displayName(teamMe.user) : '';
+  const echoTag = team && optimisticUser ? splitAuthorTag(optimisticUser) : null;
+  const echoText = echoTag?.rest;
+  const echoAuthor =
+    echoTag?.name ?? (team && optimisticUser && optimisticUser === ownEcho.current ? myName : '');
+  const queuedTag = (text: string) => (team ? splitAuthorTag(text) : null);
 
   const emptyBody = useMemo(() => {
     if (showTranscript) return null;
@@ -6373,6 +6432,14 @@ export const ChatPane = memo(function ChatPane({
               queue's preview is filtered on the same rule below. */}
             {optimisticUser && !isDeliveryText(optimisticUser) ? (
               <div className="chat-turn chat-turn-arrive chat-turn-user">
+                {/* Drawn as the row that replaces it will be: in a team chat a
+                  person's message carries its author ABOVE the bubble, and the
+                  server's `[from …]` tag is never words in it. */}
+                {echoAuthor && (
+                  <div className="chat-author" data-author={echoAuthor}>
+                    {echoAuthor}
+                  </div>
+                )}
                 <div className="chat-bubble" dir="auto">
                   {/* `QueuedText`, NOT `UserText`. This echo is the RAW outgoing
                     message, and a cron fire's raw text begins with its marker —
@@ -6384,7 +6451,7 @@ export const ChatPane = memo(function ChatPane({
                     text it relayed.
                     Same component the queue preview already uses, for the same
                     reason: the two are the same thing seen a second apart. */}
-                  <QueuedText text={optimisticUser} onOpenImage={setOpenImage} />
+                  <QueuedText text={echoText ?? optimisticUser} onOpenImage={setOpenImage} />
                 </div>
               </div>
             ) : null}
@@ -6627,8 +6694,13 @@ export const ChatPane = memo(function ChatPane({
                         ✕
                       </button>
                     </div>
+                    {queuedTag(q.text) ? (
+                      <div className="chat-author" data-author={queuedTag(q.text)?.name}>
+                        {queuedTag(q.text)?.name}
+                      </div>
+                    ) : null}
                     <div className="chat-bubble chat-bubble-queued" dir="auto">
-                      <QueuedText text={q.text} onOpenImage={setOpenImage} />
+                      <QueuedText text={untaggedText(q.text, team)} onOpenImage={setOpenImage} />
                     </div>
                   </div>
                 );
