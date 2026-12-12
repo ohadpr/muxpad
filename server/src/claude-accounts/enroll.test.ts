@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { findTranscript, findTranscriptForResume, projectsDir } from '../chat/TranscriptReader.js';
-import { SHARED, convertToPoolRoot, planPoolConversion } from './enroll.js';
+import { SHARED, convertToPoolRoot, planPoolConversion, withConfigLock } from './enroll.js';
 import { assertSharedHistory, poolProfileRoot, readAccountConfig } from './pool.js';
 
 /**
@@ -61,6 +61,24 @@ afterEach(() => {
 });
 
 describe('detecting a pool that shares a personal profile', () => {
+  it('does not enter another writer’s lock just because it is old', () => {
+    const lock = join(root, 'claude-accounts.json.lock');
+    mkdirSync(lock);
+    const now = Date.now();
+    const clock = vi
+      .spyOn(Date, 'now')
+      .mockReturnValueOnce(now)
+      .mockReturnValue(now + 60_000);
+    try {
+      const write = vi.fn();
+      expect(() => withConfigLock(root, write)).toThrow(/holds/);
+      expect(write).not.toHaveBeenCalled();
+      expect(existsSync(lock)).toBe(true);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it('says what would change and what it costs, and changes nothing', () => {
     const before = readFileSync(join(root, 'claude-accounts.json'), 'utf8');
     const plan = planPoolConversion(root);

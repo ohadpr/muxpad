@@ -135,10 +135,9 @@ export function unlinkShared(configDir: string, linked: string[]): void {
  *  two concurrent adds each read the same accounts, each append their own, and
  *  the second rename wins — both report success and one account is gone, its
  *  profile directory orphaned on disk. mkdir is the atomic primitive POSIX
- *  gives for this, and the lock is held for the few milliseconds the
- *  read-modify-write takes. The CLI and the server take the same lock. */
-const STALE_LOCK_MS = 30_000;
-
+ *  gives for this. The CLI and server take the same lock. A conversion can
+ *  hold it while copying transcripts, so the lock's age cannot establish
+ *  that its owner is gone. */
 export function withConfigLock<T>(dir: string, run: () => T): T {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const lock = `${configPathFor(dir)}.lock`;
@@ -149,19 +148,9 @@ export function withConfigLock<T>(dir: string, run: () => T): T {
       break;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      // Reclaim a lock left behind by a SIGKILLed holder.
-      try {
-        if (Date.now() - statSync(lock).mtimeMs > STALE_LOCK_MS) {
-          rmdirSync(lock);
-          continue;
-        }
-      } catch {
-        /* lock vanished concurrently — retry */
-      }
       if (Date.now() > deadline)
         throw new Error(`Another muxpad claude-account command holds ${lock}`);
-      // Synchronous sleep: the critical section is a few milliseconds, and an
-      // async rewrite would buy nothing but a chance to interleave.
+      // Wait briefly for a writer in another process.
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
     }
   }
