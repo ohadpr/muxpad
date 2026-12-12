@@ -173,18 +173,8 @@ export function peersRoutes(deps: PeersRouteDeps) {
   });
 
   // CREATE a chat in one of the peer's workspaces, as its own "+" does. The
-  // peer decides; the only local rule is the send's: no agent does this.
+  // peer decides after the human-only middleware above.
   app.post('/:id/workspaces/:wsId/chats', async (c) => {
-    if (principalOf(c)?.kind === 'pane')
-      return c.json(
-        {
-          error: {
-            code: 'forbidden',
-            message: 'only you can create chats on another muxpad, not an agent',
-          },
-        },
-        403,
-      );
     const peer = find(c.req.param('id'));
     if (!peer) return missing(c, c.req.param('id'));
     const wsId = c.req.param('wsId');

@@ -106,8 +106,8 @@ the owner chip is the one the team app draws.
   everyone as a member ("admin is a capability, not a lens"). The owner
   replaced it with the mirror: an admin sees here what the team app shows an
   admin — which includes other people's private chats, as it does there.
-- `GET /federation/v1/chats?scope=` (the older summary list) remains for
-  Settings' check only; nothing draws it.
+- Older clients can still request the summary at `GET /federation/v1/chats?scope=`.
+  Current clients use `/federation/v1/rail` for the sidebar and the Settings check.
 
 ## The UI (personal side)
 

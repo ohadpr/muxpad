@@ -9,6 +9,7 @@ import {
   readPeersFile,
   webUrlProblem,
 } from '../federation/peers.js';
+import { fetchFederation } from '../federation/transport.js';
 import { type InstallCheck, errText } from './check.js';
 
 /**
@@ -87,7 +88,7 @@ export function normalizePeerInput(
   }
   return {
     ok: true,
-    peer: { label, url: url.replace(/\/+$/, ''), webUrl: webRaw || null },
+    peer: { label, url: new URL(url).origin, webUrl: webRaw || null },
   };
 }
 
@@ -134,7 +135,7 @@ export function savePeer(
       ok: false,
       why: `${peersPath(dataDir)} is not usable (${f.problem}); fix or delete it by hand first`,
     };
-  const list = rawList(dataDir);
+  const list = f.file === 'ok' ? f.list : [];
   const entry = (pid: string) => ({
     id: pid,
     label: input.label,
@@ -208,7 +209,7 @@ function explainNetError(
 }
 
 async function getJson(
-  doFetch: typeof fetch,
+  doFetch: typeof fetchFederation,
   url: string,
   timeoutMs: number,
 ): Promise<{ status: number; body: unknown }> {
@@ -247,7 +248,7 @@ export async function checkPeer(
   webUrl: string | null,
   opts: { fetchImpl?: typeof fetch; timeoutMs?: number } = {},
 ): Promise<{ checks: InstallCheck[]; identity: PeerIdentity | null }> {
-  const doFetch = opts.fetchImpl ?? fetch;
+  const doFetch = opts.fetchImpl ?? fetchFederation;
   const timeoutMs = opts.timeoutMs ?? 8000;
   const base = url.replace(/\/+$/, '');
   const checks: InstallCheck[] = [];
@@ -379,7 +380,7 @@ export async function checkPeer(
     });
   } else {
     try {
-      const res = await doFetch(webUrl, {
+      const res = await (opts.fetchImpl ?? fetch)(webUrl, {
         method: 'GET',
         redirect: 'manual',
         signal: AbortSignal.timeout(timeoutMs),

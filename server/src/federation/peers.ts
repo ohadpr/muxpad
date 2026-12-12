@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isTailscaleAddress } from '../tailnet-hostname.js';
+import { fetchFederation } from './transport.js';
 
 /**
  * THE OTHER muxpad INSTANCES THIS ONE READS FROM — the personal side of
@@ -106,7 +107,7 @@ export function parsePeerEntry(
   const webUrl = typeof o.webUrl === 'string' && !webUrlProblem(o.webUrl) ? o.webUrl : null;
   return {
     ok: true,
-    peer: { id, label: label.slice(0, 40), url: url.replace(/\/+$/, ''), webUrl },
+    peer: { id, label: label.slice(0, 40), url: new URL(url).origin, webUrl },
   };
 }
 
@@ -192,7 +193,7 @@ async function peerCall(
   json: unknown,
   opts: { fetch?: typeof fetch; timeoutMs?: number },
 ): Promise<PeerResult> {
-  const f = opts.fetch ?? fetch;
+  const f = opts.fetch ?? fetchFederation;
   try {
     const res = await f(`${peer.url}${path}`, {
       method,

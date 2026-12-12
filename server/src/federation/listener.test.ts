@@ -1,6 +1,7 @@
 import type { AddressInfo } from 'node:net';
 import { serve } from '@hono/node-server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { checkPeer } from '../install/peers.js';
 import { openDb } from '../store/db.js';
 import { UserStore } from '../team/UserStore.js';
 import { teamAuthStartupError } from '../team/identity.js';
@@ -10,6 +11,9 @@ import {
   federationConfig,
   federationStartupError,
 } from './listener.js';
+import { peerGet } from './peers.js';
+import { mountFederationReads } from './scope.js';
+import { fetchFederation } from './transport.js';
 import { type Whois, parseWhois } from './whois.js';
 
 afterEach(() => vi.unstubAllEnvs());
@@ -31,6 +35,7 @@ function world(opts: { whois?: Whois; remote?: RemoteAddr | null } = {}) {
       return whois(a);
     },
     remoteOf: () => (opts.remote === undefined ? MAC : opts.remote),
+    routes: mountFederationReads(db),
   });
   const get = (path: string, headers: Record<string, string> = {}) =>
     app.request(path, { headers });
@@ -179,6 +184,25 @@ describe('federation identity comes from whois on the socket', () => {
 });
 
 describe('the real socket is what is judged', () => {
+  it('accepts the production peer client and settings probe', async () => {
+    const { app, asked, db } = world();
+    const server = serve({ fetch: app.fetch, port: 0, hostname: '127.0.0.1' });
+    await new Promise((r) => server.once('listening', r));
+    try {
+      const { port } = server.address() as AddressInfo;
+      const url = `http://127.0.0.1:${port}`;
+      const peer = { id: 'team', label: 'Team', url, webUrl: null };
+      expect(await peerGet(peer, '/federation/v1/rail')).toMatchObject({ ok: true });
+      const check = await checkPeer(url, null);
+      expect(check.identity).toEqual({ login: 'ana@example.com', role: 'member' });
+      expect(check.checks.find((c) => c.id === 'chats')?.state).toBe('ok');
+      expect(asked).toHaveLength(3);
+    } finally {
+      server.close();
+      db.close();
+    }
+  });
+
   it('a loopback connection is refused even when it forges X-Forwarded-For and the login header', async () => {
     vi.stubEnv('MUXPAD_AUTH_MODE', 'tailscale');
     const db = openDb(':memory:');
@@ -194,13 +218,17 @@ describe('the real socket is what is judged', () => {
     await new Promise((r) => server.once('listening', r));
     try {
       const { port } = server.address() as AddressInfo;
-      const res = await fetch(`http://127.0.0.1:${port}/federation/v1/whoami`, {
+      const res = await fetchFederation(`http://127.0.0.1:${port}/federation/v1/whoami`, {
+        method: 'GET',
+        redirect: 'error',
+        signal: AbortSignal.timeout(1000),
         headers: {
           'x-forwarded-for': '100.64.0.7',
           'tailscale-user-login': 'ana@example.com',
         },
       });
       expect(res.status).toBe(403);
+      expect(await res.json()).toMatchObject({ error: { code: 'not_tailnet' } });
       expect(asked).toEqual([]);
     } finally {
       server.close();

@@ -29,6 +29,11 @@ describe('peers.json', () => {
     ]);
   });
 
+  it('uses the parsed origin when joining the federation route', () => {
+    const [peer] = readPeers(dir({ peers: [{ ...TEAM, url: `${TEAM.url}?` }] }));
+    expect(peer?.url).toBe('http://100.64.0.10:7830');
+  });
+
   it('drops a peer whose url is off the tailnet, has credentials, or carries a path/query/hash', () => {
     expect(peerUrlProblem('http://muxpad.tailf00.ts.net:7830')).toBeNull();
     expect(peerUrlProblem('http://100.64.0.1:7830')).toBeNull();
