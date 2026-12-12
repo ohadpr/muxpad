@@ -5145,11 +5145,12 @@ export const ChatPane = memo(function ChatPane({
     }
   }, [session?.current_sid]);
   useEffect(() => {
-    if (provisionError && startBusy) {
-      window.clearTimeout(startStall.current);
-      setStartBusy(false);
-    }
-  }, [provisionError, startBusy]);
+    // A changed error can settle a retry. The error that was already on
+    // screen when the user pressed Start stays visible while it runs.
+    if (!provisionError) return;
+    window.clearTimeout(startStall.current);
+    setStartBusy(false);
+  }, [provisionError]);
   useEffect(
     () => () => {
       window.clearTimeout(startStall.current);

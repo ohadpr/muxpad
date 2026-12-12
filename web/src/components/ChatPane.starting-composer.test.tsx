@@ -67,10 +67,11 @@ async function setup(agentNative = true, session: unknown = null, connect = true
   );
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (url: string) => ({
-      ok: true,
-      json: async () => (url === '/api/tabs/all' ? { workspaces: [] } : []),
-    })),
+    vi.fn(async (url: string) =>
+      url.endsWith('/respawn')
+        ? new Response(null, { status: 204 })
+        : Response.json(url === '/api/tabs/all' ? { workspaces: [] } : []),
+    ),
   );
   host = document.createElement('div');
   document.body.appendChild(host);
@@ -144,6 +145,21 @@ it('closes again once the grace runs out with no runner (Start agent takes over)
   });
   expect(draft()).toBeNull();
   expect(host.textContent).toContain('Start agent');
+});
+
+it('keeps a retry locked while its previous provisioning error is still displayed', async () => {
+  const socket = await setup();
+  const snapshot = { t: 'session', mode: 'chat', session: null, hasMessages: false };
+  await act(async () => socket.frame({ ...snapshot, provisionError: 'ptyd disconnected' }));
+  const retry = [...host.querySelectorAll('button')].find((b) =>
+    /try again|start agent/i.test(b.textContent ?? ''),
+  )!;
+  await act(async () => retry.click());
+  expect(host.textContent).toContain('Starting…');
+  expect(host.contains(retry)).toBe(false);
+  await act(async () => socket.frame({ ...snapshot, provisionError: 'temporary spawn failure' }));
+  expect(host.textContent).toContain('Try again');
+  expect(host.textContent).toContain('temporary spawn failure');
 });
 
 it('stays shut for a pane that is not runner-owned', async () => {
