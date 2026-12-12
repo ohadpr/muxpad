@@ -1,12 +1,11 @@
-import type { ChatEvent } from '@muxpad/shared';
+import type { ChatEvent, Tab, Workspace } from '@muxpad/shared';
 import { ApiError, req } from '../api';
 
 /**
  * OTHER muxpad INSTANCES — the personal side of federation
  * (docs/team/FEDERATION.md). A peer's chats are NOT this muxpad's chats: they
- * live in the peer's database, are filtered there for the person the peer's
- * whois names, and are read-only here. Everything that draws one must say
- * which muxpad it belongs to.
+ * live in the peer's database and are filtered there for the person the peer's
+ * whois names. What is drawn here is what the peer itself would draw.
  */
 
 export interface Peer {
@@ -15,8 +14,6 @@ export interface Peer {
   /** The peer's own UI, where writing happens. */
   webUrl: string | null;
 }
-
-export type PeerScope = 'mine' | 'team';
 
 export interface PeerChat {
   id: string;
@@ -53,14 +50,34 @@ export const listPeers = () => req<{ peers: Peer[] }>('/api/peers');
 export const peerWhoami = (peer: string) =>
   req<PeerWhoami>(`/api/peers/${encodeURIComponent(peer)}/whoami`);
 
-export const peerChats = (peer: string, scope: PeerScope) =>
-  req<{ scope: PeerScope; chats: PeerChat[] }>(
-    `/api/peers/${encodeURIComponent(peer)}/chats?scope=${scope}`,
-  );
-
 export const peerChatEvents = (peer: string, tabId: string) =>
   req<{ chat: PeerChat; events: ChatEvent[]; complete: boolean }>(
     `/api/peers/${encodeURIComponent(peer)}/chats/${encodeURIComponent(tabId)}/events`,
+  );
+
+/**
+ * THE PEER'S RAIL, verbatim: the team app's own `GET /api/workspaces` and
+ * `GET /api/tabs?workspaceId=` for this person, decorated, ordered and filtered
+ * there. Drawn with the same components as a local rail — nothing renamed,
+ * regrouped or added.
+ */
+export interface PeerRail {
+  /** The caller's user id on the peer. */
+  me: string;
+  workspaces: Workspace[];
+  tabs: Record<string, Tab[]>;
+  /** The owners of the listed chats, for the owner chip. */
+  users: { id: string; email: string; name: string | null }[];
+}
+
+export const peerRail = (peer: string) =>
+  req<PeerRail>(`/api/peers/${encodeURIComponent(peer)}/rail`);
+
+/** A new chat in one of the peer's workspaces, as its own "+" makes one. */
+export const createPeerChat = (peer: string, workspaceId: string) =>
+  req<Tab>(
+    `/api/peers/${encodeURIComponent(peer)}/workspaces/${encodeURIComponent(workspaceId)}/chats`,
+    { method: 'POST', body: '{}' },
   );
 
 /**
@@ -111,72 +128,6 @@ export function subscribeOpenPeerChatTitle(l: () => void): () => void {
   return () => titleListeners.delete(l);
 }
 
-const SCOPE_KEY = (peer: string) => `muxpad.peer-scope.${peer}`;
-
-/** The widen switch, per peer, remembered on this device. Off (`mine`) by default. */
-export function storedScope(peer: string): PeerScope {
-  try {
-    return localStorage.getItem(SCOPE_KEY(peer)) === 'team' ? 'team' : 'mine';
-  } catch {
-    return 'mine';
-  }
-}
-
-export function storeScope(peer: string, scope: PeerScope): void {
-  try {
-    localStorage.setItem(SCOPE_KEY(peer), scope);
-  } catch {
-    // private mode: the switch just does not persist
-  }
-}
-
-/**
- * Where to reply: this chat in the peer's own UI when the peer says where it
- * is (`path`), else the peer's front page, else nothing to link to.
- */
-export function peerChatHref(
-  peer: Pick<Peer, 'webUrl'> | null,
-  chat: PeerChat | null,
-): string | null {
-  if (!peer?.webUrl) return null;
-  if (!chat?.path) return peer.webUrl;
-  try {
-    return new URL(chat.path, peer.webUrl).toString();
-  } catch {
-    return peer.webUrl;
-  }
-}
-
-/**
- * Whose a chat is, as a person would say it: "you", "alona", or — for a chat
- * the install made itself, which has no owner — "shared".
- */
-export function ownerWord(c: Pick<PeerChat, 'mine' | 'owner'>): string {
-  if (c.mine) return 'you';
-  return c.owner ? loginName(c.owner) : 'shared';
-}
-
-/** The possessive for a sentence: "your chat", "alona's chat", "a shared chat". */
-export function ownerPhrase(c: Pick<PeerChat, 'mine' | 'owner'>): string {
-  if (c.mine) return 'your chat';
-  return c.owner ? `${loginName(c.owner)}'s chat` : 'a shared chat (no owner)';
-}
-
-/**
- * A chat that was never named is "New chat" on the peer. That is not a name a
- * person can tell apart from the next one, so it is shown as untitled, with
- * the peer's headline when there is one.
- */
-export function chatTitle(c: Pick<PeerChat, 'name' | 'headline'>): {
-  text: string;
-  untitled: boolean;
-} {
-  const n = c.name.trim();
-  if (n && !/^new chat$/i.test(n)) return { text: n, untitled: false };
-  if (c.headline?.trim()) return { text: c.headline.trim(), untitled: false };
-  return { text: 'Untitled chat', untitled: true };
-}
-
 export type PeerProblemKind = 'unreachable' | 'unknown-you' | 'refused' | 'gone' | 'other';
 
 /**
@@ -215,6 +166,3 @@ export function peerProblem(e: unknown, label: string): { kind: PeerProblemKind;
   const msg = e instanceof Error ? e.message : String(e);
   return { kind: 'other', text: `${label} answered with an error: ${msg}` };
 }
-
-/** "bo@example.com" → "bo": people are shown by their login's local part. */
-export const loginName = (login: string | null) => (login ? (login.split('@')[0] ?? login) : '');

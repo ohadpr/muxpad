@@ -63,7 +63,7 @@ import {
 } from './federation/listener.js';
 import { mountFederationReads } from './federation/scope.js';
 import { tailscaledWhois } from './federation/whois.js';
-import { mountFederationSend } from './federation/writes.js';
+import { mountFederationWrites } from './federation/writes.js';
 import { createTailscaleFunnel, localFunnel } from './funnel.js';
 import { HostLinks } from './node-link/HostLinks.js';
 import { NodeLinks } from './node-link/NodeLinks.js';
@@ -741,8 +741,13 @@ if (federation) {
       db,
       whois: tailscaledWhois(),
       routes: (app) => {
-        mountFederationReads(db)(app);
-        mountFederationSend(db, agentBridge)(app);
+        mountFederationReads(db, cache)(app);
+        mountFederationWrites(db, {
+          bridge: agentBridge,
+          // paneRouter, as POST /api/tabs gets it (server.ts `lifecycle`): a
+          // workspace whose new chats go to another machine starts them there.
+          bootstrap: { db, ptyd: paneRouter, cache, events },
+        })(app);
       },
     }),
   );

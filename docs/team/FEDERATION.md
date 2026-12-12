@@ -85,89 +85,83 @@ be written by hand:
 The `url` must be a tailnet IPv4 or a `*.ts.net` name. No file = solo muxpad
 exactly as before. `/api/peers` exists only in solo mode.
 
-## Visibility (decided on the team instance)
+## Visibility: a mirror of the team app (decided on the team instance)
 
-The team instance filters in its own SQL (`federation/scope.ts`); the
-personal side relays the answer and never receives a wider list to trim.
+THE TEST: open the team muxpad in a browser as yourself and look at its rail.
+The peer section of the personal rail shows the same workspaces, the same
+chats, the same names, in the same order — nothing extra, nothing renamed.
 
-- **The caller is judged as a member, whatever their role.** Admin is a
-  capability, not a lens: an admin's federated view is computed exactly as a
-  member's (tested by demoting the admin and comparing).
-- **Private stays private.** Another person's private chat, or any chat in
-  another person's private workspace, never crosses — in any scope, to anyone,
-  admin included. Opening one by id is a 404, the same as a chat that does
-  not exist.
-- **`scope=mine` (default):** the chats you own, your private ones included.
-- **`scope=team` (the widen switch):** mine plus every chat a member may
-  watch — team-visible chats in team-visible workspaces (or in your own
-  private workspace), and install-made chats.
+So the rail is not computed by federation at all. `GET /federation/v1/rail`
+(`railFor` in `federation/scope.ts`) returns the team app's OWN two lists for
+the caller: `/api/workspaces` (WorkspaceStore + decorateWorkspace) and, per
+workspace, `/api/tabs?workspaceId=` (orderedTabsForWorkspace, the
+server-owned order), read under `runAs(caller)` and passed through the same
+list filter (`team/list-filter.ts`) the main listener applies. It adds the
+owners of the listed chats (id, email, name) and the caller's id there, so
+the owner chip is the one the team app draws.
 
-Why `mine` is the default rather than the member view: team mode is
-team-visible BY DEFAULT, so the member view is every colleague's chat — the
-"i dont want to pull alona's views" the owner ruled out. There is no
-per-person "shared with me" in team mode yet; when there is, it belongs in
-`mine`. If the owner wants the member view as the default instead, it is one
-line (`parseScope`).
-
-Terminals and retired chats are not listed. Opening a chat returns its recent
-tail (256 KB, at most 600 events), read through the same transcript chokepoint
-the team app uses.
+- **The caller's real account, not a member lens.** An earlier rule judged
+  everyone as a member ("admin is a capability, not a lens"). The owner
+  replaced it with the mirror: an admin sees here what the team app shows an
+  admin — which includes other people's private chats, as it does there.
+- Opening a chat (`/chats/:tabId/events`) and sending use the same rule:
+  `canSeeTab` on the real account. Any live tab the rail lists opens, even
+  one whose agent has not registered yet (it shows empty).
+- `GET /federation/v1/chats?scope=` (the older summary list) remains for
+  Settings' check only; nothing draws it.
 
 ## The UI (personal side)
 
-- Each peer is a WORKSPACE HEADING in the desktop rail, after the local
-  workspaces: the same WorkspaceNode and TabRow as local ones (`remote` mode in
-  NavTree.tsx), named by the peer's label with one quiet "remote" chip. Its
-  chats are ordinary rows saying WHO (you / a login / "shared" for an
-  install-made chat) and WHEN (the peer's clock, never negative). There is no
-  mine/team filter: the rail always asks for `scope=team`, which is yours plus
-  everything shared with you. When the peer's chats span more than one of its
-  workspaces, each gets a nested heading. Chats whose clock ran out (the
-  peer's own `done`, same rule as local) go under the same "older chats"
-  drawer. "+ New workspace" closes the whole list, under a rule.
-- Opening one stays in the app: `/peer/<peer>/<tab>` is a shell route, so the
-  rail does not change except for the active row, and the chat loads in the
-  pane.
-- A peer chat opens at `/peer/<peer>/<tab>` as an ORDINARY chat: no header
-  of its own (a local chat has none; the rail row, and on a phone the top
-  bar, names it), the transcript with tool runs folded to their names ("Ran
-  Bash ×2, Read"), and the ordinary composer. If the peer becomes
-  unreachable mid-read, the loaded copy stays under one line; if the chat is
-  deleted or made private, the copy stays and polling stops. It refreshes
-  every 5 s (1.5 s for a minute after you send); the list every 20 s.
-- Failures everywhere go through one wording (`peerProblem` in
-  `web/src/lib/peers.ts`): unreachable, can't tell who you are, won't let you
-  in, gone.
+- Each peer is one heading (its label, one quiet "remote" chip). Under it,
+  every one of its workspaces is an ordinary WorkspaceNode, and its chats are
+  the ordinary TabList and TabRow fed the peer's own Tab rows (NavTree.tsx,
+  `remote`): the same grouping, the same "older chats" drawer, the same owner
+  chip and lock. Nothing on this side names, sorts or groups. On the phone it
+  is the same, in the sheet, first.
+- Each peer workspace heading has the local "+": it creates a chat ON THE
+  PEER in that workspace, owned by you, and opens it (see Writes). A refusal
+  is a notice with the peer's words.
+- Opening one stays in the app: `/peer/<peer>/<tab>` is a shell route.
+- A peer chat opens as an ORDINARY chat: no header of its own (the phone's
+  top bar shows its name — the peer's name for it, verbatim), the transcript
+  with tool runs folded to their names, and the ordinary composer. It
+  refreshes every 5 s (1.5 s for a minute after you send); the rail every
+  20 s.
+- Failures go through one wording (`peerProblem` / `sendFailure` in
+  `web/src/lib/peers.ts`).
 
-## Writes: one — sending a message
+## Writes: two — send a message, create a chat
 
-The listener refuses every non-GET with 405 except ONE path:
-`POST /federation/v1/chats/:tabId/messages` with `{text}`
-(`server/src/federation/writes.ts`). Nothing else writes; it is not a proxy.
+The listener refuses every non-GET with 405 except TWO paths
+(`fedWriteAllowed` in `server/src/federation/writes.ts`). It is not a proxy.
 
-- **Who:** the whois-named caller, exactly as for reads. No header, no
-  second credential.
-- **May they:** decided by the TEAM instance, with the rule a browser
-  session of that person meets: `canActOnTab` on their real account. The
-  chat must also be visible under the member lens federation lists with, so
-  a send never reaches a chat the list hides — not visible is 404, visible
-  but not theirs to act on is 403. The Mac does not pre-authorise.
-- **What:** the HTTP send route's path — `stampSend` (a non-owner is tagged
-  `[from <name>]`), `agentBridge.send`, `recordAuthor` on acceptance. 202, or
-  409 with the runner's reason.
-- **The Mac:** `POST /api/peers/:id/chats/:tabId/messages` relays it
-  (`peerPost`: no credentials, no redirects, 15 s timeout). Its one local
-  rule: a pane principal is refused — an agent on the Mac must not post into
-  team chats under the owner's tailnet identity.
-- **In the UI:** the message shows at once, goes when the transcript has it,
-  and a failure (unreachable, refused, timed out, declined) puts the words
-  back in the composer with one "Not sent — …" line, as a local send does.
-- **Not the same as local:** the reply is not streamed. The link is
-  request/response, so the agent's answer lands whole on the next poll, and
-  there is no working indicator or Stop for a peer chat.
+1. `POST /federation/v1/chats/:tabId/messages` `{text}` — send.
+   `canSeeTab` (404) then `canActOnTab` (403) on the caller's real account,
+   then the HTTP send route's own path: `stampSend`, `agentBridge.send`,
+   `recordAuthor`. 202, or 409 with the runner's reason.
+2. `POST /federation/v1/workspaces/:wsId/chats` — create, as the team app's
+   own "+" does (`POST /api/tabs` with HOUSE_CHAT_CREATE). The gate is
+   guard.ts's for that request: the workspace must be one the caller can see
+   (404 otherwise). Then `bootstrapTab` under `runAs(caller)` — the shared
+   door the route, the CLI and the cron scheduler use: name "New chat",
+   owner the caller, agent bootstrap, claude, Chat mode, on whichever machine
+   that workspace sends new chats to (paneRouter, as the route has it). It
+   emits the events the team app's rail listens to and starts the runner.
+   No backend or model choice is offered: those are the team app's own
+   defaults for its "+", which has no picker either.
+
+- **Who:** the whois-named caller. No header, no second credential.
+- **The Mac:** `POST /api/peers/:id/chats/:tabId/messages` and
+  `POST /api/peers/:id/workspaces/:wsId/chats` relay (`peerPost`: no
+  credentials, no redirects, 15 s timeout) and pre-authorise nothing, except
+  that a pane principal is refused — an agent on the Mac must not act on the
+  team instance under the owner's tailnet identity.
+- **Not the same as local:** the reply is not streamed (request/response
+  link; it lands whole on the next poll); no working indicator or Stop. Opening
+  a peer chat does not mark it seen there, so a chat unread on the peer stays
+  bold here until it is read on the peer.
 
 ## Not covered yet
 
-- The phone's sheet rail does not show peers (desktop rail only).
 - No live updates over a socket; polling only.
 - Search, unread and Activity do not include peer chats.

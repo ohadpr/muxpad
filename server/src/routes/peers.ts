@@ -77,7 +77,11 @@ export function peersRoutes(deps: PeersRouteDeps) {
     const write = c.req.method !== 'GET' && c.req.method !== 'HEAD';
     const path = new URL(c.req.url).pathname;
     const isCheck = c.req.method === 'POST' && path.endsWith('/check');
-    const isSend = c.req.method === 'POST' && path.endsWith('/messages');
+    // The two writes INTO a peer (a message, a new chat) are the peer's to
+    // judge; their own guard below only keeps agents out.
+    const isSend =
+      c.req.method === 'POST' &&
+      (path.endsWith('/messages') || /\/workspaces\/[^/]+\/chats$/.test(path));
     if (write && !isCheck && !isSend && !isSignedInAdmin(principalOf(c)))
       return c.json(
         {
@@ -171,6 +175,43 @@ export function peersRoutes(deps: PeersRouteDeps) {
     if (!TAB_ID.test(tabId))
       return c.json({ error: { code: 'not_found', message: 'no such chat' } }, 404);
     return relay(c, await peerGet(peer, `/federation/v1/chats/${tabId}/events`, opts));
+  });
+
+  // THE PEER'S RAIL, verbatim: its own workspace and tab lists for this person.
+  app.get('/:id/rail', async (c) => {
+    const peer = find(c.req.param('id'));
+    if (!peer) return missing(c, c.req.param('id'));
+    return relay(c, await peerGet(peer, '/federation/v1/rail', opts));
+  });
+
+  // CREATE a chat in one of the peer's workspaces, as its own "+" does. The
+  // peer decides; the only local rule is the send's: no agent does this.
+  app.post('/:id/workspaces/:wsId/chats', async (c) => {
+    if (principalOf(c)?.kind === 'pane')
+      return c.json(
+        {
+          error: {
+            code: 'forbidden',
+            message: 'only you can create chats on another muxpad, not an agent',
+          },
+        },
+        403,
+      );
+    const peer = find(c.req.param('id'));
+    if (!peer) return missing(c, c.req.param('id'));
+    const wsId = c.req.param('wsId');
+    if (!TAB_ID.test(wsId))
+      return c.json({ error: { code: 'not_found', message: 'no such workspace' } }, 404);
+    const r = await peerPost(
+      peer,
+      `/federation/v1/workspaces/${wsId}/chats`,
+      {},
+      {
+        ...opts,
+        timeoutMs: 15000,
+      },
+    );
+    return r.ok ? c.json(r.body, 201) : relay(c, r);
   });
 
   // SEND a message into a peer chat. The peer decides whether this person may

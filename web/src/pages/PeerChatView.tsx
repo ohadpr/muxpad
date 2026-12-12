@@ -9,9 +9,7 @@ import {
   type Peer,
   type PeerChat,
   type PeerProblemKind,
-  chatTitle,
   listPeers,
-  ownerPhrase,
   peerChatEvents,
   peerProblem,
   sendFailure,
@@ -109,8 +107,9 @@ export function PeerChatView() {
   const label = peer?.label ?? peerId;
   const problem: { kind: PeerProblemKind; text: string } | null =
     failure === null ? null : peerProblem(failure, label);
-  const title = chat ? chatTitle(chat).text : '';
-  useDocumentTitle(chat ? `${title} — ${ownerPhrase(chat)} on ${label}` : label);
+  // The chat's own name, as the peer stores it — never one made up here.
+  const title = chat?.name ?? '';
+  useDocumentTitle(chat ? `${title} · ${label}` : `${label} · muxpad`);
   // The phone's top bar names the chat, as it does a local one.
   useEffect(() => {
     setOpenPeerChatTitle(title);

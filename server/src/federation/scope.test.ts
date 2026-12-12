@@ -176,23 +176,25 @@ describe('opening a chat', () => {
     expect(body.events.map((e) => e.text)).toEqual(['hello from bo']);
   });
 
-  it("another person's private chat is a 404 — to a member and to an admin", async () => {
+  it("another person's private chat: a member gets 404, an admin what the team app shows an admin", async () => {
     const { app, ids, as } = team();
-    for (const login of ['ana@example.com', 'boss@example.com']) {
-      as(login);
-      const res = await app.request(`/federation/v1/chats/${ids.boPriv}/events`);
-      expect(res.status).toBe(404);
-      expect(await res.text()).not.toContain('bo secret');
-    }
+    as('ana@example.com');
+    const res = await app.request(`/federation/v1/chats/${ids.boPriv}/events`);
+    expect(res.status).toBe(404);
+    expect(await res.text()).not.toContain('bo secret');
+    // The team app's own rule for an admin (canSeeTab): they see it there, so here.
     as('boss@example.com');
-    expect((await app.request(`/federation/v1/chats/${ids.anaPriv}/events`)).status).toBe(404);
+    expect((await app.request(`/federation/v1/chats/${ids.boPriv}/events`)).status).toBe(200);
   });
 
-  it('a terminal, a retired chat and a junk id are 404', async () => {
+  it('a retired chat and a junk id are 404; a tab with no agent opens empty', async () => {
     const { app, ids, as } = team();
     as('bo@example.com');
-    for (const id of [ids.boTerminal, ids.anaRetired, 'no-such', '..%2f..'])
+    for (const id of [ids.anaRetired, 'no-such', '..%2f..'])
       expect((await app.request(`/federation/v1/chats/${id}/events`)).status).toBe(404);
+    const term = await app.request(`/federation/v1/chats/${ids.boTerminal}/events`);
+    expect(term.status).toBe(200);
+    expect(((await term.json()) as { events: unknown[] }).events).toEqual([]);
   });
 });
 

@@ -148,7 +148,7 @@ describe('a peer chat opened here', () => {
     expect(sendBtn()).not.toBeNull();
     expect(host.textContent).toContain('hello from bo');
     expect(host.querySelector('.peer-chat-tools')?.textContent).toBe('Ran Bash ×2');
-    expect(document.title).toMatch(/bo chat — bo's chat on Team/);
+    expect(document.title).toBe('bo chat · Team');
     root.unmount();
   });
 

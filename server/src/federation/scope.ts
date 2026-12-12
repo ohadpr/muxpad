@@ -1,13 +1,20 @@
-import type { ChatEvent } from '@muxpad/shared';
+import type { ChatEvent, Tab, Workspace } from '@muxpad/shared';
 import type Database from 'better-sqlite3';
 import type { Hono } from 'hono';
 import { parseTailEvents } from '../chat/last-message.js';
 import { readTranscriptForPane } from '../chat/transcript-access.js';
+import { PtydCache, decorateWorkspace } from '../ptyd-cache.js';
 import { AgentSessionStore } from '../store/AgentSessionStore.js';
+import { WorkspaceStore } from '../store/WorkspaceStore.js';
+import { clockSnapshot } from '../tab-clock.js';
 import { tabLifecycle } from '../tab-clock.js';
+import { orderedTabsForWorkspace } from '../tab-list.js';
+import { UserStore } from '../team/UserStore.js';
 import type { UserRow } from '../team/UserStore.js';
 import { canSeeTab } from '../team/access.js';
+import { runAs } from '../team/actor.js';
 import type { Principal } from '../team/identity.js';
+import { makeRowFilter } from '../team/list-filter.js';
 import type { FedEnv } from './listener.js';
 
 /**
@@ -172,9 +179,11 @@ export async function chatEventsFor(
   user: UserRow,
   tabId: string,
 ): Promise<{ chat: FedChat; events: ChatEvent[]; complete: boolean } | null> {
-  const lens = memberLens(user);
-  const exists = db.prepare(`SELECT 1 FROM tabs t WHERE t.id = ? AND ${IS_CHAT}`).get(tabId);
-  if (!exists || !canSeeTab(db, lens, tabId)) return null;
+  // THE TEAM APP'S OWN RULE for this person — what a browser session of theirs
+  // may open — and any live tab, not only one whose runner has registered: a
+  // chat created a second ago is in their rail before its agent is up.
+  const exists = db.prepare('SELECT 1 FROM tabs WHERE id = ? AND retired_at IS NULL').get(tabId);
+  if (!exists || !canSeeTab(db, { kind: 'user', user }, tabId)) return null;
   const chat = chatRow(db, user, tabId);
   if (!chat) return null;
   const pane = db
@@ -213,9 +222,49 @@ function chatRow(db: Database.Database, user: UserRow, tabId: string): FedChat |
 
 const TAB_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
+/**
+ * THE RAIL, AS THE TEAM APP DRAWS IT FOR THIS PERSON — a mirror, not a summary.
+ *
+ * Exactly the two lists the team web app's own sidebar is built from:
+ * `GET /api/workspaces` (decorated by decorateWorkspace) and, per workspace,
+ * `GET /api/tabs?workspaceId=` (orderedTabsForWorkspace — the server-owned
+ * order). Read as the caller (runAs, so per-viewer fields such as unread are
+ * theirs) and passed through the SAME list filter the main listener applies
+ * on the way out (team/list-filter.ts). No renaming, no regrouping, no row
+ * the team app would not draw.
+ *
+ * `users` names the owners of the listed chats (id, email, name) so the
+ * reading side can draw the same owner chip; `me` is the caller's id there.
+ */
+export function railFor(db: Database.Database, cache: PtydCache, user: UserRow) {
+  const p: Principal = { kind: 'user', user };
+  return runAs(p, () => {
+    const snap = clockSnapshot(db);
+    const workspaces = new WorkspaceStore(db)
+      .list()
+      .map((w) => decorateWorkspace(cache, db, w, snap));
+    const tabs: Record<string, Tab[]> = {};
+    for (const w of workspaces)
+      tabs[w.id] = orderedTabsForWorkspace(db, cache, w.id, snap, { omitReportText: true });
+    const { out } = makeRowFilter(db, p).filter({ workspaces, tabs });
+    const shown = out as { workspaces: Workspace[]; tabs: Record<string, Tab[]> };
+    const kept = new Set(shown.workspaces.map((w) => w.id));
+    for (const id of Object.keys(shown.tabs)) if (!kept.has(id)) delete shown.tabs[id];
+    const owners = new Set<string>();
+    for (const list of Object.values(shown.tabs))
+      for (const t of list) if (t.owner_id) owners.add(t.owner_id);
+    const users = [...owners]
+      .map((id) => new UserStore(db).get(id))
+      .filter((u): u is UserRow => !!u)
+      .map((u) => ({ id: u.id, email: u.email, name: u.name }));
+    return { me: user.id, workspaces: shown.workspaces, tabs: shown.tabs, users };
+  });
+}
+
 /** The read routes, mounted on the federation listener (caller already named). */
-export function mountFederationReads(db: Database.Database) {
+export function mountFederationReads(db: Database.Database, cache: PtydCache = new PtydCache()) {
   return (app: Hono<FedEnv>) => {
+    app.get('/federation/v1/rail', (c) => c.json(railFor(db, cache, c.get('user'))));
     app.get('/federation/v1/chats', (c) => {
       const scope = parseScope(c.req.query('scope'));
       if (!scope)

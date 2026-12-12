@@ -4,6 +4,9 @@ import { join } from 'node:path';
 import { Hono } from 'hono';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AgentBridge } from '../agent-bridge.js';
+import { EventBus } from '../events.js';
+import { PtydCache } from '../ptyd-cache.js';
+import type { PtydClient } from '../ptyd-client/PtydClient.js';
 import { peersRoutes } from '../routes/peers.js';
 import { AgentSessionStore } from '../store/AgentSessionStore.js';
 import { PaneStore } from '../store/PaneStore.js';
@@ -15,7 +18,7 @@ import { runAs } from '../team/actor.js';
 import { type Principal, setPrincipal } from '../team/identity.js';
 import { createFederationApp } from './listener.js';
 import { mountFederationReads } from './scope.js';
-import { mountFederationSend } from './writes.js';
+import { mountFederationWrites } from './writes.js';
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -62,14 +65,32 @@ function team(bridgeReply: ReturnType<AgentBridge['send']> = { ok: true, queued:
       return bridgeReply;
     },
   } as unknown as AgentBridge;
+  const spawned: string[] = [];
+  const ptyd = {
+    socketPath: '/tmp/muxpad-fed-writes.sock',
+    ensurePane: async (spec: { id: string }) => {
+      spawned.push(spec.id);
+    },
+    killPane: async () => {},
+    getForegroundCommand: async () => null,
+    on: () => {},
+  } as unknown as PtydClient;
+  const cache = new PtydCache();
+  // A private workspace of bo's: ana cannot see it, so cannot create in it.
+  const boWs = runAs({ kind: 'user', user: bo }, () =>
+    new WorkspaceStore(db).create({ name: 'Bo only' }),
+  ).id;
+  db.prepare("UPDATE workspaces SET visibility = 'private' WHERE id = ?").run(boWs);
   let caller = 'ana@example.com';
   const app = createFederationApp({
     db,
     whois: async () => ({ ok: true, login: caller }),
     remoteOf: () => ({ address: '100.64.0.7', port: 40000 }),
     routes: (a) => {
-      mountFederationReads(db)(a);
-      mountFederationSend(db, bridge)(a);
+      mountFederationReads(db, cache)(a);
+      mountFederationWrites(db, { bridge, bootstrap: { db, ptyd, cache, events: new EventBus() } })(
+        a,
+      );
     },
   });
   const send = async (login: string, tabId: string, body: unknown = { text: 'hi there' }) => {
@@ -88,8 +109,25 @@ function team(bridgeReply: ReturnType<AgentBridge['send']> = { ok: true, queued:
     sent,
     send,
     paneOf,
+    ws,
+    boWs,
+    spawned,
     as: (l: string) => {
       caller = l;
+    },
+    create: async (login: string, wsId: string) => {
+      caller = login;
+      const res = await app.request(`/federation/v1/workspaces/${wsId}/chats`, { method: 'POST' });
+      return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+    },
+    rail: async (login: string) => {
+      caller = login;
+      return (await (await app.request('/federation/v1/rail')).json()) as {
+        me: string;
+        workspaces: { id: string; name: string }[];
+        tabs: Record<string, { id: string; name: string; owner_id: string | null }[]>;
+        users: { id: string; email: string }[];
+      };
     },
   };
 }
@@ -116,9 +154,9 @@ describe('sending into a chat over federation', () => {
     const { ids, sent, send } = team();
     expect((await send('ana@example.com', ids.boPriv)).status).toBe(404);
     expect((await send('ana@example.com', 'no-such-tab')).status).toBe(404);
-    // Even an admin: federation never shows another user's private chat.
-    expect((await send('boss@example.com', ids.boPriv)).status).toBe(404);
     expect(sent).toEqual([]);
+    // An admin may, exactly as in a browser session of theirs on the team app.
+    expect((await send('boss@example.com', ids.boPriv)).status).toBe(202);
   });
 
   it('an admin may send where a browser session of theirs may, tagged as a non-owner', async () => {
@@ -209,5 +247,112 @@ describe('the Mac relays a send; the peer decides', () => {
     const res = await mac(app, { kind: 'pane', paneId: 'p1', user: null } as never)(ids.anaTeam);
     expect(res.status).toBe(403);
     expect(sent).toEqual([]);
+  });
+});
+
+describe('creating a chat on the peer, as its own "+" does', () => {
+  it('creates a New chat in that workspace, owned by the caller, with its runner started', async () => {
+    const { create, ws, db, spawned, rail } = team();
+    const r = await create('ana@example.com', ws);
+    expect(r.status).toBe(201);
+    const row = db
+      .prepare(
+        'SELECT t.name, t.workspace_id, u.email FROM tabs t JOIN users u ON u.id = t.owner_id WHERE t.id = ?',
+      )
+      .get(r.body.id) as { name: string; workspace_id: string; email: string };
+    expect(row).toEqual({ name: 'New chat', workspace_id: ws, email: 'ana@example.com' });
+    const pane = db
+      .prepare('SELECT id, startup_cmd FROM panes WHERE tab_id = ?')
+      .get(r.body.id) as { id: string; startup_cmd: string };
+    expect(pane.startup_cmd).toMatch(/muxpad agent/);
+    expect(spawned).toContain(pane.id);
+    // …and it is in the caller's rail at once, under that workspace, by its real name.
+    const after = await rail('ana@example.com');
+    expect(after.tabs[ws]?.map((t) => t.name)).toContain('New chat');
+  });
+
+  it("refuses a workspace the caller cannot see, as the team app's guard does", async () => {
+    const { create, boWs, spawned } = team();
+    expect((await create('ana@example.com', boWs)).status).toBe(404);
+    expect((await create('ana@example.com', 'nope')).status).toBe(404);
+    expect(spawned).toEqual([]);
+  });
+
+  it('a second create verb is not a door to anything else', async () => {
+    const { app } = team();
+    for (const path of [
+      '/federation/v1/workspaces',
+      '/federation/v1/workspaces/x',
+      '/federation/v1/workspaces/x/chats/y',
+    ])
+      expect((await app.request(path, { method: 'POST' })).status).toBe(405);
+  });
+});
+
+describe("the rail is the team app's own lists, for this person", () => {
+  it('a member gets every workspace and the chats the team app shows them, in its order, by real name', async () => {
+    const { rail, ws, boWs, ids } = team();
+    const r = await rail('ana@example.com');
+    expect(r.workspaces.map((w) => w.id)).toEqual([ws]); // bo's private workspace is not drawn
+    expect(r.tabs[boWs]).toBeUndefined();
+    const names = r.tabs[ws]?.map((t) => t.name).sort();
+    // bo-private is hidden from ana; everything else is listed verbatim, unnamed or not.
+    expect(names).toEqual(['ana-team', 'bo-team', 'install-chat'].sort());
+    expect(r.tabs[ws]?.find((t) => t.id === ids.boPriv)).toBeUndefined();
+    expect(r.users.map((u) => u.email).sort()).toEqual(['ana@example.com', 'bo@example.com']);
+  });
+
+  it('an admin gets what the team app shows an admin', async () => {
+    const { rail, boWs } = team();
+    const r = await rail('boss@example.com');
+    expect(r.workspaces.map((w) => w.id)).toContain(boWs);
+  });
+});
+
+describe('the Mac relays the rail and a create; the peer decides', () => {
+  const macApp = (
+    peerApp: { request: (p: string, i?: RequestInit) => Response | Promise<Response> },
+    principal: Principal | null = null,
+  ) => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'muxpad-mac-'));
+    writeFileSync(
+      join(dataDir, 'peers.json'),
+      JSON.stringify({ peers: [{ id: 'trayo', label: 'Trayo', url: 'http://100.64.0.10:7830' }] }),
+    );
+    const f = (async (u: string, init?: RequestInit) =>
+      peerApp.request(new URL(u).pathname, init)) as unknown as typeof fetch;
+    const app = new Hono();
+    app.use('*', async (c, next) => {
+      setPrincipal(c.req.raw, principal);
+      await next();
+    });
+    app.route('/api/peers', peersRoutes({ dataDir, fetch: f }));
+    return app;
+  };
+
+  it('the rail through the Mac is byte-for-byte what the peer answered', async () => {
+    const { app, as } = team();
+    as('ana@example.com');
+    const direct = await (await app.request('/federation/v1/rail')).json();
+    const via = await (await macApp(app).request('/api/peers/trayo/rail')).json();
+    expect(via).toEqual(direct);
+  });
+
+  it('creates through the Mac; refused by the peer is relayed; an agent is refused here', async () => {
+    const { app, ws, boWs, as } = team();
+    as('ana@example.com');
+    const ok = await macApp(app).request(`/api/peers/trayo/workspaces/${ws}/chats`, {
+      method: 'POST',
+    });
+    expect(ok.status).toBe(201);
+    const no = await macApp(app).request(`/api/peers/trayo/workspaces/${boWs}/chats`, {
+      method: 'POST',
+    });
+    expect(no.status).toBe(404);
+    const agent = await macApp(app, { kind: 'pane', paneId: 'p', user: null } as never).request(
+      `/api/peers/trayo/workspaces/${ws}/chats`,
+      { method: 'POST' },
+    );
+    expect(agent.status).toBe(403);
   });
 });

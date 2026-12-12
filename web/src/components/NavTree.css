@@ -3968,28 +3968,6 @@ button.navtree-ws-name {
 .navtree-group[data-depth="1"] .navtree-tab-row {
   padding-left: calc(var(--nt-pad) + var(--nt-indent) * 2);
 }
-.navtree-tab-who,
-.navtree-tab-when {
-  flex: none;
-  color: var(--fg-dim);
-  font-size: var(--chrome-size-sm);
-  white-space: nowrap;
-}
-.navtree-tab-who {
-  margin-inline-end: 8px;
-  max-width: 7em;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-/* Another person's name is the news; "you" and "shared" are the expected. */
-.navtree-tab-who:not([data-who="you"]):not([data-who="shared"]) {
-  color: var(--fg);
-}
-.navtree-tab-when {
-  min-width: 2.2em;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
 .navtree-remote-note {
   margin: 2px 0 6px;
   padding: 0 var(--nt-air) 0 calc(var(--nt-pad) + var(--nt-indent) + 32px);
