@@ -161,13 +161,6 @@ async function click(el: Element | null | undefined): Promise<void> {
   });
 }
 
-/** The picker's rows, by the name they show. */
-function pickerRow(box: HTMLElement, name: string): Element | undefined {
-  return [...box.querySelectorAll('.navtree-wspick-name')].find((b) =>
-    (b.textContent ?? '').includes(name),
-  );
-}
-
 beforeEach(() => {
   CREATED = [];
   WENT = [];

@@ -1698,18 +1698,6 @@
    Absent renders nothing at all: the row is simply one line tall. There is no
    placeholder and no error state here by design (see the schema note on
    `headline`). */
-.navtree-tab-headline {
-  /* Same bidi treatment as the name — automatic direction, pinned alignment. */
-  text-align: left;
-  font-size: 0.71875rem;
-  line-height: 0.9375rem;
-  /* --fg-faint measured 3.26–5.58:1 on the rails; this is TEXT. */
-  color: var(--nt-ink-read-child);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 0;
-}
 /* The sheet's headline overrides are gone with the headline itself: the mobile
    rail is one line per chat, and that is what the deletion bought. */
 /* No active-row override any more. The headline's own --fg-faint was never the
@@ -1911,153 +1899,6 @@
 
    The wash is the status channel's own, so a pill and a mark of the same state
    are the same colour on every theme. */
-.navtree-row-pill {
-  --pill-hue: var(--status-quiet);
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex: 0 0 auto;
-  /* One CONTENT gutter from whatever precedes it, like every other pair on
-     this row. */
-  margin-left: var(--nt-gutter);
-  padding: 2.5px 6px 2.5px 5px;
-  border: 0;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--pill-hue) var(--status-chip-wash, 22%), transparent);
-  color: color-mix(in srgb, var(--pill-hue) 78%, var(--fg));
-  font-family: inherit;
-  font-size: 0.65625rem;
-  font-weight: 700;
-  line-height: 1.35;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.navtree-subs-pill[data-state="working"] {
-  --pill-hue: var(--status-working);
-}
-.navtree-subs-pill[data-state="ready"] {
-  --pill-hue: var(--status-ready);
-}
-.navtree-subs-pill[data-state="blocked"] {
-  --pill-hue: var(--status-blocked);
-}
-.navtree-subs-pill[data-state="dead"] {
-  --pill-hue: var(--status-dead);
-}
-/* QUIET — idle only. The rail's own ink rather than a status hue, because
-   "nothing is happening" is not a state the status channel owns: giving idle a
-   colour would put a mark on every group in the list.
-
-   OPEN GROUPS ARE NOT QUIET ANY MORE. They were, and the result was a row
-   whose only remaining state was the PARENT's: a chat with two running
-   sub-agents expanded under it wore a green tick and nothing else. The caret
-   says open; the hue says what the workers are doing. */
-.navtree-subs-pill[data-state="idle"] {
-  background: color-mix(in srgb, var(--fg) 11%, transparent);
-  color: var(--fg-dim);
-}
-/* ON THE SELECTED ROW IT NEEDS MORE. The row you are on is filled with the
-   accent at 20%, and a 22% wash of a status hue over that is the same fault
-   the completion card's chip had: one recipe, two surfaces, and on the louder
-   one it reads as nothing. Measured on alucard, an amber pill on the violet
-   selection was indistinguishable from the fill. The STEP is the fix, not a
-   different hue — the pill must stay the colour its state is everywhere. */
-.navtree-tab-row[data-active="true"] .navtree-row-pill {
-  background: color-mix(in srgb, var(--pill-hue) 40%, transparent);
-  color: color-mix(in srgb, var(--pill-hue) 40%, var(--fg));
-}
-.navtree-tab-row[data-active="true"] .navtree-subs-pill[data-state="idle"] {
-  background: color-mix(in srgb, var(--fg) 20%, transparent);
-  color: var(--fg);
-}
-.navtree-row-pill:hover {
-  background: color-mix(in srgb, var(--pill-hue) 34%, transparent);
-}
-.navtree-tab-row[data-active="true"] .navtree-row-pill:hover {
-  background: color-mix(in srgb, var(--pill-hue) 52%, transparent);
-}
-.navtree-subs-pill[data-state="idle"]:hover {
-  background: color-mix(in srgb, var(--fg) 18%, transparent);
-}
-/* Pane disclosures keep their layout glyph; sub-chat disclosures use words. */
-.navtree-row-pill-glyph {
-  display: inline-flex;
-  align-items: center;
-  flex: 0 0 auto;
-  opacity: 0.85;
-}
-.navtree-row-pill-glyph svg {
-  width: 10px;
-  height: 10px;
-}
-.navtree-row-pill > svg {
-  width: 12px;
-  height: 12px;
-  flex: 0 0 auto;
-  opacity: 0.7;
-}
-.navtree-row-pill-n {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-/* ON THE SHEET IT CARRIES THE WORDS. A 330px row has the space a 240px one
-   does not, and the breakdown's home on the desktop is a tooltip — which a
-   thumb cannot reach. Bigger too: this is a tap target in a list of 44px rows,
-   not a label beside 11.5px text. */
-.navtree[data-variant="sheet"] .navtree-row-pill {
-  padding: 3.5px 8px 3.5px 6px;
-  font-size: 0.71875rem;
-  min-height: 26px;
-  /* IT MAY SHRINK HERE, and only here. On the rail it carries a bare number
-     and is never the thing that has to give; with the breakdown in it, a long
-     name and a long pill on a narrow phone have to share one line. `-n`
-     already ellipsises and this is what lets it, so what goes is words — the
-     dot and the caret stay `flex: 0 0 auto` and the controls never shrink. */
-  flex-shrink: 1;
-  min-width: 0;
-}
-
-/* The pane list opens INSTANTLY, so its caret flips instantly too — an
-   animated chevron beside a snapping list reads as lag. (The rule it replaces
-   rotated a right-chevron 90°; this one is already a down-caret, so `open`
-   turns it up like every other disclosure in the rail.) */
-.navtree[data-variant="sheet"] .navtree-row-pill > svg {
-  width: 14px;
-  height: 14px;
-}
-
-/* The nested disclosure: the agents' work, inside the drawer and under the
-   chats you archived yourself. One step further in than the head above it and
-   one step quieter, so the nesting is legible without a second kind of
-   control — it IS the done head, indented. */
-.navtree-done-head.-subs {
-  padding-top: 6px;
-  /* The same +32px the head above carries, for the same reason: its caret
-     trails too, and the label keeps its indent. */
-  padding-left: calc(var(--nt-pad) + var(--nt-indent) * 2 + 32px);
-  font-size: 0.75rem;
-}
-
-/* Whose work these were. The parent is NOT drawn as a row: it may be live with
-   a row of its own above, or done with one beside these, and either way a
-   second clickable copy would be one chat appearing twice in a list. No chip,
-   no state mark, no hover, no hit target — and `aria-hidden`, because each
-   sub-chat's own title already names its parent and a decorative label between
-   rows is one more thing between the reader and the list. */
-.navtree-done-parent {
-  padding: 8px var(--nt-air) 2px calc(var(--nt-pad) + var(--nt-indent) * 2);
-  font-size: 0.71875rem;
-  font-weight: 600;
-  /* --fg-faint measured 3.26–5.58:1 on the rails; this is TEXT. */
-  color: var(--nt-ink-read-child);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  pointer-events: none;
-}
-
 /* A done chat's row is quieter still — it has left the live list, and the only
    reason it is on screen at all is that you opened the drawer to look. The
    chip already says it (a dashed outline round a ghosted emoji); this stops
@@ -2088,7 +1929,7 @@
    time's last digit would, and nothing aligns to the cell's LEFT edge. Measured:
    46px reserved for an 13px glyph, all of it taken off the name. Most schedules
    are not due today, so this is most scheduled rows. */
-.navtree-tab-rail:not(:has(.navtree-cron-time)):not(:has(.navtree-tab-ws)) {
+.navtree-tab-rail:not(:has(.navtree-cron-time)) {
   min-width: 0;
 }
 /* No schedule: no width AND no gutter. Most rows are this one. */
@@ -2202,49 +2043,6 @@
   background: var(--armed-fill);
   color: var(--bg);
 }
-/* …and on the sheet, where the resting × is deliberately 16% opaque and the
-   armed one must not be. Specificity, not duplication of intent. */
-.navtree[data-variant="sheet"] .navtree-wspick-row .navtree-close.-armed {
-  opacity: 1;
-}
-
-/* Sheet: the WORKSPACE-PICKER rows keep their × (not swipeable). CHAT rows on
-   the sheet render no × at all — pin, mark-unread and close live under the row
-   behind a left swipe. */
-.navtree[data-variant="sheet"] .navtree-wspick-row .navtree-close {
-  flex-basis: var(--nt-hit);
-  width: var(--nt-hit);
-  height: var(--nt-hit); /* touch needs the full hit square */
-  /* Kept faint so the always-on column of ×'s recedes to a hint instead of a
-     heavy stripe down the edge — the full hit-square is still there, it's just
-     quiet until you reach for it (press → full below). */
-  opacity: 0.16;
-}
-/* The row you're on gets a slightly more present × — it's the one you're most
-   likely to close, so it shouldn't need hunting. */
-.navtree[data-variant="sheet"] .navtree-wspick-row[data-active="true"] .navtree-close {
-  opacity: 0.4;
-}
-/* ── WHEN THE BUTTONS COME OUT ──────────────────────────────────────────────
-   A KEYBOARD focus, not any focus, and that is the whole of one of the three
-   complaints about the right-hand side of a row.
-
-   Clicking a chat moves focus to its link and leaves it there for as long as
-   you are in that chat — so `:focus-within` was true on the ACTIVE row
-   permanently, and the row you are actually using was the one row wearing a pin
-   and an archive button at all times, with its spinner or its schedule beside
-   them. It read as a hover state that had got stuck, because it was one.
-
-   Tab and workspace rows answer "did they arrive here by keyboard?" with
-   `data-kbd` on the root (lib/keyboard-modality: set on a key, cleared on
-   pointerdown) plus `:focus-within`, so tabbing to a row still reveals its
-   controls — they must stay reachable without a mouse — and clicking one no
-   longer pins them open. NOT `:has(:focus-visible)`: measured A-B-A-B in
-   HeadlessChrome 156 (299 nav rows), `:has(:focus-visible)` added ~1.8x
-   style-recalc overhead on 20-row sidebar status/name ticks (0.68 ms vs
-   0.38 ms). `:where()` keeps the flag out of specificity, so these arms weigh
-   the same as their `:hover` twins. */
-.navtree-wspick-row:hover .navtree-close,
 .navtree-ws-row:hover .navtree-close,
 :where(:root[data-kbd]) .navtree-ws-row:focus-within .navtree-close,
 .navtree-tab-row:hover .navtree-close,
@@ -2284,9 +2082,7 @@
    laid out entirely, so the cell shrinks to the glyph and the gutter accounting
    is the same one the rest of this grid does with `:empty`. */
 .navtree-tab-row:hover > .navtree-tab-rail > .navtree-cron,
-:where(:root[data-kbd]) .navtree-tab-row:focus-within > .navtree-tab-rail > .navtree-cron,
-.navtree-tab-row:hover > .navtree-tab-rail > .navtree-tab-ws,
-:where(:root[data-kbd]) .navtree-tab-row:focus-within > .navtree-tab-rail > .navtree-tab-ws {
+:where(:root[data-kbd]) .navtree-tab-row:focus-within > .navtree-tab-rail > .navtree-cron {
   display: none;
 }
 
@@ -2340,58 +2136,9 @@
    `📌 ◷ 23:30`, two unrelated marks reading as one chip.
 
    Touch never renders this button; the sheet's swipe tray owns pin/unpin. */
-.navtree-pin:hover {
-  background: var(--bg-hover);
-  color: var(--accent);
-}
-.navtree-tab-row:hover .navtree-pin.is-pinned,
-:where(:root[data-kbd]) .navtree-tab-row:focus-within .navtree-pin.is-pinned {
-  color: var(--accent);
-}
-
-/* ─── THE SPECIFICITY TRAP IS GONE WITH THE SLAB ──────────────────────────
-   What stood here re-inked the × and the pinned pin against the block, and had
-   to be declared at the FOOT of this section rather than with the other
-   active-row rules: `.navtree-tab-row:hover .navtree-pin.is-pinned` above is
-   (0,4,0), and so is any override written with `[data-active="true"]`, so the tie
-   went to source order. Written 240 lines earlier it LOST, and a pinned active
-   tab drew its pin in --accent on an --accent block — 1.00:1, an invisible glyph
-   inside a perfectly visible hover square.
-   Over a wash --accent IS the right ink for a pinned pin, on the selected row
-   exactly as on every other row, so there is no override to place and no tie to
-   lose. The trap was a property of the fill, not of the cascade. */
-
-/* The × keeps its destructive red wherever it lives, and over a wash it simply
-   KEEPS it: --danger reads on the rail's own surface, which is what the wash
-   leaves under it. The rule survives only to put the hover SQUARE on the rail's
-   own hover step instead of the theme token — a nudge, where it used to be an
-   inversion (`background: var(--accent-fg)`, a white plate, because red on a
-   saturated accent is unreadable). Kept rather than deleted because it is the
-   guard the archive mirror below is measured against; see that comment. */
-.navtree-tab-row[data-active="true"] button.navtree-close:not(.navtree-pin):hover {
+.navtree-tab-row[data-active="true"] button.navtree-close:hover {
   background-color: var(--nt-hover);
   color: var(--danger);
-}
-
-/* ─── ARCHIVE is not destructive, and must not hover red ──────────────────
-   It borrows `.navtree-close` for its geometry (the hit box, the hover square,
-   the reveal-on-hover timing — all of which it wants) and then has to take the
-   MEANING back out: `.navtree-close:hover` paints --danger, and the two rules
-   above paint it on the accent block too. A red hover on the one action in this
-   rail that cannot lose anything would teach exactly the lesson that stopped
-   the old × from ever being used.
-   Each override MIRRORS its danger rule's selector exactly — including the
-   `:not(.navtree-pin)` on the active-row one, which is not decoration. That
-   pseudo-class is worth a specificity point: without it this selector is (0,4,1)
-   against the danger rule's (0,5,1) and LOSES despite coming later, so the
-   archive button hovered red on the selected row and only there. Measured in a
-   real engine, then pinned by a test — do not "simplify" it away. */
-.navtree-archive:hover {
-  color: var(--accent);
-}
-.navtree-tab-row[data-active="true"] button.navtree-archive:not(.navtree-pin):hover {
-  background-color: var(--nt-hover);
-  color: var(--accent);
 }
 
 /* The chevron and the count chip used to be re-inked here too, "because both
@@ -2430,13 +2177,6 @@
 
    So this element stays and its border does not: it is the gap that keeps the
    pinned block from running into the rest, and nothing else. */
-.navtree-pin-divider {
-  height: 0;
-  /* NO GAP EITHER. The spacing was the last thing still saying "these rows are
-     different" from between them instead of on them; with the rows filled it is
-     a hole in the list for no reason. */
-  margin: 0;
-}
 
 /* …AND THE MARK'S TRACK IS RESERVED ON A PINNED ROW, so the pin cannot move.
    RowMark renders NO ELEMENT when a row is idle — deliberately, so the last
@@ -2468,9 +2208,6 @@
    fill costs nothing. Its accent colour stays, because a LIT pin and an unlit
    one are different things when both are revealed: lit means "clicking
    unpins". */
-.navtree-tab-row > .navtree-tab-rail > .navtree-pin.is-pinned {
-  color: var(--accent);
-}
 
 /* Unread = "done, unreviewed" — an agent finished a turn here while you weren't
    looking, or you marked it. A BOLD name, like unread mail: orthogonal to the
@@ -3224,22 +2961,6 @@ body.sidenav-resizing iframe {
 .navtree-bar[hidden] {
   display: none;
 }
-.navtree-bar-ws {
-  /* Takes the slack, so the two glyphs sit against the trailing edge. */
-  flex: 1;
-  min-inline-size: 0;
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  background: transparent;
-  border: 0;
-  padding: 0;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-  touch-action: manipulation;
-  -webkit-tap-highlight-color: transparent;
-}
 .navtree-bar-wsname {
   min-inline-size: 0;
   overflow: hidden;
@@ -3422,18 +3143,14 @@ body.sidenav-resizing iframe {
    move it onto the sheet's leading edge, so its caret lines up with the emoji
    column instead of the desktop rail's narrower one. */
 .navtree[data-variant="sheet"] .navtree-done-head,
-.navtree[data-variant="sheet"] .navtree-done-parent {
-  padding-inline-start: var(--nt-rail-lead);
-}
-/* …except the nested one, which has to stay visibly nested. */
-.navtree[data-variant="sheet"] .navtree-done-head.-subs {
-  padding-inline-start: calc(var(--nt-rail-lead) + var(--nt-indent));
-}
 /* A done chat is quieter, same as desktop. The shared rule cannot reach these
    rows: it is a SIBLING selector, and on this surface every row is wrapped in
    its own swipe shell — so the rows are not siblings of the header, the shells
    are. Matching the shell is the whole fix. */
-.navtree[data-variant="sheet"] .navtree-done-head ~ .swiperow .navtree-name-text,
+  .navtree[data-variant="sheet"]
+  .navtree-done-head
+  ~ .swiperow
+  .navtree-name-text,
 .navtree[data-variant="sheet"]
   .navtree-done-head
   ~ .swiperow
@@ -3447,19 +3164,6 @@ body.sidenav-resizing iframe {
   /* A size down as well as a rung of ink — see THE PHONE'S TYPE SCALE. */
   font-size: 0.9375rem;
   font-weight: 400;
-}
-/* The dot stands in the emoji's box, so it has to BE that box — otherwise the
-   flex line closes up around a 6px mark and the name jumps left by 14px on
-   every child row, which is the column this whole rule exists to hold. */
-.navtree[data-variant="sheet"] .navtree-rail-dot {
-  flex: 0 0 var(--nt-rail-emoji);
-  inline-size: var(--nt-rail-emoji);
-  block-size: var(--nt-rail-emoji);
-  /* The BOX stays and the mark goes — the trunk says "child" now, and a dot
-     sitting where the elbow lands is a second mark for one meaning. Hiding
-     rather than removing keeps the column, which is the thing holding every
-     child name on one x (see the comment above). */
-  visibility: hidden;
 }
 
 /* ─── The name, and THE BIDI FIX ──────────────────────────────────────────
@@ -3671,86 +3375,6 @@ body.sidenav-resizing iframe {
    surface you arrive at on purpose and leave immediately, not one you scroll
    past, so the mis-tap argument that moved the chat rows' × behind a swipe does
    not apply, and closing a workspace has no other route on touch. */
-.navtree-wspick-row {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: var(--nt-rail-gap);
-  block-size: var(--nt-rail-h);
-  padding-inline: var(--nt-rail-lead) var(--nt-rail-trail);
-}
-.navtree-wspick-row[data-active="true"] {
-  background-color: var(--nt-sel);
-}
-.navtree-wspick-row[data-pressing="true"]:not([data-active="true"]) {
-  background-color: var(--bg-hover);
-}
-.navtree-wspick-name {
-  flex: 1;
-  min-inline-size: 0;
-  display: flex;
-  align-items: center;
-  align-self: stretch;
-  background: transparent;
-  border: 0;
-  padding: 0;
-  color: inherit;
-  font: inherit;
-  font-size: 0.9375rem;
-  text-align: start;
-  cursor: pointer;
-  touch-action: manipulation;
-  -webkit-tap-highlight-color: transparent;
-  -webkit-touch-callout: none;
-  -webkit-user-select: none;
-  user-select: none;
-}
-.navtree-wspick-row[data-active="true"] .navtree-name-text {
-  font-weight: 550;
-}
-/* The picker's tail marks sit beside a name that GROWS (this list has no bidi
-   column to protect — every row is one workspace name, and the × is the fixed
-   point), so they need no auto margin of their own. */
-.navtree-wspick-row > .navtree-rail-mark {
-  flex: 0 0 auto;
-  margin-inline-start: var(--nt-rail-gap);
-}
-
-/* ─── …and the same picker on the RAIL ────────────────────────────────────
-   Same markup, same component, the rail's own numbers. The four --nt-rail-*
-   tokens above are declared on the SHEET variant only (they describe a 44px
-   thumb row and nothing else), so a row that simply inherited them here would
-   come out with no height and no insets at all. These are the rail's three
-   steps — the ones every other row on this surface is built from — so the
-   picker cannot drift away from the list it replaces.
-   It is a pill like every other rail row, not a full-bleed band: the bleed is
-   the sheet's language, and the rail's rows float off its edges. */
-.navtree[data-variant="sidebar"] .navtree-wspick-row {
-  gap: var(--nt-gutter);
-  block-size: var(--nt-row-ws);
-  padding-inline: var(--nt-pad) var(--nt-air);
-  margin-inline: 8px;
-  border-radius: 4px;
-}
-.navtree[data-variant="sidebar"] .navtree-wspick-row:hover {
-  background-color: var(--bg-hover);
-}
-.navtree[data-variant="sidebar"] .navtree-wspick-name {
-  /* The sheet bumps its rows to 15px for a thumb; the rail reads at its own
-     14px, like every row beside it. */
-  font-size: inherit;
-}
-/* --nt-rail-gap does not exist here (see above), so the note would sit flush
-   against the name it trails. */
-.navtree[data-variant="sidebar"] .navtree-wspick-note {
-  padding-inline-start: var(--nt-air);
-}
-
-/* The create surface's caption — "New tab in…". A label, at the quiet weight
-   the done-drawer head uses, saying what clicking a row in THIS list does.
-   The switch surface has none: it is the navigator, and a caption over the
-   navigator says nothing. */
-
 /* ── A WORKER IS QUIETER, NOT INDENTED ──────────────────────────────────────
    A sub-chat that is still running is a row on the rail again (see
    `groupChats`), and it has to read as somebody else's work without costing a

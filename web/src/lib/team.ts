@@ -49,11 +49,6 @@ export function fetchTeamUsers(): Promise<Map<string, TeamUser>> {
   return usersCached;
 }
 
-/** Test seam. */
-export function resetTeamUsersCache(): void {
-  usersCached = null;
-}
-
 const NO_USERS: ReadonlyMap<string, TeamUser> = new Map();
 
 /** The team directory on a team server; empty (and no request) otherwise. */
@@ -85,10 +80,4 @@ export function useTeamMe(): Me | null {
     };
   }, []);
   return me;
-}
-
-/** Ask the Settings dialog to open on a section (it listens for this). */
-export const OPEN_SETTINGS_EVENT = 'muxpad:open-settings';
-export function openSettings(section: 'account' = 'account'): void {
-  window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_EVENT, { detail: { section } }));
 }

@@ -280,19 +280,6 @@
 .settings-dialog .settings-themes .theme-grid {
   margin-top: 0;
 }
-/* The way back to the default. Quiet — it is the exception, not the action
-   you came for — and full width so it reads as belonging to the grid above
-   rather than floating beside it. */
-.settings-theme-default {
-  margin-top: 10px;
-  width: 100%;
-  font-size: 0.8125rem;
-  color: var(--settings-muted);
-}
-.settings-theme-default:hover {
-  color: var(--fg);
-}
-
 .theme-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
@@ -541,19 +528,6 @@
 }
 .settings-details code {
   font: 0.75rem var(--chrome-font);
-}
-.settings-steps {
-  list-style: none;
-  padding: 0;
-  margin: 20px 0 0;
-}
-.settings-steps > li {
-  padding: 16px 0;
-  border-top: 1px solid var(--settings-line);
-}
-.settings-steps > li > strong {
-  font-size: 0.8125rem;
-  font-weight: 600;
 }
 .settings-enrollment {
   display: flex;
@@ -813,14 +787,6 @@
   border-top: 1px solid var(--border);
   margin-top: 16px;
   padding-top: 16px;
-}
-.settings-checklist {
-  padding-left: 22px;
-  display: grid;
-  gap: 14px;
-}
-.settings-checklist li {
-  padding-left: 2px;
 }
 .settings-setup-command {
   margin: 16px 0;

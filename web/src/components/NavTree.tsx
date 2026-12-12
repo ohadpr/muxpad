@@ -9,7 +9,6 @@ import { openClaudeConnect } from '../lib/claude-onboarding';
 import { openCommandPalette, paletteChordLabel } from '../lib/command-palette';
 import { railViewFor } from '../lib/desktop-destinations';
 import { createDragOrigin } from '../lib/drag-origin';
-import { clearFollowTarget, setFollowTarget } from '../lib/follow-tab';
 import { displayName } from '../lib/me';
 import { pushUndo } from '../lib/move-undo-store';
 import { isExpanded, setExpanded, toggleExpanded, useNavExpansion } from '../lib/nav-expansion';
@@ -26,7 +25,6 @@ import {
   peerRail,
 } from '../lib/peers';
 import { useRailView } from '../lib/rail-view';
-import { activeAge } from '../lib/short-age';
 import { setTabVisibility } from '../lib/tab-access';
 import { initials, isTeamShell, useTeamMe, useTeamUsers } from '../lib/team';
 
@@ -37,7 +35,6 @@ import { PreviewList } from './ChatPreviewList';
 import { reorderByDrop } from '../lib/reorder';
 import { orderAfterDrop } from '../lib/tab-drag';
 import { tabRowActions } from '../lib/tab-row-actions';
-import { useAllChats } from '../lib/use-all-chats';
 import { useArmed } from '../lib/use-armed';
 import { useDismissable } from '../lib/use-dismissable';
 import { useRailUnreadRows } from '../lib/use-unread';
@@ -49,9 +46,8 @@ import {
   useWorkspaces,
   visibleWorkspaces,
 } from '../workspaces';
-import { ChatChip, chatTooltip, isChatDone, isChatRetired } from './ChatChip';
-import { NewTabButton } from './NewTabButton';
-import { StateChip } from './StateChip';
+import { ChatChip, chatTooltip, isChatDone } from './ChatChip';
+import './StateChip.css';
 import { SwipeRow } from './SwipeRow';
 import { SvgClose } from './icons';
 import './NavTree.css';
@@ -1195,45 +1191,9 @@ function SheetRail({
   const { workspaces: allWorkspaces } = useWorkspaces();
   const workspaces = visibleWorkspaces(allWorkspaces);
   const [editing, setEditing] = useState<Editing>(null);
-  /**
-   * Which surface the scroller is showing. `null` — the chats — is the resting
-   * state and by far the common one; the picker is a detour you come straight
-   * back from. ONE list answers two questions:
-   *   'switch'  the bar's `Name ⌄` — show me THAT workspace's chats.
-   *   'create'  the bar's "+", in the flat view only — put the new chat THERE.
-   */
-  const [picking, setPicking] = useState<'switch' | null>(null);
-  const [busy, setBusy] = useState(false);
-  // Which workspace's chats are listed. Follows the URL, until you pick
-  // another one from the bar — looking at another workspace's chats must not
-  // require navigating into it first. A picked workspace that then disappears
-  // falls back to the active one via the lookup below.
   // Same store the rail uses, so a workspace you opened on one surface is
   // open on the other.
   const expansion = useNavExpansion();
-  const [picked, setPicked] = useState<string | null>(null);
-  const shown =
-    workspaces.find((w) => w.slug === (picked ?? activeWorkspaceSlug)) ??
-    workspaces.find((w) => w.slug === activeWorkspaceSlug) ??
-    workspaces[0];
-
-  // The bar says which workspace you are looking at, and that is also where its
-  // "+" creates — one answer, already on screen, so the button never has to ask.
-  const barLabel = shown?.name ?? 'Workspaces';
-  const newChatIn = shown;
-
-  const newChat = async (target: Workspace) => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      await createHouseTab(target, navigate, onNavigate);
-      setPicking(null);
-    } catch (err) {
-      console.error('createTab failed', err);
-    } finally {
-      setBusy(false);
-    }
-  };
 
   return (
     <nav className="navtree" data-variant="sheet" aria-label="Chats">
@@ -1358,187 +1318,6 @@ function SheetRail({
  * answer to "where", and it already makes the workspace AND its house chat in
  * one go — which is precisely what picking an existing one does.
  */
-function WorkspacePickList({
-  workspaces,
-  shownId,
-  editing,
-  setEditing,
-  onPick,
-  onNavigate,
-}: {
-  workspaces: Workspace[];
-  /** The row drawn as current — the workspace whose chats are on screen. */
-  shownId: string | null;
-  editing: Editing;
-  setEditing: (e: Editing) => void;
-  onPick: (w: Workspace) => void;
-  onNavigate?: (() => void) | undefined;
-}) {
-  const navigate = useNavigate();
-  const [creating, setCreating] = useState(false);
-
-  const createWorkspace = async () => {
-    if (creating) return;
-    setCreating(true);
-    try {
-      // Bootstrap workspace + first Chat in one go so you land somewhere
-      // usable — identical to what the bar's "+" makes inside a workspace.
-      const w = await api.createWorkspace();
-      await createHouseTab(w, navigate, onNavigate);
-    } catch (err) {
-      console.error('createWorkspace failed', err);
-    } finally {
-      setCreating(false);
-    }
-  };
-
-  const closeWorkspace = async (e: React.MouseEvent, w: Workspace) => {
-    e.stopPropagation();
-    e.preventDefault();
-    // The confirmation is the × itself (ArmedClose), not a dialog: this row
-    // lives on the sheet, where `window.confirm` is silently a no-op — which
-    // is why a thumb used to be able to delete a workspace in one tap.
-    try {
-      await api.deleteWorkspace(w.id);
-      await refreshWorkspaces();
-    } catch (err) {
-      console.error('deleteWorkspace failed', err);
-      noticeFromError(`Couldn't close "${w.name}".`, err);
-    }
-  };
-
-  return (
-    // No focus trap and no tabIndex: this is a column of buttons in the
-    // document flow, so Tab walks into it and Tab walks back out. It used to
-    // catch Escape too, for the create surface — a detour you could cancel back
-    // to the chats. The switch surface has no "before" to go back to (picking a
-    // workspace IS the navigation), and it is the only surface left.
-    <div className="navtree-tab-list">
-      {workspaces.map((w) => (
-        <WorkspacePickRow
-          key={w.id}
-          workspace={w}
-          choosing={false}
-          isShown={w.id === shownId}
-          isEditing={editing?.kind === 'workspace' && editing.id === w.id}
-          setEditing={setEditing}
-          onPick={() => onPick(w)}
-          onClose={(e) => void closeWorkspace(e, w)}
-        />
-      ))}
-      <button
-        type="button"
-        className="navtree-add navtree-new-workspace"
-        onClick={() => void createWorkspace()}
-        disabled={creating}
-      >
-        {creating ? 'Creating…' : '+ New workspace'}
-      </button>
-      {/* NO ARTIFACTS/APPS FOOT HERE ANY MORE — see the sheet's own list, which
-          is where it moved to. This list answers "which workspace", and it is
-          a detour you come straight back from; two destinations that belong to
-          no workspace were the one thing on it that was not an answer to its
-          question, and putting them here is what made them two taps deep on a
-          phone. */}
-    </div>
-  );
-}
-
-function WorkspacePickRow({
-  workspace,
-  choosing,
-  isShown,
-  isEditing,
-  setEditing,
-  onPick,
-  onClose,
-}: {
-  workspace: Workspace;
-  /** Answering "where does the new chat go" rather than "show me that
-   *  workspace". Strips the row to a destination — no ×, no long-press
-   *  rename, no state mark; see the list's header for why each one goes. */
-  choosing: boolean;
-  isShown: boolean;
-  isEditing: boolean;
-  setEditing: (e: Editing) => void;
-  onPick: () => void;
-  onClose: (e: React.MouseEvent) => void;
-}) {
-  // Long-press renames, exactly as it did on the row this replaces.
-  const { pressing, handlers } = useLongPress({
-    onLongPress: () => setEditing({ kind: 'workspace', id: workspace.id }),
-    fireOnTimer: true,
-  });
-  if (isEditing) {
-    return (
-      <div className="navtree-wspick-row">
-        <RenameInput
-          initial={workspace.name}
-          onCommit={async (name) => {
-            setEditing(null);
-            if (!name || name === workspace.name) return;
-            try {
-              await api.patchWorkspace(workspace.id, { name });
-            } catch (err) {
-              console.error('rename workspace failed', err);
-            }
-            await refreshWorkspaces();
-          }}
-          onCancel={() => setEditing(null)}
-        />
-      </div>
-    );
-  }
-  if (choosing) {
-    return (
-      <div className="navtree-wspick-row" data-active={isShown ? 'true' : undefined}>
-        <button type="button" className="navtree-wspick-name" onClick={onPick}>
-          <span className="navtree-name-text" dir="auto">
-            {workspace.name}
-          </span>
-        </button>
-        {/* The default is NAMED, not merely tinted. The band alone is the same
-            mark this list's other purpose uses for "you are here", and here it
-            has to survive being read at a glance, before a click. */}
-        {isShown ? <span className="navtree-wspick-note">default</span> : null}
-      </div>
-    );
-  }
-  return (
-    <div
-      className="navtree-wspick-row"
-      data-active={isShown ? 'true' : undefined}
-      data-pressing={pressing ? 'true' : undefined}
-    >
-      <button
-        type="button"
-        className="navtree-wspick-name"
-        {...handlers}
-        onClick={(e) => {
-          handlers.onClick(e);
-          if (e.defaultPrevented) return; // long-press consumed the tap
-          onPick();
-        }}
-      >
-        <span className="navtree-name-text" dir="auto">
-          {workspace.name}
-        </span>
-      </button>
-      {/* The same one-bit mark the chat rows use, rolled up by the server. A
-          workspace you are not looking at is exactly the case that mark is
-          for. */}
-      <StateChip status={workspace.status} mode="mark" className="navtree-rail-mark" />
-      <ArmedClose
-        onConfirm={onClose}
-        title="Close workspace"
-        armedTitle="Tap again — this ends every chat and terminal in it"
-        label={`Close workspace ${workspace.name}`}
-        armedLabel={`Tap again to close ${workspace.name} and all its tabs`}
-      />
-    </div>
-  );
-}
-
 interface WorkspaceNodeProps {
   workspace: Workspace;
   isActive: boolean;
@@ -2087,8 +1866,6 @@ export function TabList({
   // "If I go to mobile the sort order of the tabs is not right." The list was
   // not slow; it was frozen at the wrong moment.)
   const sheet = variant === 'sheet';
-  const activeTabId =
-    (isActiveWorkspace && serverTabs.find((t) => t.slug === activeTabSlug)?.id) || null;
   const tabs = serverTabs;
 
   // ── The live list, the done group, and the nesting ──────────────────────
@@ -2370,20 +2147,6 @@ interface TabRowProps {
 
   workspace: Workspace;
   isActiveTab: boolean;
-  /**
-   * The workspace's name, drawn as a quiet trailing label — set ONLY by the
-   * flat 'recent' list, and there only on a row that leaves the workspace the
-   * surface is naming or shares its name with another workspace's row in the
-   * same list (`needsWorkspaceLabel`).
-   *
-   * Absent is the overwhelmingly common case and means "say nothing": in the
-   * grouped view the workspace is a header above the row, and in the flat view
-   * most rows are in the workspace you are already in and uniquely named. It is
-   * a WIDTH decision as much as a noise one — on the sheet the label can take
-   * up to 84px of a 336px name cell, which is affordable only while the rows
-   * that do not need it are not charged for it.
-   */
-  workspaceLabel?: string | undefined;
   variant: NavTreeVariant;
   isEditing: boolean;
   setEditing: (e: Editing) => void;
@@ -2869,7 +2632,6 @@ function TabRow({
   tab,
   workspace,
   isActiveTab,
-  workspaceLabel,
   variant,
   isEditing,
   setEditing,
@@ -3314,31 +3076,11 @@ function TabRow({
           an idle row has no element here at all. One wrapper
           rather than an auto margin per mark: two auto margins on one flex
           line share the free space between them and the marks drift apart. */}
-      {!isEditing &&
-      (workspaceLabel || tab.unread === true || (tab.status && tab.status !== 'idle')) ? (
+      {!isEditing && (tab.unread === true || (tab.status && tab.status !== 'idle')) ? (
         <span className="navtree-rail-tail">
-          {/* WHERE THIS ROW GOES, when it is not where you already are. It sits
-              INSIDE the trailing group rather than after the name, which is
-              what makes it safe on a 390px row: the group is pushed to the
-              row's end by one auto margin, so the label eats into the name's
-              box from the right and the name ellipsises to fit — instead of the
-              label being pushed off the row by a long name. And it stays ahead
-              of the state mark, so the mark keeps its column.
-              `dir="auto"` like every other name on this surface; aria-hidden
-              because the row's accessible name is the chat, and a workspace
-              read out on every second row is noise a screen reader cannot
-              skip. */}
-          {workspaceLabel ? (
-            <span className="navtree-rail-ws" dir="auto" aria-hidden="true">
-              {workspaceLabel}
-            </span>
-          ) : null}
-          {/* The same plain-language child count on desktop and mobile. */}
           {/* Outside the link, as everywhere else: its visually-hidden state
               text would otherwise join the link's ACCESSIBLE NAME and rename
-              the control every time an agent started or stopped.
-              ALWAYS DRAWN — see the desktop row for why suppressing it beside
-              a pill made one object speak for two subjects. */}
+              the control every time an agent started or stopped. */}
           <RowMark status={tab.status} unread={tab.unread === true} className="navtree-rail-mark" />
         </span>
       ) : null}
@@ -3550,11 +3292,6 @@ function TabRow({
           under the row, behind a left swipe. */}
       {!isEditing ? (
         <span className="navtree-tab-rail">
-          {workspaceLabel ? (
-            <span className="navtree-tab-ws" dir="auto" aria-hidden="true">
-              {workspaceLabel}
-            </span>
-          ) : null}
           {/* THE SCHEDULE YIELDS. A chat with live workers has something more
               urgent to say than when its cron next fires, and both will not
               fit beside a name on a 240px row — measured, the name drops to
@@ -3921,67 +3658,6 @@ function RenameInput({
  * offer) and filled when pinned (a state). Same silhouette either way, so
  * toggling reads as one control changing rather than two different icons.
  */
-function SvgPin({ size = 12, filled = false }: { size?: number; filled?: boolean }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true">
-      <path
-        d="M9.5 1.8 14.2 6.5l-1.6.5a2 2 0 0 0-1 .6l-1.9 2.2.6 1.3-1 1L4 7.7l1-1 1.3.6 2.2-1.9a2 2 0 0 0 .6-1l.4-1.6ZM6.9 9.1 3.2 12.8"
-        stroke="currentColor"
-        strokeWidth="1.4"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        fill={filled ? 'currentColor' : 'none'}
-        fillOpacity={filled ? 0.35 : 0}
-      />
-    </svg>
-  );
-}
-
-/** Horizontal ellipsis — the universal "more actions here" mark. Used on the
- *  mobile sheet, where the row's actions can't hide behind a hover or a
- *  gesture and need a control you can simply see and tap. */
-
-/**
- * ARCHIVE — a box with a lid. Reported: "the archive icon can easily be clicked
- * thinking it's the pin."
- *
- * The previous glyph was an arrow going down into a tray, and the note here
- * argued against the box because "at 13px the lid and body collapse into two
- * stacked bars and it reads as a hamburger". That was true of THAT box: two
- * outlined bars of equal weight, at 13px. The fix is not to avoid the shape,
- * it is to draw it so the two parts cannot read as equals — a FILLED lid sitting
- * on an outlined body, with a handle notch in the middle. Filled-on-outline is
- * legible at this size in a way outline-on-outline is not.
- *
- * And the shape has to be maximally unlike a PIN, because that is the actual
- * complaint: the pin is a thin diagonal needle, so the archive is a wide
- * horizontal solid. Two marks that differ in weight, axis and silhouette do not
- * get confused for each other at a glance — which the old pair, both thin
- * strokes of the same colour two pixels apart, demonstrably did.
- */
-function SvgArchive({ size = 15 }: { size?: number }) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      {/* The LID: solid, full width, unmistakably the heavy part. */}
-      <rect x="1.75" y="2.75" width="12.5" height="3.25" rx="1" fill="currentColor" stroke="none" />
-      {/* The BODY: outlined, narrower, clearly hanging under the lid. */}
-      <path d="M3 6.75v5.5a1.25 1.25 0 0 0 1.25 1.25h7.5A1.25 1.25 0 0 0 13 12.25v-5.5" />
-      {/* The HANDLE: the detail that stops the two edges reading as bars. */}
-      <path d="M6.5 9.25h3" />
-    </svg>
-  );
-}
-
 function SvgChevronRight() {
   return (
     <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">

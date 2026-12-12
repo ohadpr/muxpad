@@ -67,15 +67,6 @@ export function activityChats(
   return recentTabs(tabs, { limit }).map((m) => m.tab);
 }
 
-/** Every section a chat appears in. Home holds them all; Search finds them.
- *  Activity holds the recent ones AND every unread one (pinned at its top). */
-export function sectionsOf(t: SearchableTab, tabs: readonly SearchableTab[]): ChatSection[] {
-  const out: ChatSection[] = ['home'];
-  if (isUnreadChat(t) || activityChats(tabs).some((x) => x.tabId === t.tabId)) out.push('activity');
-  out.push('search');
-  return out;
-}
-
 /**
  * A row's time, compact: `now`, `12m`, `3h`, `Yesterday`, a weekday inside
  * the week, a date beyond it. Slack's list reads exactly this way; a full

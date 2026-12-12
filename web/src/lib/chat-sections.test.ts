@@ -3,7 +3,6 @@ import {
   ACTIVITY_LIMIT,
   activityChats,
   isUnreadChat,
-  sectionsOf,
   shortAgo,
   unreadChats,
 } from './chat-sections';
@@ -68,23 +67,6 @@ describe('which chats are in Activity', () => {
   it('is a screenful, not the archive', () => {
     const many = Array.from({ length: 100 }, (_, i) => chat(`c${i}`, { lastUserAt: NOW - i }));
     expect(activityChats(many)).toHaveLength(ACTIVITY_LIMIT);
-  });
-});
-
-describe('sectionsOf', () => {
-  it('puts every chat in Home and Search, and only some in Activity', () => {
-    const unread = chat('u', { unread: true });
-    const worker = chat('k', { unread: true, spawnedBy: 'u' });
-    const all = [unread, worker];
-    expect(sectionsOf(unread, all)).toEqual(['home', 'activity', 'search']);
-    expect(sectionsOf(worker, all)).toEqual(['home', 'search']);
-  });
-
-  it('puts an unread chat in Activity even when it is too old to be recent', () => {
-    // Unread is pinned at the top of Activity now — a done chat is out of the
-    // recents ranking but must not drop out of the phone's only unread list.
-    const old = chat('old', { unread: true, done: true });
-    expect(sectionsOf(old, [old])).toEqual(['home', 'activity', 'search']);
   });
 });
 

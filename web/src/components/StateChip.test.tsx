@@ -158,14 +158,14 @@ describe('the chip — state is never colour-only', () => {
     expect(html('working')).toContain('navtree-state-sr');
   });
 
-  it('every render site keeps the chip OUT of the row control', () => {
+  it('every render site keeps the state mark OUT of the row control', () => {
     // Which is what makes the line above safe. Hidden text inside a link or a
-    // button joins that control's ACCESSIBLE NAME, so a chip nested in one
+    // button joins that control's ACCESSIBLE NAME, so a mark nested in one
     // would rename the control on every state change. Checked against the
     // source because it is a placement rule, and placement is exactly what
     // regressed once (the sheet's pane rows shipped it inside the button).
     const tsx = readFileSync(join(import.meta.dirname, 'NavTree.tsx'), 'utf8');
-    const sites = [...tsx.matchAll(/<StateChip[^>]*\/>/g)];
+    const sites = [...tsx.matchAll(/<(?:StateChip|RowMark)[^>]*\/>/g)];
     // A NON-VACUITY FLOOR, NOT A TARGET. This read `>= 3`, which was the number
     // of render sites on the day it was written — so when `2592b58` deliberately
     // dropped the chat row's own chip (its state moved into the row's name and

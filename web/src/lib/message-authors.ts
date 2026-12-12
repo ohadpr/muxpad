@@ -46,11 +46,6 @@ export async function loadMessageAuthors(tabId: string, changed = false): Promis
   }
 }
 
-/** Test seam. */
-export function resetMessageAuthorsCache(): void {
-  cache.clear();
-}
-
 /** The mode note the runner may put in front of a send is not part of what was sent. */
 const MODE_NOTE = /^\s*<muxpad-mode\b[^>]*>[\s\S]*?<\/muxpad-mode>\s*/;
 

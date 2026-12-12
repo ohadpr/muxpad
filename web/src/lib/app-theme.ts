@@ -133,14 +133,3 @@ export function useAppTheme(): void {
     [],
   );
 }
-
-/**
- * The themes, for anything that renders the picker.
- *
- * Re-exported so a component needs one import for "the list and the current
- * value" rather than reaching into settings for one and here for the other.
- */
-export function useThemeChoices(): typeof THEME_CHOICES {
-  const [choices] = useState(THEME_CHOICES);
-  return choices;
-}

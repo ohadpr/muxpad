@@ -568,27 +568,6 @@ describe('what the pass was NOT allowed to move', () => {
     expect(NAV_CSS).not.toMatch(/\.navtree-subs-(?:glyph|total|detail|noun)\b/);
   });
 
-  it('the pill is a status object, and takes the channel’s own wash', () => {
-    // A pill and a state mark of the same state must be the same colour on
-    // every theme, which is the status channel's whole rule — see styles.css.
-    // It names no colour of its own and no theme-tuned accent.
-    const pill = ruleBody(NAV_CSS, '.navtree-row-pill');
-    expect(decl(pill, 'background')).toContain('--status-chip-wash');
-    expect(decl(pill, 'background')).toContain('--pill-hue');
-    for (const state of ['working', 'ready', 'blocked', 'dead']) {
-      const body = ruleBody(NAV_CSS, `.navtree-subs-pill[data-state="${state}"]`);
-      expect(body.replace(/\s/g, '')).toBe(`--pill-hue:var(--status-${state});`);
-    }
-    expect(pill).not.toMatch(/#[0-9a-f]{3,8}\b/i);
-    expect(pill).not.toMatch(/--accent|--danger/);
-  });
-
-  it('…and it sits one CONTENT gutter from whatever precedes it', () => {
-    // The row's own scale, not a number of its own: --nt-gutter is the step
-    // between two content columns, and the pill is one.
-    expect(decl(ruleBody(NAV_CSS, '.navtree-row-pill'), 'margin-left')).toBe('var(--nt-gutter)');
-  });
-
   it('the tick stops 8px short of the name it points at, by arithmetic', () => {
     // It was a literal 24px, correct for a child name at 60 and wrong the
     // moment that moved. Now it cannot disagree with the column it measures to.
@@ -803,64 +782,6 @@ describe('the MOBILE RAIL — the bidi fix, which is why it is a flex line', () 
 });
 
 /**
- * ARCHIVE is not destructive, and the cascade has to agree.
- *
- * The archive button borrows `.navtree-close` for its geometry and then has to
- * take the MEANING back out — `.navtree-close:hover` paints `--danger`. Whether
- * the override actually lands is a specificity question, and specificity is
- * exactly the kind of thing that is invisible to inspection and survives review:
- * the first version of this lost on the selected row ONLY, because the danger
- * rule carries a `:not(.navtree-pin)` worth one extra point.
- */
-describe('the row’s × archives, and never reads as delete', () => {
-  /** Specificity as (ids, classes+attrs+pseudo-classes, types), CSS's own rules. */
-  function specificity(selector: string): [number, number, number] {
-    const s = selector.replace(/:not\(([^)]*)\)/g, ' $1 '); // :not() contributes its ARG
-    const ids = (s.match(/#[\w-]+/g) ?? []).length;
-    const classes = (s.match(/\.[\w-]+|\[[^\]]+\]|:[\w-]+(?!\()/g) ?? []).length;
-    const types = (s.match(/(?:^|[\s>+~])([a-z][\w-]*)/g) ?? []).length;
-    return [ids, classes, types];
-  }
-  const beats = (a: string, b: string) => {
-    const [x, y] = [specificity(a), specificity(b)];
-    for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return (x[i] as number) > (y[i] as number);
-    return null; // a tie — source order decides, and ours is declared later
-  };
-
-  it('overrides the danger hover on an ORDINARY row', () => {
-    const danger = '.navtree-close:hover';
-    const ours = '.navtree-archive:hover';
-    expect(NAV_CSS).toContain(ours);
-    // A tie (null) is fine: ours is declared after. Losing is not.
-    expect(beats(danger, ours)).not.toBe(true);
-    expect(NAV_CSS.indexOf(ours)).toBeGreaterThan(NAV_CSS.indexOf(danger));
-    expect(decl(ruleBody(NAV_CSS, ours), 'color')).toBe('var(--accent)');
-  });
-
-  it('overrides it on the ACTIVE row too — the case that was wrong', () => {
-    const danger =
-      '.navtree-tab-row[data-active="true"] button.navtree-close:not(.navtree-pin):hover';
-    const ours =
-      '.navtree-tab-row[data-active="true"] button.navtree-archive:not(.navtree-pin):hover';
-    expect(NAV_CSS).toContain(ours);
-    expect(beats(danger, ours)).not.toBe(true);
-    expect(NAV_CSS.indexOf(ours)).toBeGreaterThan(NAV_CSS.indexOf(danger));
-    expect(decl(ruleBody(NAV_CSS, ours), 'color')).toBe('var(--accent)');
-  });
-
-  it('and the specificity helper itself can tell the two apart', () => {
-    // Guards the guard: if this ever reports the losing selector as a tie, the
-    // two tests above stop meaning anything.
-    expect(
-      beats(
-        '.navtree-tab-row[data-active="true"] button.navtree-close:not(.navtree-pin):hover',
-        '.navtree-tab-row[data-active="true"] button.navtree-archive:hover',
-      ),
-    ).toBe(true);
-  });
-});
-
-/**
  * THE RIGHT-HAND SIDE OF A ROW — HOW MANY THINGS MAY BE THERE AT ONCE.
  *
  * Reported with a screenshot: "too many things on the right side of the tab
@@ -1038,8 +959,8 @@ describe('the row’s right-hand side holds one thing at a time', () => {
   it('never puts `:has(:focus-visible)` back in NavTree.css while keeping native :focus-visible rings', () => {
     const all = rules(NAV_CSS).flatMap((r) => r.selectors);
     expect(all.filter((s) => s.includes(':has(:focus'))).toEqual([]);
-    // All 9 former :has(:focus-visible) arms (7 tab-row + 2 ws-row) are now modality-gated.
-    expect(all.filter((s) => s.startsWith(`${KBD}.navtree-tab-row:focus-within`))).toHaveLength(7);
+    // All 7 remaining former :has(:focus-visible) arms (5 tab-row + 2 ws-row) are modality-gated.
+    expect(all.filter((s) => s.startsWith(`${KBD}.navtree-tab-row:focus-within`))).toHaveLength(5);
     expect(all.filter((s) => s.startsWith(`${KBD}.navtree-ws-row:focus-within`))).toHaveLength(2);
     // Plain :focus-visible rules stay native so keyboard focus rings work and mouse clicks stay ring-free.
     expect(all).toContain('.navtree-search:focus-visible');
@@ -1066,29 +987,6 @@ describe('the row’s right-hand side holds one thing at a time', () => {
           /(?:^|;)\s*display:\s*none/.test(r.body),
       ),
     ).toBe(true);
-  });
-
-  it('shows the PIN only on hover — the ROW is what says "pinned"', () => {
-    // This has flipped twice and the second flip is the stable one, because the
-    // marker finally landed on the right object rather than in the cheapest
-    // free space. The pin was ON at rest for one iteration, after the seam rule
-    // under the pinned block was deleted and nothing replaced it. It worked —
-    // and it cost 18px of name width on exactly the rows pinned because they
-    // matter most, which was the original objection to it and was still true.
-    //
-    // The row's NAME carries a hue now (`--nt-pinned-ink`), which costs no
-    // width at all, so the pin goes back to being an action beside the archive.
-    const all = rules(NAV_CSS).flatMap((r) => r.selectors);
-    const permanent = all.filter(
-      (sel) =>
-        sel.includes('.navtree-pin.is-pinned') && !sel.includes(':hover') && !sel.includes('focus'),
-    );
-    // Any rule left for a resting pinned pin may set COLOUR and nothing that
-    // gives it a box.
-    for (const sel of permanent) {
-      const body = ruleBody(NAV_CSS, sel);
-      expect(body).not.toMatch(/width|flex|visibility/);
-    }
   });
 
   it('leaves the state mark alone — it is in neither cell and must not move', () => {
