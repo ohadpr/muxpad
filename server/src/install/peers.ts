@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { renameSync, writeFileSync } from 'node:fs';
 import {
   PEER_ID,
@@ -111,7 +112,7 @@ function rawList(dataDir: string): unknown[] {
 
 function writeList(dataDir: string, list: unknown[]): void {
   const path = peersPath(dataDir);
-  const tmp = `${path}.tmp-${process.pid}`;
+  const tmp = `${path}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`;
   writeFileSync(tmp, `${JSON.stringify({ peers: list }, null, 2)}\n`, { mode: 0o600 });
   renameSync(tmp, path);
 }
@@ -227,6 +228,11 @@ async function getJson(
   return { status: res.status, body };
 }
 
+const peerErrorCode = (body: unknown): string | null => {
+  const c = (body as { error?: { code?: unknown } } | null)?.error?.code;
+  return typeof c === 'string' ? c : null;
+};
+
 const peerMessage = (body: unknown): string | null => {
   const m = (body as { error?: { message?: unknown } } | null)?.error?.message;
   return typeof m === 'string' ? m : null;
@@ -281,6 +287,15 @@ export async function checkPeer(
       remedy:
         'The peer names you by tailscale whois of this machine. A TAGGED machine has no person behind it and is refused — run muxpad here on a machine logged in as you, not a tagged one.',
     });
+  } else if (r.status === 403 && peerErrorCode(r.body) === 'not_tailnet') {
+    checks.push({
+      id: 'reach',
+      question: Q1,
+      state: 'blocked',
+      found: `it refused the connection as non-tailnet: ${peerMessage(r.body) ?? '403'}`,
+      remedy:
+        'Ensure the peer address is its tailnet IPv4 or *.ts.net name and traffic arrives over tailscale without NAT.',
+    });
   } else if (r.status === 403) {
     checks.push({
       id: 'reach',
@@ -309,28 +324,38 @@ export async function checkPeer(
   }
   if (!identity) return { checks, identity: null };
 
-  // 2. The list the rail shows.
-  const Q2 = 'Will it list your chats?';
+  // 2. The rail the sidebar actually fetches.
+  const Q2 = 'Will it serve your rail?';
   try {
-    const l = await getJson(doFetch, `${base}/federation/v1/chats?scope=mine`, timeoutMs);
-    const chats = (l.body as { chats?: unknown } | null)?.chats;
-    if (l.status === 200 && Array.isArray(chats))
+    const l = await getJson(doFetch, `${base}/federation/v1/rail`, timeoutMs);
+    const rail = l.body as { workspaces?: unknown; tabs?: unknown } | null;
+    if (
+      l.status === 200 &&
+      Array.isArray(rail?.workspaces) &&
+      rail.tabs &&
+      typeof rail.tabs === 'object'
+    ) {
+      const wsCount = rail.workspaces.length;
+      const tabCount = Object.values(rail.tabs as Record<string, unknown>).reduce<number>(
+        (sum, list) => sum + (Array.isArray(list) ? list.length : 0),
+        0,
+      );
       checks.push({
         id: 'chats',
         question: Q2,
         state: 'ok',
         found:
-          chats.length === 0
-            ? 'yes — you have no chats there yet, so the rail section will be empty'
-            : `yes — ${chats.length} chat${chats.length === 1 ? '' : 's'} of yours`,
+          wsCount === 0
+            ? 'yes — you have no workspaces there yet, so the rail section will be empty'
+            : `yes — ${wsCount} workspace${wsCount === 1 ? '' : 's'}, ${tabCount} chat${tabCount === 1 ? '' : 's'}`,
       });
-    else
+    } else
       checks.push({
         id: 'chats',
         question: Q2,
         state: 'blocked',
-        found: `it answered ${l.status}: ${peerMessage(l.body) ?? 'not a chat list'}`,
-        remedy: 'The peer may run an older build without federation chats; update it.',
+        found: `it answered ${l.status}: ${peerMessage(l.body) ?? 'not a federation rail'}`,
+        remedy: 'The peer may run an older build without federation rail support; update it.',
       });
   } catch (e) {
     checks.push({
@@ -341,8 +366,8 @@ export async function checkPeer(
     });
   }
 
-  // 3. The "Write in …" link. Asked from THIS machine, so a failure is only a
-  // warning: the browser that follows the link may reach what the server cannot.
+  // 3. The framed web UI address. Asked from THIS machine, so a failure is only
+  // a warning: the browser that opens the frame may reach what the server cannot.
   const Q3 = 'Does its web address answer?';
   if (!webUrl) {
     checks.push({
@@ -350,8 +375,7 @@ export async function checkPeer(
       question: Q3,
       state: 'warn',
       found: 'no web address saved',
-      remedy:
-        'Without it, a chat from this peer has no "Write in …" link. Add the url you open its UI at.',
+      remedy: 'Without it, chats from this peer cannot open here. Add the url you open its UI at.',
     });
   } else {
     try {

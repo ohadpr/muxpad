@@ -42,9 +42,11 @@ import { fedWriteAllowed } from './writes.js';
  * refused at boot ({@link federationStartupError}), and a connection from a
  * non-tailnet source is refused before whois is even asked.
  *
- * ── READ-ONLY ─────────────────────────────────────────────────────────────
- * Only GET routes exist. Writing into a team chat from another UI is a
- * separate decision (see docs/team/FEDERATION.md).
+ * ── ALMOST READ-ONLY ──────────────────────────────────────────────────────
+ * GET/HEAD plus the single workspace chat-creation POST in writes.ts; every
+ * other method is refused with 405 before route lookup. Browser requests
+ * carrying Origin/Referer/Sec-Fetch-* headers are refused to prevent CSRF over
+ * the tailnet (only another muxpad server dials this listener).
  */
 
 export interface FederationConfig {
@@ -73,6 +75,9 @@ export function federationStartupError(env: NodeJS.ProcessEnv = process.env): st
   const mainPort = Number(env.MUXPAD_PORT ?? 7777);
   if (fed.port === mainPort)
     return `MUXPAD_FEDERATION_PORT (${fed.port}) must differ from MUXPAD_PORT: they are separate listeners with separate identity rules.`;
+  const publicPort = Number(env.MUXPAD_PUBLIC_PORT ?? 7778);
+  if (fed.port === publicPort)
+    return `MUXPAD_FEDERATION_PORT (${fed.port}) must differ from MUXPAD_PUBLIC_PORT: they are separate listeners with separate identity rules.`;
   return null;
 }
 
@@ -109,6 +114,21 @@ export function createFederationApp(deps: FederationDeps): Hono<FedEnv> {
   const app = new Hono<FedEnv>();
   const remoteOf = deps.remoteOf ?? nodeRemote;
 
+  // Server-to-server only: this listener authenticates solely by TCP source IP
+  // (tailscaled whois), so any browser-originated request (which carries
+  // Origin, Referer, or Fetch Metadata headers) must be refused to prevent
+  // cross-site POST CSRF from arbitrary web pages on a teammate's machine.
+  app.use('*', async (c, next) => {
+    if (
+      c.req.header('origin') ||
+      c.req.header('referer') ||
+      c.req.header('sec-fetch-site') ||
+      c.req.header('sec-fetch-mode')
+    )
+      return refuse(c, 403, 'browser_refused', 'federation is server-to-server only');
+    await next();
+  });
+
   app.use('*', async (c, next) => {
     const cfg = deps.config ?? teamAuthConfig();
     const remote = remoteOf(c);
@@ -142,9 +162,9 @@ export function createFederationApp(deps: FederationDeps): Hono<FedEnv> {
     await next();
   });
 
-  // Read-only, with TWO exceptions (writes.ts): send a message into a chat,
-  // and create a chat in a workspace — each judged by the team app's own
-  // rules. Every other non-GET is refused before a route is looked up.
+  // Read-only, with ONE exception (writes.ts): create a chat in a workspace,
+  // judged by the team app's own rules. Every other non-GET is refused before
+  // a route is looked up.
   app.use('*', async (c, next) => {
     const allowed = fedWriteAllowed(c.req.method, c.req.path);
     if (c.req.method !== 'GET' && c.req.method !== 'HEAD' && !allowed)
@@ -154,9 +174,6 @@ export function createFederationApp(deps: FederationDeps): Hono<FedEnv> {
 
   app.get('/federation/v1/whoami', (c) => {
     const u = c.get('user');
-    // `role` is reported so the caller can SAY "you are an admin there"; it is
-    // never used to widen what this listener returns (admin is a capability,
-    // not a lens — DECISIONS.md, Federated visibility).
     return c.json({ login: u.email, role: u.role });
   });
 

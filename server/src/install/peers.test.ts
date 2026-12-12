@@ -126,14 +126,19 @@ const json = (res: import('node:http').ServerResponse, status: number, body: unk
 };
 
 describe('checkPeer dials and says what happened', () => {
-  it('reachable: who it says you are, and how many chats', async () => {
+  it('reachable: who it says you are, and how many workspaces/chats', async () => {
     const seen: string[] = [];
     const url = await listen((req, res) => {
       seen.push(`${req.url} auth=${req.headers.authorization ?? ''}`);
       if (req.url === '/federation/v1/whoami')
         return json(res, 200, { login: 'ohad@example.com', role: 'admin' });
-      if (req.url === '/federation/v1/chats?scope=mine')
-        return json(res, 200, { chats: [{ id: 'a' }, { id: 'b' }] });
+      if (req.url === '/federation/v1/rail')
+        return json(res, 200, {
+          me: 'u1',
+          workspaces: [{ id: 'w1', name: 'Shared' }],
+          tabs: { w1: [{ id: 'a' }, { id: 'b' }] },
+          users: [],
+        });
       json(res, 404, {});
     });
     const r = await checkPeer(url, null);
@@ -144,7 +149,7 @@ describe('checkPeer dials and says what happened', () => {
       ['web', 'warn'],
     ]);
     expect(r.checks[0]?.found).toMatch(/knows you as ohad@example\.com \(admin there\)/);
-    expect(r.checks[1]?.found).toMatch(/2 chats of yours/);
+    expect(r.checks[1]?.found).toMatch(/1 workspace, 2 chats/);
     // No credential goes out.
     expect(seen.every((s) => s.endsWith('auth='))).toBe(true);
   });
@@ -187,10 +192,11 @@ describe('checkPeer dials and says what happened', () => {
     });
   });
 
-  it('401 and 403 are told apart, with the peer’s own words', async () => {
+  it('401, 403 not_tailnet, and 403 refusal are told apart, with the peer’s own words', async () => {
     let status = 401;
+    let code = 'unidentified';
     const url = await listen((_req, res) =>
-      json(res, status, { error: { code: 'x', message: 'tagged device' } }),
+      json(res, status, { error: { code, message: 'tagged device' } }),
     );
     let r = await checkPeer(url, null);
     expect(r.checks[0]).toMatchObject({
@@ -198,6 +204,10 @@ describe('checkPeer dials and says what happened', () => {
       found: expect.stringMatching(/could not tell who you are: tagged device/),
     });
     status = 403;
+    code = 'not_tailnet';
+    r = await checkPeer(url, null);
+    expect(r.checks[0]?.found).toMatch(/non-tailnet/);
+    code = 'not_admitted';
     r = await checkPeer(url, null);
     expect(r.checks[0]?.found).toMatch(/will not let you in/);
   });
@@ -206,14 +216,14 @@ describe('checkPeer dials and says what happened', () => {
     const fed = await listen((req, res) =>
       req.url?.startsWith('/federation/v1/whoami')
         ? json(res, 200, { login: 'a@b.c', role: 'member' })
-        : json(res, 200, { chats: [] }),
+        : json(res, 200, { me: 'u1', workspaces: [], tabs: {}, users: [] }),
     );
     const web = await listen((_req, res) => {
       res.writeHead(302, { location: '/login' });
       res.end();
     });
     const r = await checkPeer(fed, `${web}/`);
-    expect(r.checks.find((c) => c.id === 'chats')?.found).toMatch(/no chats there yet/);
+    expect(r.checks.find((c) => c.id === 'chats')?.found).toMatch(/no workspaces there yet/);
     expect(r.checks.find((c) => c.id === 'web')).toMatchObject({ state: 'ok' });
   });
 });

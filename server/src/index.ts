@@ -734,23 +734,23 @@ publicServer.on('error', (err) => {
 // Team instance only, and only when MUXPAD_FEDERATION_HOST is set: unset
 // (every solo install) binds nothing.
 const federation = federationConfig();
-if (federation) {
-  startFederationListener(
-    federation,
-    createFederationApp({
-      db,
-      whois: tailscaledWhois(),
-      routes: (app) => {
-        mountFederationReads(db, cache)(app);
-        mountFederationWrites(db, {
-          // paneRouter, as POST /api/tabs gets it (server.ts `lifecycle`): a
-          // workspace whose new chats go to another machine starts them there.
-          bootstrap: { db, ptyd: paneRouter, cache, events },
-        })(app);
-      },
-    }),
-  );
-}
+const federationServer = federation
+  ? startFederationListener(
+      federation,
+      createFederationApp({
+        db,
+        whois: tailscaledWhois(),
+        routes: (app) => {
+          mountFederationReads(db, cache)(app);
+          mountFederationWrites(db, {
+            // paneRouter, as POST /api/tabs gets it (server.ts `lifecycle`): a
+            // workspace whose new chats go to another machine starts them there.
+            bootstrap: { db, ptyd: paneRouter, cache, events },
+          })(app);
+        },
+      }),
+    )
+  : null;
 
 const httpServer = server as unknown as Server;
 // Chat-runner turn-done / question frames don't ring BEL — push them here.
@@ -1369,6 +1369,8 @@ const shutdown = async () => {
   // interpret 1000 as the shell having exited and DELETE the pane from the
   // layout. The asymmetry is load-bearing.
   await wsServer.close();
+  federationServer?.closeAllConnections();
+  federationServer?.close();
   // Disconnect from ptyd. CRITICALLY we do NOT call killAll — that is
   // precisely the point of the split. ptyd outlives the main server and
   // keeps PTYs warm across main-server restarts.

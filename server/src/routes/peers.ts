@@ -36,7 +36,7 @@ import { isSignedInAdmin, principalOf } from '../team/identity.js';
  * makes (an agent acting for the owner does not reconfigure what the rail reads).
  */
 
-const TAB_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const WORKSPACE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 export interface PeersRouteDeps {
   dataDir: string;
@@ -72,15 +72,29 @@ export function peersRoutes(deps: PeersRouteDeps) {
     if (deps.db) recordAudit(deps.db, { verb, target });
   };
 
-  // Writes need the owner himself, as install.ts does. `/check` changes nothing.
+  // Writes need the owner himself, as install.ts does. An agent (pane
+  // principal) is refused on every non-GET route here — including `/check`
+  // (which dials a caller-supplied URL) and solo-mode settings writes (where
+  // isSignedInAdmin treats panes as admins unless checked explicitly).
   app.use('*', async (c, next) => {
     const write = c.req.method !== 'GET' && c.req.method !== 'HEAD';
     const path = new URL(c.req.url).pathname;
+    const principal = principalOf(c);
+    if (write && principal?.kind === 'pane')
+      return c.json(
+        {
+          error: {
+            code: 'forbidden',
+            message: 'the owner must make this change in person, not an agent',
+          },
+        },
+        403,
+      );
     const isCheck = c.req.method === 'POST' && path.endsWith('/check');
-    // The one write INTO a peer (a new chat) is the peer's to judge; its own
-    // guard below only keeps agents out.
-    const isSend = c.req.method === 'POST' && /\/workspaces\/[^/]+\/chats$/.test(path);
-    if (write && !isCheck && !isSend && !isSignedInAdmin(principalOf(c)))
+    // The one write INTO a peer (a new chat) is the peer's to judge; agents
+    // were already refused above.
+    const isCreate = c.req.method === 'POST' && /\/workspaces\/[^/]+\/chats$/.test(path);
+    if (write && !isCheck && !isCreate && !isSignedInAdmin(principal))
       return c.json(
         {
           error: {
@@ -189,7 +203,7 @@ export function peersRoutes(deps: PeersRouteDeps) {
     const peer = find(c.req.param('id'));
     if (!peer) return missing(c, c.req.param('id'));
     const wsId = c.req.param('wsId');
-    if (!TAB_ID.test(wsId))
+    if (!WORKSPACE_ID.test(wsId))
       return c.json({ error: { code: 'not_found', message: 'no such workspace' } }, 404);
     const r = await peerPost(
       peer,

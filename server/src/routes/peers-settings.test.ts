@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { initApiAuth, resetApiAuthForTest } from '../api-auth.js';
 import { EventBus } from '../events.js';
 import { readPeers } from '../federation/peers.js';
-import { __resetPaneKeys, initPaneKeys } from '../pane-key.js';
+import { __resetPaneKeys, initPaneKeys, paneKeyFor } from '../pane-key.js';
 import { PtydCache } from '../ptyd-cache.js';
 import type { PtydClient } from '../ptyd-client/PtydClient.js';
 import { createApp } from '../server.js';
@@ -111,6 +111,34 @@ describe('solo: the owner configures peers from Settings', () => {
     expect(r.status).toBe(400);
     expect(r.body.error.message).toMatch(/not on the tailnet/);
     expect((await call(app, 'POST', '/api/peers/check', { id: 'nope' })).status).toBe(404);
+  });
+
+  it('refuses pane agents on peer settings writes and /check in solo mode', async () => {
+    vi.stubEnv('MUXPAD_AUTH_MODE', 'off');
+    const app = build();
+    const paneHeaders = {
+      'content-type': 'application/json',
+      'x-muxpad-pane': 'pane-1',
+      'x-muxpad-pane-key': paneKeyFor('pane-1') ?? '',
+    };
+    for (const [method, path, body] of [
+      ['POST', '/api/peers', { label: 'Evil', url: 'http://100.64.0.10:7830' }],
+      ['PUT', '/api/peers/team', { label: 'Evil', url: 'http://100.64.0.10:7830' }],
+      ['DELETE', '/api/peers/team', undefined],
+      [
+        'POST',
+        '/api/peers/check',
+        { url: 'http://100.64.0.10:7830', webUrl: 'http://127.0.0.1:7777' },
+      ],
+    ] as const) {
+      const r = await app.request(path, {
+        method,
+        headers: paneHeaders,
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      });
+      expect(r.status, `${method} ${path}`).toBe(403);
+    }
+    expect(existsSync(join(dataDir, 'peers.json'))).toBe(false);
   });
 });
 

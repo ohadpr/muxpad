@@ -44,6 +44,17 @@ export function mountFederationWrites(db: Database.Database, deps: FedWriteDeps)
      * runner on whichever machine that workspace sends new chats to.
      */
     app.post('/federation/v1/workspaces/:wsId/chats', async (c) => {
+      const ct = c.req.header('content-type') ?? '';
+      if (!ct.toLowerCase().startsWith('application/json'))
+        return c.json(
+          {
+            error: {
+              code: 'unsupported_media_type',
+              message: 'content-type must be application/json',
+            },
+          },
+          415,
+        );
       const user = c.get('user');
       const wsId = c.req.param('wsId');
       const me: Principal = { kind: 'user', user };

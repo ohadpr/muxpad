@@ -124,7 +124,21 @@ describe('federation identity comes from whois on the socket', () => {
     expect((await get('/federation/v1/whoami')).status).toBe(401);
   });
 
-  it('an admin by MUXPAD_ADMINS is reported as one (a capability, used by no route here)', async () => {
+  it('refuses browser-originated requests (Origin, Referer, Sec-Fetch-*) before whois', async () => {
+    for (const hdr of [
+      { origin: 'https://evil.example' },
+      { referer: 'https://evil.example/page' },
+      { 'sec-fetch-site': 'cross-site' },
+      { 'sec-fetch-mode': 'no-cors' },
+    ] as Record<string, string>[]) {
+      const { get, asked } = world();
+      const res = await get('/federation/v1/whoami', hdr);
+      expect(res.status).toBe(403);
+      expect(asked).toEqual([]);
+    }
+  });
+
+  it('an admin by MUXPAD_ADMINS is reported as one', async () => {
     const { get } = world({ whois: async () => ({ ok: true, login: 'Boss@Example.com' }) });
     expect(await (await get('/federation/v1/whoami')).json()).toEqual({
       login: 'boss@example.com',
@@ -236,12 +250,17 @@ describe('where the federation listener may bind', () => {
     ).toMatch(/AUTH_MODE/);
   });
 
-  it('refuses sharing the main port, and a junk port', () => {
+  it('refuses sharing the main or public port, and a junk port', () => {
     expect(
       federationStartupError(
         env({ MUXPAD_FEDERATION_HOST: '100.64.0.10', MUXPAD_FEDERATION_PORT: '7777' }),
       ),
     ).toMatch(/differ/);
+    expect(
+      federationStartupError(
+        env({ MUXPAD_FEDERATION_HOST: '100.64.0.10', MUXPAD_FEDERATION_PORT: '7778' }),
+      ),
+    ).toMatch(/MUXPAD_PUBLIC_PORT/);
     expect(
       federationStartupError(
         env({ MUXPAD_FEDERATION_HOST: '100.64.0.10', MUXPAD_FEDERATION_PORT: 'x' }),

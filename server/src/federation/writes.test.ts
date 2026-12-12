@@ -118,7 +118,11 @@ function team(bridgeReply: ReturnType<AgentBridge['send']> = { ok: true, queued:
     },
     create: async (login: string, wsId: string) => {
       caller = login;
-      const res = await app.request(`/federation/v1/workspaces/${wsId}/chats`, { method: 'POST' });
+      const res = await app.request(`/federation/v1/workspaces/${wsId}/chats`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{}',
+      });
       return { status: res.status, body: (await res.json()) as Record<string, unknown> };
     },
     rail: async (login: string) => {
@@ -158,6 +162,17 @@ describe('creating a chat on the peer, as its own "+" does', () => {
     const { create, boWs, spawned } = team();
     expect((await create('ana@example.com', boWs)).status).toBe(404);
     expect((await create('ana@example.com', 'nope')).status).toBe(404);
+    expect(spawned).toEqual([]);
+  });
+
+  it('refuses non-JSON POST (form/no-cors CSRF defense)', async () => {
+    const { app, ws, spawned } = team();
+    const res = await app.request(`/federation/v1/workspaces/${ws}/chats`, {
+      method: 'POST',
+      headers: { 'content-type': 'text/plain' },
+      body: '{}',
+    });
+    expect(res.status).toBe(415);
     expect(spawned).toEqual([]);
   });
 

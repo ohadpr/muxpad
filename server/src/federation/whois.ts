@@ -56,6 +56,19 @@ class SocketMissing extends Error {}
 
 function viaLocalApi(addr: string, socketPath: string, timeoutMs: number): Promise<WhoisAnswer> {
   return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (answer: WhoisAnswer) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(deadline);
+      resolve(answer);
+    };
+    const fail = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(deadline);
+      reject(err);
+    };
     const req = request(
       {
         socketPath,
@@ -64,7 +77,6 @@ function viaLocalApi(addr: string, socketPath: string, timeoutMs: number): Promi
         // tailscaled refuses a LocalAPI request whose Host is not its own name
         // (DNS-rebinding guard), so this is the literal it expects.
         headers: { Host: 'local-tailscaled.sock' },
-        timeout: timeoutMs,
       },
       (res) => {
         let body = '';
@@ -72,26 +84,35 @@ function viaLocalApi(addr: string, socketPath: string, timeoutMs: number): Promi
         res.on('data', (d: string) => {
           if (body.length < 1_000_000) body += d;
         });
+        res.on('error', (e: Error) => {
+          finish({ ok: false, why: `tailscaled whois failed: ${e.message}` });
+        });
+        res.on('close', () => {
+          if (!res.complete) finish({ ok: false, why: 'tailscaled whois closed before finishing' });
+        });
         res.on('end', () => {
           if (res.statusCode !== 200) {
-            resolve({
+            finish({
               ok: false,
               why: `tailscaled whois refused: ${res.statusCode} ${body.trim().slice(0, 200)}`,
             });
             return;
           }
           try {
-            resolve(parseWhois(JSON.parse(body)));
+            finish(parseWhois(JSON.parse(body)));
           } catch {
-            resolve({ ok: false, why: 'tailscaled whois answered something unparseable' });
+            finish({ ok: false, why: 'tailscaled whois answered something unparseable' });
           }
         });
       },
     );
-    req.on('timeout', () => req.destroy(new Error('tailscaled whois timed out')));
+    const deadline = setTimeout(() => {
+      req.destroy(new Error('tailscaled whois timed out'));
+    }, timeoutMs);
+    deadline.unref?.();
     req.on('error', (e: NodeJS.ErrnoException) => {
-      if (e.code === 'ENOENT' || e.code === 'ECONNREFUSED') reject(new SocketMissing(e.message));
-      else resolve({ ok: false, why: `tailscaled whois failed: ${e.message}` });
+      if (e.code === 'ENOENT' || e.code === 'ECONNREFUSED') fail(new SocketMissing(e.message));
+      else finish({ ok: false, why: `tailscaled whois failed: ${e.message}` });
     });
     req.end();
   });

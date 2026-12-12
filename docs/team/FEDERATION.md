@@ -35,9 +35,11 @@ Mac (solo)                                   VM (team, tailscale mode)
   rules. The federation listener refuses to boot unless the mode is
   `tailscale` and `MUXPAD_FEDERATION_HOST` is a literal `100.64.0.0/10`
   address, and refuses any connection whose source is not one.
-- Refused: a source whois cannot name (401), a tagged device (401), a login
-  with invisible/control characters (401), a login the instance does not
-  admit (403), a disabled person (403), anything but GET (405).
+- Refused: a browser request carrying `Origin`, `Referer`, or `Sec-Fetch-*`
+  headers (403), a source whois cannot name (401), a tagged device (401), a
+  login with invisible/control characters (401), a login the instance does not
+  admit (403), a disabled person (403), any non-GET/HEAD other than workspace
+  chat creation (405).
 - The account is the same one a browser sign-in creates (`upsertSeen`,
   `MUXPAD_ADMINS` promotes, no display name kept).
 
@@ -63,9 +65,9 @@ rail's own requests and reports each step:
    port), no answer in 8 s (ACL, machine down), not a federation listener
    (usually the web port), 401 (the peer cannot name you — a tagged machine),
    403 (named, not admitted).
-2. `chats?scope=mine` — the list the rail shows, and how many are yours.
+2. `rail` — the workspaces and chats the sidebar will draw.
 3. the web address, from this machine — a warning only, since the browser that
-   follows the link may reach what the server cannot.
+   opens the frame may reach what the server cannot.
 
 A refused url is refused with the reason (`peerUrlProblem`). Edits keep any
 entry or key Settings does not understand, and a file that is not JSON is
@@ -109,7 +111,7 @@ the owner chip is the one the team app draws.
 
 ## The UI (personal side)
 
-- Each peer is one heading (its label, one quiet "remote" chip). Under it,
+- Each peer is one heading (its label, one quiet "team" chip). Under it,
   every one of its workspaces is an ordinary WorkspaceNode, and its chats are
   the ordinary TabList and TabRow fed the peer's own Tab rows (NavTree.tsx,
   `remote`): the same grouping, the same "older chats" drawer, the same owner

@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mountPersonalFeatures } from '../personal-features.js';
 import { peersRoutes } from '../routes/peers.js';
 import { openDb } from '../store/db.js';
-import { peerGet, peerUrlOk, readPeers } from './peers.js';
+import { peerGet, peerUrlProblem, readPeers, webUrlProblem } from './peers.js';
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -29,20 +29,25 @@ describe('peers.json', () => {
     ]);
   });
 
-  it('drops a peer whose url is off the tailnet, or has credentials', () => {
-    expect(peerUrlOk('http://muxpad.tailf00.ts.net:7830')).toBe(true);
-    expect(peerUrlOk('http://100.64.0.1:7830')).toBe(true);
+  it('drops a peer whose url is off the tailnet, has credentials, or carries a path/query/hash', () => {
+    expect(peerUrlProblem('http://muxpad.tailf00.ts.net:7830')).toBeNull();
+    expect(peerUrlProblem('http://100.64.0.1:7830')).toBeNull();
     for (const u of [
       'http://example.com:7830',
       'http://100.5.0.1',
       'http://127.0.0.1:7830',
       'http://ts.net',
+      'http://..ts.net',
       'http://evil.ts.net.example.com',
       'http://u:p@100.64.0.1',
+      'http://100.64.0.1:7830/api/other?x=1',
+      'http://100.64.0.1:7830/#frag',
       'file:///etc/passwd',
       'nonsense',
     ])
-      expect(peerUrlOk(u)).toBe(false);
+      expect(peerUrlProblem(u), u).not.toBeNull();
+    expect(webUrlProblem('https://muxpad.example.ts.net/w/a/t/b?pane=1')).not.toBeNull();
+    expect(webUrlProblem('HTTPS://muxpad.example.ts.net/')).toBeNull();
     expect(
       readPeers(
         dir({
@@ -77,6 +82,16 @@ describe('the outbound request', () => {
     const [peer] = readPeers(dir({ peers: [TEAM] }));
     const r = await peerGet(peer as never, '/federation/v1/whoami', { fetch: f });
     expect(r).toMatchObject({ ok: false, code: 'peer_unreachable', status: 502 });
+  });
+  it('a non-JSON 200 response (e.g. wrong port serving HTML) is an error, never a null success', async () => {
+    const f = (async () =>
+      new Response('<!doctype html><div>wrong port</div>', {
+        status: 200,
+        headers: { 'content-type': 'text/html' },
+      })) as unknown as typeof fetch;
+    const [peer] = readPeers(dir({ peers: [TEAM] }));
+    const r = await peerGet(peer as never, '/federation/v1/rail', { fetch: f });
+    expect(r).toMatchObject({ ok: false, code: 'invalid_peer_response', status: 502 });
   });
 });
 

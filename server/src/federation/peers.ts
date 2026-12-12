@@ -46,6 +46,8 @@ export const PEER_ID = /^[a-z0-9][a-z0-9_-]{0,31}$/;
  * Returns WHY a url is refused, in words a person can act on, or null when it
  * is fine. Settings shows the sentence; readPeers logs it.
  */
+const TS_NET_HOST = /^[a-z0-9-]+(\.[a-z0-9-]+)*\.ts\.net$/;
+
 export function peerUrlProblem(raw: string): string | null {
   let u: URL;
   try {
@@ -57,17 +59,15 @@ export function peerUrlProblem(raw: string): string | null {
     return `it must be http:// or https://, not ${u.protocol}//`;
   if (u.username || u.password)
     return 'it must not carry a user or password — the peer identifies you by tailscale, not by anything in the url';
+  if (u.search || u.hash || (u.pathname && u.pathname !== '/'))
+    return 'it must be an origin only (no path, query or fragment) — e.g. http://100.x.y.z:7830';
   const host = u.hostname.toLowerCase();
   if (isTailscaleAddress(host)) return null;
-  if (host.endsWith('.ts.net') && host.length > '.ts.net'.length) return null;
+  if (TS_NET_HOST.test(host)) return null;
   return `${host} is not on the tailnet. Use the peer's tailnet IPv4 (100.64.0.0/10 — run \`tailscale ip -4\` there) or its *.ts.net name; the peer only knows who you are when the request arrives over tailscale`;
 }
 
-export function peerUrlOk(raw: string): boolean {
-  return peerUrlProblem(raw) === null;
-}
-
-/** A web url (the peer's own UI): http(s), no credentials. Null when fine. */
+/** A web url (the peer's own UI): http(s), no credentials, origin only. Null when fine. */
 export function webUrlProblem(raw: string): string | null {
   let u: URL;
   try {
@@ -78,6 +78,8 @@ export function webUrlProblem(raw: string): string | null {
   if (u.protocol !== 'http:' && u.protocol !== 'https:')
     return 'the web url must be http:// or https://';
   if (u.username || u.password) return 'the web url must not carry a user or password';
+  if (u.search || u.hash || (u.pathname && u.pathname !== '/'))
+    return 'the web url must be the root address (no path, query or fragment)';
   return null;
 }
 
@@ -101,10 +103,7 @@ export function parsePeerEntry(
   const problem = url ? peerUrlProblem(url) : 'it has no "url"';
   if (problem) return { ok: false, id, why: problem };
   const label = typeof o.label === 'string' && o.label.trim() ? o.label.trim() : id;
-  const webUrl =
-    typeof o.webUrl === 'string' && /^https?:\/\//.test(o.webUrl) && !webUrlProblem(o.webUrl)
-      ? o.webUrl
-      : null;
+  const webUrl = typeof o.webUrl === 'string' && !webUrlProblem(o.webUrl) ? o.webUrl : null;
   return {
     ok: true,
     peer: { id, label: label.slice(0, 40), url: url.replace(/\/+$/, ''), webUrl },
@@ -173,8 +172,8 @@ export async function peerGet(
 }
 
 /**
- * POST to a federation path on a peer — used for ONE thing, sending a chat
- * message (the peer's writes.ts). Same transport as peerGet: no credentials,
+ * POST to a federation path on a peer — used to create a chat in one of the
+ * peer's workspaces (writes.ts). Same transport as peerGet: no credentials,
  * no redirects, whois on the peer names the person.
  */
 export async function peerPost(
@@ -207,23 +206,29 @@ async function peerCall(
       signal: AbortSignal.timeout(opts.timeoutMs ?? 8000),
     });
     let body: unknown = null;
+    let parsedJson = false;
     try {
       body = await res.json();
+      parsedJson = true;
     } catch {
       body = null;
     }
-    if (res.ok) return { ok: true, status: res.status, body };
+    if (res.ok) {
+      if (!parsedJson || body === null)
+        return {
+          ok: false,
+          status: 502,
+          code: 'invalid_peer_response',
+          message: `${peer.label} did not return JSON (wrong port?)`,
+        };
+      return { ok: true, status: res.status, body };
+    }
     const err = (body as { error?: { code?: string; message?: string } } | null)?.error;
-    // A send the peer's agent declined (`{ok:false, reason}`, 409) carries its
-    // reason at the top level, not under `error`.
-    const reason = (body as { reason?: unknown } | null)?.reason;
     return {
       ok: false,
       status: res.status,
-      code: err?.code ?? (res.status === 409 ? 'not_delivered' : 'peer_error'),
-      message:
-        err?.message ??
-        (typeof reason === 'string' ? reason : `${peer.label} answered ${res.status}`),
+      code: err?.code ?? 'peer_error',
+      message: err?.message ?? `${peer.label} answered ${res.status}`,
     };
   } catch (e) {
     return {
