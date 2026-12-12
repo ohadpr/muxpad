@@ -182,6 +182,11 @@ describe('a sub-chat question over the wire', () => {
     await settle();
     expect(runner.frames.some((f) => f.t === 'answer')).toBe(false);
 
+    rootChat.send({ t: 'answer', qid: 'q1', pane: deep.paneId, answers: null });
+    rootChat.send({ t: 'ping' });
+    await rootChat.next((f) => f.t === 'pong');
+    expect(rootChat.frames.some((f) => f.t === 'worker-question-done')).toBe(false);
+
     rootChat.send({ t: 'answer', qid: 'q1', pane: deep.paneId, answers });
     const got = await runner.next((f) => f.t === 'answer');
     expect(got).toEqual({ t: 'answer', qid: 'q1', answers });

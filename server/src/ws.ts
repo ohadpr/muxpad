@@ -4383,9 +4383,12 @@ export function attachWsServer(deps: {
               const qid = typeof msg.qid === 'string' ? msg.qid : '';
               const pane = typeof msg.pane === 'string' && msg.pane ? msg.pane : undefined;
               if (qid) {
-                if (pane) send(workerQuestionDoneFrame(pane, qid));
-                else if (!agentRunners.get(chatPaneId)?.pendingQuestions.has(qid))
+                if (pane && pane !== chatPaneId) {
+                  if (questionRoutes.destOf(pane, qid) !== chatPaneId)
+                    send(workerQuestionDoneFrame(pane, qid));
+                } else if (!agentRunners.get(chatPaneId)?.pendingQuestions.has(qid)) {
                   send({ t: 'question-done', qid });
+                }
               }
             } else if (!sendToRunner(action.target, action.frame)) {
               send({ t: 'notice', message: 'agent is reconnecting — try again in a moment' });
