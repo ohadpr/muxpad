@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3';
 import { UserStore, isDisabled } from './UserStore.js';
 import { canActOnPane, canSeePane } from './access.js';
-import { type Principal, currentPaneUser, teamAuthConfig } from './identity.js';
+import { type Principal, currentPaneUser, principalUser, teamAuthConfig } from './identity.js';
 
 /**
  * ACCESS IS DECIDED AGAIN, NOT ONCE (review R1, I3/V3).
@@ -48,6 +48,15 @@ export function freshPrincipal(db: Database.Database, p: Principal | null): Prin
 export function maySee(db: Database.Database, p: Principal | null, paneId: string): boolean {
   const now = freshPrincipal(db, p);
   return !!now && canSeePane(db, now, paneId);
+}
+
+/** Event subscribers need a new baseline when their identity or role changes. */
+export function sameEventViewer(db: Database.Database, principal: Principal): boolean {
+  const current = freshPrincipal(db, principal);
+  if (!current) return false;
+  const before = principalUser(principal);
+  const after = principalUser(current);
+  return before?.id === after?.id && before?.role === after?.role;
 }
 
 export function mayAct(db: Database.Database, p: Principal | null, paneId: string): boolean {

@@ -5,7 +5,7 @@ import type { EventBus } from '../events.js';
 import type { PtydCache } from '../ptyd-cache.js';
 import { filterEventFor, subscriberView } from '../team/event-filter.js';
 import { principalOf } from '../team/identity.js';
-import { freshPrincipal, trackLiveSocket } from '../team/live-access.js';
+import { sameEventViewer, trackLiveSocket } from '../team/live-access.js';
 
 /**
  * GET /api/events — SSE mirror of the /ws/events stream, the script-friendly
@@ -57,16 +57,10 @@ export function eventsRoutes(deps: {
         void stream.write(': hb\n\n');
       }, HEARTBEAT_MS);
       hb.unref?.();
-      // Subscription is live — flush the handshake comment (also forces the
-      // response headers out immediately, before any event arrives).
-      await stream.write(': connected\n\n');
       // Hold the handler open until the client goes away or access is revoked.
-      await new Promise<void>((resolve) => {
-        let done = false;
+      const stopped = new Promise<void>((resolve) => {
         let untrack = () => {};
         const finish = () => {
-          if (done) return;
-          done = true;
           clearInterval(hb);
           unsub();
           untrack();
@@ -78,15 +72,15 @@ export function eventsRoutes(deps: {
             db,
             principal: who,
             paneId: '',
-            check: () => !!freshPrincipal(db, who),
-            close: () => {
-              finish();
-              void stream.close();
-            },
+            check: () => sameEventViewer(db, who),
+            close: () => stream.abort(),
           });
         }
         stream.onAbort(finish);
       });
+      // Register cleanup before the handshake can block on a slow reader.
+      await stream.write(': connected\n\n');
+      await stopped;
     });
   });
 

@@ -2,10 +2,15 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { MuxpadEvent } from '@muxpad/shared';
+import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { EventBus } from '../events.js';
 import { openDb } from '../store/db.js';
+import { UserStore } from '../team/UserStore.js';
+import { setPrincipal } from '../team/identity.js';
+import { recheckLiveSockets } from '../team/live-access.js';
 import { type TestApp, createTestApp } from '../test-helpers/createTestApp.js';
+import { eventsRoutes } from './events.js';
 
 /**
  * GET /api/events — the SSE mirror of /ws/events. Exercised through the full
@@ -125,5 +130,28 @@ describe('events SSE route', () => {
     bus.emit({ type: 'agent_session.updated', pane_id: 'p-late' });
     await new Promise((r) => setTimeout(r, 150));
     expect(stream.state.buf.length).toBe(before);
+  });
+
+  it('ends the old subscription after a role change so the client can reload its view', async () => {
+    const db = openDb(':memory:');
+    const users = new UserStore(db);
+    const admin = users.upsertSeen('admin@example.com', { admin: true });
+    const app = new Hono();
+    app.use('*', async (c, next) => {
+      setPrincipal(c.req.raw, { kind: 'user', user: admin });
+      await next();
+    });
+    app.route('/events', eventsRoutes({ db, events: bus }));
+    const res = await app.request('/events');
+    const reader = res.body!.getReader();
+    try {
+      expect(new TextDecoder().decode((await reader.read()).value)).toContain(': connected');
+      users.setRole(admin.id, 'member');
+      expect(recheckLiveSockets()).toBe(1);
+      expect((await reader.read()).done).toBe(true);
+    } finally {
+      await reader.cancel();
+      db.close();
+    }
   });
 });

@@ -116,6 +116,7 @@ import {
   mayAct,
   maySee,
   recheckLiveSockets,
+  sameEventViewer,
   trackLiveSocket,
 } from './team/live-access.js';
 import { paneOwnerDisabled } from './team/revoke.js';
@@ -2508,7 +2509,7 @@ export function attachWsServer(deps: {
               db: deps.db,
               principal: upgradePrincipal,
               paneId: '',
-              check: () => !!freshPrincipal(deps.db, upgradePrincipal),
+              check: () => sameEventViewer(deps.db, upgradePrincipal),
               close: () => ws.close(4403, 'access revoked'),
             })
           : () => {};
