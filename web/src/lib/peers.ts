@@ -63,6 +63,54 @@ export const peerChatEvents = (peer: string, tabId: string) =>
     `/api/peers/${encodeURIComponent(peer)}/chats/${encodeURIComponent(tabId)}/events`,
   );
 
+/**
+ * Send a message into a peer chat. The PEER decides whether this person may
+ * (its own canActOnTab); a refusal comes back as an ApiError like any other.
+ */
+export const sendPeerMessage = (peer: string, tabId: string, text: string) =>
+  req<{ ok: true; queued: boolean }>(
+    `/api/peers/${encodeURIComponent(peer)}/chats/${encodeURIComponent(tabId)}/messages`,
+    { method: 'POST', body: JSON.stringify({ text }) },
+  );
+
+/**
+ * Why a send did not go, in the words a local failed send uses. A send has
+ * three ways to fail that a person can act on — the other muxpad is not
+ * there, it said no, or it did not answer — and none of them needs the word
+ * "federation".
+ */
+export function sendFailure(e: unknown, label: string): string {
+  const code = e instanceof ApiError ? e.code : null;
+  const msg = e instanceof Error ? e.message : String(e);
+  if (code === 'peer_unreachable')
+    return /timeout|timed out|aborted/i.test(msg)
+      ? `Not sent — ${label} didn’t answer in time. Try again.`
+      : `Not sent — can’t reach ${label}. Try again.`;
+  if (code === 'forbidden') return `Not sent — ${label} doesn’t let you write in this chat.`;
+  if (code === 'not_admitted' || code === 'disabled' || code === 'unidentified')
+    return `Not sent — ${label} won’t accept messages from you.`;
+  if (e instanceof ApiError && e.status === 404)
+    return `Not sent — this chat isn’t on ${label} any more.`;
+  if (e instanceof ApiError && e.status === 409) return `Not sent — ${msg}`;
+  return `Not sent — ${msg}`;
+}
+
+// ── The open peer chat's name, for the phone's header ─────────────────────
+// A local chat's name reaches MobileChatHeader from the tab store; a peer chat
+// has no row there, so the view publishes it here.
+let openTitle = '';
+const titleListeners = new Set<() => void>();
+export function setOpenPeerChatTitle(title: string): void {
+  if (title === openTitle) return;
+  openTitle = title;
+  for (const l of titleListeners) l();
+}
+export const openPeerChatTitle = () => openTitle;
+export function subscribeOpenPeerChatTitle(l: () => void): () => void {
+  titleListeners.add(l);
+  return () => titleListeners.delete(l);
+}
+
 const SCOPE_KEY = (peer: string) => `muxpad.peer-scope.${peer}`;
 
 /** The widen switch, per peer, remembered on this device. Off (`mine`) by default. */

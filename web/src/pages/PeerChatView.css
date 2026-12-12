@@ -1,159 +1,26 @@
-/* A chat on another muxpad. It opens in the pane like any chat; the ONE
-   place it differs is the dock where the composer would be. */
-.peer-chat {
-  --peer-ink: #e0af68;
-  --peer-tint: color-mix(in srgb, var(--peer-ink) 12%, transparent);
-}
+/* A chat on another muxpad: the ordinary chat surface (ChatPane.css). Only
+   the two things a local chat has no word for are styled here. */
 
-.peer-chat {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  min-height: 0;
-  background: var(--bg);
-}
-
-.peer-chat-banner {
-  display: grid;
-  gap: 2px;
-  padding: 8px 14px 9px;
-  border-bottom: 1px solid var(--border);
-  font-size: var(--chrome-size);
-}
-
-.peer-chat-eyebrow {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--fg-dim);
-  font-size: var(--chrome-size-sm);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
-.peer-chat-where {
-  font-weight: 700;
-  letter-spacing: 0.12em;
-}
-
-.peer-chat-eyebrow .navtree-remote-chip {
-  padding: 0 5px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  font-size: 0.625rem;
-  letter-spacing: 0.04em;
-  text-transform: none;
-}
-
-.peer-chat-title {
-  font-weight: 600;
-  font-size: 1rem;
-  color: var(--fg);
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  text-wrap: balance;
-}
-
-.peer-chat-title[data-untitled] {
-  color: var(--fg-dim);
-  font-style: italic;
-}
-
-.peer-chat-meta {
-  color: var(--fg-dim);
-  font-size: var(--chrome-size-sm);
-}
-
-.peer-chat-scroll {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-}
-
+/* A run of tool calls the peer does not send the results of. */
 .peer-chat-tools {
   margin: 2px 0;
-  color: var(--fg-dim);
-  font-size: var(--chrome-size-sm);
+  color: var(--chat-dim);
+  font-size: 0.8125rem;
 }
 
-.peer-chat-note {
-  margin: 8px 0;
-  color: var(--fg-dim);
-  font-size: var(--chrome-size-sm);
-  text-wrap: pretty;
-}
-
-.peer-chat-note a {
-  color: inherit;
-}
-
+/* The peer could not be read: what was loaded stays, under one line. */
 .peer-chat-problem {
   margin: 8px 0;
-  padding: 8px 10px;
-  border-radius: 6px;
-  border-left: 3px solid var(--status-working);
-  background: color-mix(in srgb, var(--status-working) 10%, transparent);
-  color: var(--fg);
-  font-size: var(--chrome-size-sm);
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--chat-danger) 32%, transparent);
+  background: color-mix(in srgb, var(--chat-danger) 10%, var(--chat-bg));
+  color: var(--chat-fg);
+  font-size: 0.8125rem;
   text-wrap: pretty;
 }
 
-.peer-chat-problem[data-kind="gone"],
-.peer-chat-problem[data-kind="refused"],
-.peer-chat-problem[data-kind="unknown-you"] {
-  border-left-color: var(--status-blocked);
-  background: color-mix(in srgb, var(--status-blocked) 10%, transparent);
-}
-
-/* The composer's place, the composer's size: replying is answered here. */
-.peer-chat-dock {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px 14px;
-  margin: 10px 14px 12px;
-  padding: 12px 14px;
-  min-height: 48px;
-  border-radius: 10px;
-  border: 1px dashed color-mix(in srgb, var(--peer-ink) 55%, transparent);
-  background: var(--peer-tint);
-  color: var(--fg);
-  font-size: var(--chrome-size);
-}
-
-.peer-chat-dock-text {
-  flex: 1 1 16rem;
-  min-width: 0;
-  text-wrap: pretty;
-}
-
-.peer-chat-dock-hint {
-  color: var(--fg-dim);
-  font-size: var(--chrome-size-sm);
-}
-
-.peer-chat-reply {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  min-height: 32px;
-  padding: 0 14px;
-  border-radius: 6px;
-  background: var(--peer-ink);
-  color: #1a1b26;
-  font-weight: 600;
-  text-decoration: none;
-  transition-property: transform, filter;
-  transition-duration: 150ms;
-  transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
-}
-
-.peer-chat-reply:hover {
-  filter: brightness(1.08);
-}
-
-.peer-chat-reply:active {
-  transform: scale(0.96);
+/* The echo of a message still on its way to the other muxpad. */
+.peer-chat .chat-turn-user[data-sending] .chat-bubble {
+  opacity: 0.7;
 }

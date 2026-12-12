@@ -11,6 +11,7 @@ import {
   teamAuthConfig,
 } from '../team/identity.js';
 import type { Whois } from './whois.js';
+import { FED_SEND_PATH } from './writes.js';
 
 /**
  * THE FEDERATION LISTENER — the team instance's door for another muxpad.
@@ -141,9 +142,12 @@ export function createFederationApp(deps: FederationDeps): Hono<FedEnv> {
     await next();
   });
 
-  // Read-only: anything but GET is refused before a route is looked up.
+  // Read-only, with ONE exception: a POST to a chat's messages (writes.ts),
+  // which judges the caller itself. Every other non-GET is refused before a
+  // route is looked up — this is a send, not a write proxy.
   app.use('*', async (c, next) => {
-    if (c.req.method !== 'GET' && c.req.method !== 'HEAD')
+    const send = c.req.method === 'POST' && FED_SEND_PATH.test(c.req.path);
+    if (c.req.method !== 'GET' && c.req.method !== 'HEAD' && !send)
       return c.json({ error: { code: 'read_only', message: 'federation is read-only' } }, 405);
     await next();
   });

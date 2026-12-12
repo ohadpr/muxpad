@@ -1,11 +1,12 @@
 import { Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useAppTheme } from '../lib/app-theme';
 import { currentWorkspaceSlug } from '../lib/chat-sections';
 import { isEmbedded, shellChrome } from '../lib/embed';
 import { MOBILE_BREAKPOINT } from '../lib/mobile-layout';
 import { CHAT_LIST_PATH, isChatListPath, rendersAppBody, usesChatList } from '../lib/mobile-nav';
 import { writeSection } from '../lib/mobile-section';
+import { openPeerChatTitle, subscribeOpenPeerChatTitle } from '../lib/peers';
 import { keepsShell } from '../lib/shell-routes';
 import { SIDENAV_MIN_WIDTH, updateSettings, useSettings } from '../settings';
 import { useTabs } from '../tabs';
@@ -171,6 +172,8 @@ export function AppLayout() {
   // The second level is every mobile page that is not the root.
   const onRoot = onChatList || pathname === '/';
   const backToList = useBackToList();
+  // A peer chat is not in the tab store, so its view publishes its name.
+  const peerTitle = useSyncExternalStore(subscribeOpenPeerChatTitle, openPeerChatTitle);
   // The pages hidden while a destination that is not a workspace is showing.
   const hostsHidden = shellRoute || onChatList;
 
@@ -190,7 +193,7 @@ export function AppLayout() {
             <MobileChatHeader
               workspace={activeWorkspace ?? null}
               tabSlug={activeTabSlug}
-              title={destinationTitle(pathname)}
+              title={pathname.startsWith('/peer/') ? peerTitle : destinationTitle(pathname)}
               onBack={backToList}
             />
           ) : (

@@ -128,28 +128,43 @@ the team app uses.
 - Opening one stays in the app: `/peer/<peer>/<tab>` is a shell route, so the
   rail does not change except for the active row, and the chat loads in the
   pane.
-- A peer chat opens at `/peer/<peer>/<tab>`: a banner ("On another muxpad ·
-  TEAM", the title, whose chat it is, who the peer thinks you are); the
-  transcript, tool runs folded to their names ("Ran Bash ×2, Read"); and, where
-  the composer would be, a dock that says it is read-only BEFORE anyone types,
-  with **Reply in <peer>** — a deep link to that chat in the peer's UI (the
-  peer's chats carry `path`; an older peer without it links to its front
-  page). A long chat says it is showing the recent part. If the peer becomes
-  unreachable mid-read, the loaded copy stays with "trying again"; if the chat
-  is deleted or made private, the copy stays, polling stops, and the reply
-  link goes. It refreshes every 5 s; the list every 20 s.
+- A peer chat opens at `/peer/<peer>/<tab>` as an ORDINARY chat: no header
+  of its own (a local chat has none; the rail row, and on a phone the top
+  bar, names it), the transcript with tool runs folded to their names ("Ran
+  Bash ×2, Read"), and the ordinary composer. If the peer becomes
+  unreachable mid-read, the loaded copy stays under one line; if the chat is
+  deleted or made private, the copy stays and polling stops. It refreshes
+  every 5 s (1.5 s for a minute after you send); the list every 20 s.
 - Failures everywhere go through one wording (`peerProblem` in
   `web/src/lib/peers.ts`): unreachable, can't tell who you are, won't let you
   in, gone.
 
-## Writes: none
+## Writes: one — sending a message
 
-Federation is **read-only** in both directions. The listener serves only
-GET (anything else is 405), and the peer chat view has no composer. To write,
-the dock's "Reply in <peer>" opens that chat in the team muxpad's own UI. Sending
-from the personal UI into a team chat would need a POST route on the
-listener, gated by the same `canActOnTab` member-lens rule — deliberately
-not built until the owner decides it is wanted.
+The listener refuses every non-GET with 405 except ONE path:
+`POST /federation/v1/chats/:tabId/messages` with `{text}`
+(`server/src/federation/writes.ts`). Nothing else writes; it is not a proxy.
+
+- **Who:** the whois-named caller, exactly as for reads. No header, no
+  second credential.
+- **May they:** decided by the TEAM instance, with the rule a browser
+  session of that person meets: `canActOnTab` on their real account. The
+  chat must also be visible under the member lens federation lists with, so
+  a send never reaches a chat the list hides — not visible is 404, visible
+  but not theirs to act on is 403. The Mac does not pre-authorise.
+- **What:** the HTTP send route's path — `stampSend` (a non-owner is tagged
+  `[from <name>]`), `agentBridge.send`, `recordAuthor` on acceptance. 202, or
+  409 with the runner's reason.
+- **The Mac:** `POST /api/peers/:id/chats/:tabId/messages` relays it
+  (`peerPost`: no credentials, no redirects, 15 s timeout). Its one local
+  rule: a pane principal is refused — an agent on the Mac must not post into
+  team chats under the owner's tailnet identity.
+- **In the UI:** the message shows at once, goes when the transcript has it,
+  and a failure (unreachable, refused, timed out, declined) puts the words
+  back in the composer with one "Not sent — …" line, as a local send does.
+- **Not the same as local:** the reply is not streamed. The link is
+  request/response, so the agent's answer lands whole on the next poll, and
+  there is no working indicator or Stop for a peer chat.
 
 ## Not covered yet
 

@@ -1,7 +1,13 @@
 import type Database from 'better-sqlite3';
 import { type Context, Hono } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
-import { type PeerConfig, type PeerResult, peerGet, readPeers } from '../federation/peers.js';
+import {
+  type PeerConfig,
+  type PeerResult,
+  peerGet,
+  peerPost,
+  readPeers,
+} from '../federation/peers.js';
 import {
   checkPeer,
   normalizePeerInput,
@@ -69,8 +75,10 @@ export function peersRoutes(deps: PeersRouteDeps) {
   // Writes need the owner himself, as install.ts does. `/check` changes nothing.
   app.use('*', async (c, next) => {
     const write = c.req.method !== 'GET' && c.req.method !== 'HEAD';
-    const isCheck = c.req.method === 'POST' && new URL(c.req.url).pathname.endsWith('/check');
-    if (write && !isCheck && !isSignedInAdmin(principalOf(c)))
+    const path = new URL(c.req.url).pathname;
+    const isCheck = c.req.method === 'POST' && path.endsWith('/check');
+    const isSend = c.req.method === 'POST' && path.endsWith('/messages');
+    if (write && !isCheck && !isSend && !isSignedInAdmin(principalOf(c)))
       return c.json(
         {
           error: {
@@ -163,6 +171,47 @@ export function peersRoutes(deps: PeersRouteDeps) {
     if (!TAB_ID.test(tabId))
       return c.json({ error: { code: 'not_found', message: 'no such chat' } }, 404);
     return relay(c, await peerGet(peer, `/federation/v1/chats/${tabId}/events`, opts));
+  });
+
+  // SEND a message into a peer chat. The peer decides whether this person may
+  // (writes.ts runs its own canActOnTab); nothing is pre-authorised here. The
+  // one local rule: only the person at the browser sends — an agent on this
+  // Mac must not post into team chats under the owner's tailnet identity.
+  app.post('/:id/chats/:tabId/messages', async (c) => {
+    const p = principalOf(c);
+    if (p?.kind === 'pane')
+      return c.json(
+        {
+          error: {
+            code: 'forbidden',
+            message: 'only you can send to another muxpad, not an agent',
+          },
+        },
+        403,
+      );
+    const peer = find(c.req.param('id'));
+    if (!peer) return missing(c, c.req.param('id'));
+    const tabId = c.req.param('tabId');
+    if (!TAB_ID.test(tabId))
+      return c.json({ error: { code: 'not_found', message: 'no such chat' } }, 404);
+    const body = (await c.req.json().catch(() => null)) as { text?: unknown } | null;
+    const text = typeof body?.text === 'string' ? body.text : '';
+    if (!text.trim()) return bad(c, 'text is required');
+    const r = await peerPost(
+      peer,
+      `/federation/v1/chats/${tabId}/messages`,
+      { text },
+      {
+        ...opts,
+        timeoutMs: 15000,
+      },
+    );
+    if (r.ok) return c.json(r.body, 202);
+    // Not delivered by the peer's agent (busy starting, no runner): a 409,
+    // as a local send — the browser words it like any declined send.
+    if (r.status === 409)
+      return c.json({ error: { code: r.code, message: r.message, peerStatus: 409 } }, 409);
+    return relay(c, r);
   });
 
   return app;

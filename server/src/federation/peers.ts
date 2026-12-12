@@ -169,12 +169,40 @@ export async function peerGet(
   path: string,
   opts: { fetch?: typeof fetch; timeoutMs?: number } = {},
 ): Promise<PeerResult> {
+  return peerCall(peer, 'GET', path, undefined, opts);
+}
+
+/**
+ * POST to a federation path on a peer — used for ONE thing, sending a chat
+ * message (the peer's writes.ts). Same transport as peerGet: no credentials,
+ * no redirects, whois on the peer names the person.
+ */
+export async function peerPost(
+  peer: PeerConfig,
+  path: string,
+  body: unknown,
+  opts: { fetch?: typeof fetch; timeoutMs?: number } = {},
+): Promise<PeerResult> {
+  return peerCall(peer, 'POST', path, body, opts);
+}
+
+async function peerCall(
+  peer: PeerConfig,
+  method: 'GET' | 'POST',
+  path: string,
+  json: unknown,
+  opts: { fetch?: typeof fetch; timeoutMs?: number },
+): Promise<PeerResult> {
   const f = opts.fetch ?? fetch;
   try {
     const res = await f(`${peer.url}${path}`, {
-      method: 'GET',
+      method,
       // No credentials of any kind: the peer identifies us by whois.
-      headers: { accept: 'application/json' },
+      headers:
+        method === 'POST'
+          ? { accept: 'application/json', 'content-type': 'application/json' }
+          : { accept: 'application/json' },
+      ...(method === 'POST' ? { body: JSON.stringify(json) } : {}),
       redirect: 'error',
       signal: AbortSignal.timeout(opts.timeoutMs ?? 8000),
     });
@@ -186,11 +214,16 @@ export async function peerGet(
     }
     if (res.ok) return { ok: true, status: res.status, body };
     const err = (body as { error?: { code?: string; message?: string } } | null)?.error;
+    // A send the peer's agent declined (`{ok:false, reason}`, 409) carries its
+    // reason at the top level, not under `error`.
+    const reason = (body as { reason?: unknown } | null)?.reason;
     return {
       ok: false,
       status: res.status,
-      code: err?.code ?? 'peer_error',
-      message: err?.message ?? `${peer.label} answered ${res.status}`,
+      code: err?.code ?? (res.status === 409 ? 'not_delivered' : 'peer_error'),
+      message:
+        err?.message ??
+        (typeof reason === 'string' ? reason : `${peer.label} answered ${res.status}`),
     };
   } catch (e) {
     return {

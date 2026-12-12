@@ -31,6 +31,8 @@ vi.mock('@tanstack/react-router', () => ({
 let PEERS: unknown[] = [];
 const PATH = '/w/w1/t/a';
 const ASKED: string[] = [];
+const POSTED: { url: string; body: unknown }[] = [];
+let SEND_ANSWER: [number, unknown] = [202, { ok: true, queued: false }];
 /** Per-test answer for a url, with a status: [status, body]. */
 let OVERRIDE: ((url: string) => [number, unknown] | null) | null = null;
 
@@ -77,11 +79,18 @@ let host: HTMLDivElement;
 beforeEach(() => {
   PEERS = [];
   ASKED.length = 0;
+  POSTED.length = 0;
+  SEND_ANSWER = [202, { ok: true, queued: false }];
   OVERRIDE = null;
   localStorage.clear();
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (input: RequestInfo) => {
+    vi.fn(async (input: RequestInfo, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        POSTED.push({ url: String(input), body: JSON.parse(String(init.body)) });
+        const [status, body] = SEND_ANSWER;
+        return new Response(JSON.stringify(body), { status });
+      }
       const o = OVERRIDE?.(String(input)) ?? null;
       const body = o ? o[1] : respond(String(input));
       return new Response(JSON.stringify(body), {
@@ -90,6 +99,14 @@ beforeEach(() => {
       });
     }),
   );
+  vi.stubGlobal('matchMedia', (q: string) => ({
+    matches: false,
+    media: q,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    addListener: () => {},
+    removeListener: () => {},
+  }));
   host = document.createElement('div');
   document.body.appendChild(host);
 });
@@ -109,60 +126,91 @@ async function mount(node: ReactNode) {
   return root;
 }
 
+const draft = () => host.querySelector('.chat-input') as HTMLElement;
+const sendBtn = () => host.querySelector('button.chat-send') as HTMLButtonElement;
+async function type(text: string) {
+  await act(async () => {
+    draft().textContent = text;
+    draft().dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
 describe('a peer chat opened here', () => {
-  it('says which muxpad it is, who you are there, and has NO composer', async () => {
+  it('is an ordinary chat: no header of its own, no read-only dock, the ordinary composer', async () => {
     PEERS = [{ id: 'team', label: 'Team', webUrl: 'https://team.example.ts.net/' }];
     const { PeerChatView } = await import('./PeerChatView');
     const root = await mount(<PeerChatView />);
-    const banner = host.querySelector('.peer-chat-banner');
-    // Where it lives, in the rail's words: the instance's name and "remote".
-    expect(banner?.querySelector('.peer-chat-where')?.textContent).toBe('Team');
-    expect(banner?.querySelector('.navtree-remote-chip')?.textContent).toBe('remote');
-    expect(banner?.textContent).toMatch(/Bo's chat/);
-    expect(banner?.textContent).toMatch(/you’re me@x\.io there/);
-    // Read-only is said WHERE THE COMPOSER WOULD BE, with the one action.
-    const dock = host.querySelector('.peer-chat-dock');
-    expect(dock?.textContent).toMatch(/Read-only here\..*replies are written there/);
-    // An older peer sends no path: the reply link falls back to its front page.
-    expect(dock?.querySelector('a')?.getAttribute('href')).toBe('https://team.example.ts.net/');
+    expect(host.querySelector('.peer-chat-banner, .peer-chat-dock, .peer-chat-reply')).toBeNull();
+    expect(host.textContent).not.toMatch(/Read-only|Reply in/);
+    expect(
+      host.querySelector('.chat-pane .chat-composer-wrap .chat-composer .chat-input'),
+    ).not.toBeNull();
+    expect(sendBtn()).not.toBeNull();
     expect(host.textContent).toContain('hello from bo');
     expect(host.querySelector('.peer-chat-tools')?.textContent).toBe('Ran Bash ×2');
-    expect(host.querySelector('textarea, input, [contenteditable="true"]')).toBeNull();
     expect(document.title).toMatch(/bo chat — bo's chat on Team/);
     root.unmount();
   });
 
-  it('replies open THIS chat when the peer says where it is', async () => {
-    PEERS = [{ id: 'team', label: 'Team', webUrl: 'https://team.example.ts.net/' }];
-    OVERRIDE = (u) =>
-      u === '/api/peers/team/chats/t-bo/events'
-        ? [
-            200,
-            {
-              chat: {
-                id: 't-bo',
-                name: 'New chat',
-                mine: false,
-                owner: null,
-                visibility: 'team',
-                path: '/w/ws1/t/bo-chat',
-              },
-              events: [],
-              complete: false,
-            },
-          ]
-        : null;
+  it('publishes the chat name for the phone header', async () => {
+    PEERS = [{ id: 'team', label: 'Team' }];
+    const { PeerChatView } = await import('./PeerChatView');
+    const { openPeerChatTitle } = await import('../lib/peers');
+    const root = await mount(<PeerChatView />);
+    expect(openPeerChatTitle()).toBe('bo chat');
+    root.unmount();
+    expect(openPeerChatTitle()).toBe('');
+  });
+
+  it('sends: the bubble shows at once and the text goes to the peer relay', async () => {
+    PEERS = [{ id: 'team', label: 'Team' }];
     const { PeerChatView } = await import('./PeerChatView');
     const root = await mount(<PeerChatView />);
-    expect(host.querySelector('.peer-chat-reply')?.getAttribute('href')).toBe(
-      'https://team.example.ts.net/w/ws1/t/bo-chat',
+    await type('ship it');
+    await act(async () => sendBtn().click());
+    const bubbles = [...host.querySelectorAll('.chat-turn-user .chat-bubble')];
+    expect(bubbles.at(-1)?.textContent).toContain('ship it');
+    await settle();
+    expect(POSTED).toEqual([
+      { url: '/api/peers/team/chats/t-bo/messages', body: { text: 'ship it' } },
+    ]);
+    expect(host.querySelector('.chat-notice')).toBeNull();
+    root.unmount();
+  });
+
+  it('a refused send reads like any failed send: bubble gone, words back, one line why', async () => {
+    PEERS = [{ id: 'team', label: 'Team' }];
+    SEND_ANSWER = [
+      502,
+      { error: { code: 'forbidden', message: "you can't send to this chat", peerStatus: 403 } },
+    ];
+    const { PeerChatView } = await import('./PeerChatView');
+    const root = await mount(<PeerChatView />);
+    await type('ship it');
+    await act(async () => sendBtn().click());
+    await settle();
+    expect(host.querySelector('[data-sending]')).toBeNull();
+    expect(host.querySelector('.chat-notice.-danger')?.textContent).toBe(
+      'Not sent — Team doesn’t let you write in this chat.',
     );
-    // No owner: an install-made chat, said as such — never "'s chat".
-    expect(host.querySelector('.peer-chat-meta')?.textContent).toMatch(
-      /^A shared chat \(no owner\)/,
+    expect(draft().textContent).toBe('ship it');
+    root.unmount();
+  });
+
+  it('an unreachable peer is a failed send too', async () => {
+    PEERS = [{ id: 'team', label: 'Team' }];
+    SEND_ANSWER = [
+      502,
+      { error: { code: 'peer_unreachable', message: 'Team could not be reached: fetch failed' } },
+    ];
+    const { PeerChatView } = await import('./PeerChatView');
+    const root = await mount(<PeerChatView />);
+    await type('hello');
+    await act(async () => sendBtn().click());
+    await settle();
+    expect(host.querySelector('.chat-notice')?.textContent).toBe(
+      'Not sent — can’t reach Team. Try again.',
     );
-    expect(host.querySelector('.peer-chat-title')?.textContent).toBe('Untitled chat');
-    expect(host.textContent).toMatch(/most recent part/);
     root.unmount();
   });
 
@@ -180,10 +228,9 @@ describe('a peer chat opened here', () => {
       await act(async () => vi.advanceTimersByTime(5_100));
       await settle();
       expect(host.querySelector('.peer-chat-problem')?.textContent).toMatch(
-        /isn’t on Team any more.*copy loaded at/,
+        /isn’t on Team any more/,
       );
       expect(host.textContent).toContain('hello from bo');
-      expect(host.querySelector('.peer-chat-reply')).toBeNull();
       const asked = ASKED.filter((u) => u.includes('/events')).length;
       await act(async () => vi.advanceTimersByTime(20_000));
       await settle();

@@ -63,6 +63,7 @@ import {
 } from './federation/listener.js';
 import { mountFederationReads } from './federation/scope.js';
 import { tailscaledWhois } from './federation/whois.js';
+import { mountFederationSend } from './federation/writes.js';
 import { createTailscaleFunnel, localFunnel } from './funnel.js';
 import { HostLinks } from './node-link/HostLinks.js';
 import { NodeLinks } from './node-link/NodeLinks.js';
@@ -736,7 +737,14 @@ const federation = federationConfig();
 if (federation) {
   startFederationListener(
     federation,
-    createFederationApp({ db, whois: tailscaledWhois(), routes: mountFederationReads(db) }),
+    createFederationApp({
+      db,
+      whois: tailscaledWhois(),
+      routes: (app) => {
+        mountFederationReads(db)(app);
+        mountFederationSend(db, agentBridge)(app);
+      },
+    }),
   );
 }
 
