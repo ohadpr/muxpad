@@ -85,6 +85,14 @@ describe('detecting a pool that shares a personal profile', () => {
     expect(planPoolConversion(root)).toEqual({ needed: false });
   });
 
+  it('refuses to plan or report a successful conversion of malformed configuration', () => {
+    const path = join(root, 'claude-accounts.json');
+    writeFileSync(path, '{');
+    expect(() => planPoolConversion(root)).toThrow(SyntaxError);
+    expect(() => convertToPoolRoot(root)).toThrow(SyntaxError);
+    expect(readFileSync(path, 'utf8')).toBe('{');
+  });
+
   it('cannot leave an empty pool', () => {
     writeFileSync(
       join(root, 'claude-accounts.json'),

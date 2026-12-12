@@ -32,7 +32,6 @@ import {
   configSchema,
   poolProfileRoot,
   readAccountConfig,
-  readAccountConfigOrNull,
   sharedProfileRoot,
 } from './pool.js';
 
@@ -410,8 +409,7 @@ function ownsSharedEntries(configDir: string): boolean {
   });
 }
 
-export function planPoolConversion(dir: string): ConversionPlan {
-  const config = readAccountConfigOrNull(dir);
+export function planPoolConversion(dir: string, config = readAccountConfig(dir)): ConversionPlan {
   if (!config || config.shared === 'pool') return { needed: false };
   const source = sharedProfileRoot(config, dir) ?? '';
   const realSource = realpathOr(source);
@@ -465,7 +463,7 @@ export function planPoolConversion(dir: string): ConversionPlan {
 /** Copy `<from>/<slug>/<sid>.jsonl` (and a `<sid>/` sidecar directory, where
  *  Claude keeps subagent transcripts) for exactly these sessions. Never
  *  overwrites; never deletes the original. */
-export function copySessionTranscripts(
+function copySessionTranscripts(
   fromProjects: string,
   toProjects: string,
   sids: Iterable<string>,
@@ -509,10 +507,10 @@ export function convertToPoolRoot(
   opts: { sids?: Iterable<string> } = {},
 ): { relinked: string[]; disabled: string[]; transcripts: number } {
   return withConfigLock(dir, () => {
-    const plan = planPoolConversion(dir);
-    if (!plan.needed) return { relinked: [], disabled: [], transcripts: 0 };
+    const config = readAccountConfig(dir);
+    const plan = planPoolConversion(dir, config);
+    if (!config || !plan.needed) return { relinked: [], disabled: [], transcripts: 0 };
     if (plan.blocked) throw new Error(plan.blocked);
-    const config = readAccountConfig(dir) as AccountConfig;
     const root = ensurePoolRoot(dir);
     const relinked: string[] = [];
     const disabled: string[] = [];

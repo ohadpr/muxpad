@@ -213,7 +213,7 @@ export function teamClaudeRoutes(deps: {
         }),
         // A pool that still shares a personal profile, and what moving it
         // would do. Shown to admins; never done without their confirmation.
-        conversion: planPoolConversion(dir()),
+        conversion: planPoolConversion(dir(), config),
         people: people
           .filter((u) => !u.disabled_at)
           .map((u) => ({
