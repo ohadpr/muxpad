@@ -206,22 +206,24 @@ function PublishSection({ view, onChange }: { view: Overview; onChange: () => vo
     }
   };
   const save = async () => {
+    const url = draft.trim();
     setBusy(true);
     setError('');
     try {
       await req('/api/publish/base', {
         method: 'PUT',
-        body: JSON.stringify({ url: draft.trim() }),
+        body: JSON.stringify({ url }),
       });
       setDraft('');
       onChange();
       loadBase();
     } catch (e) {
       setError(errMsg(e));
+      return;
     } finally {
       setBusy(false);
     }
-    await check(draft.trim());
+    await check(url);
   };
   const clear = async () => {
     setBusy(true);

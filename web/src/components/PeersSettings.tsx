@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { req } from '../api';
 import { announcePeersChanged } from '../lib/peers';
 import { type Check, CheckList, Summary } from './InstallationSettings';
@@ -63,9 +63,8 @@ export function PeersSettings({ active }: { active: boolean }) {
   return (
     <section hidden={!active} aria-label="Other muxpads" className="install-settings">
       <p className="install-lede">
-        Other muxpad servers — a team’s, say — whose chats you can read at the bottom of your rail.
-        Read-only: to write in one, you open that muxpad. It knows who you are from Tailscale, so
-        nothing secret is stored here.
+        Other muxpad servers — a team’s, say — whose workspaces and chats appear in your rail and
+        open right here. It knows who you are from Tailscale, so nothing secret is stored here.
       </p>
       {error ? <p className="install-error">{error}</p> : null}
       {view?.file === 'unreadable' ? (
@@ -157,20 +156,33 @@ function PeerCard({
   const [editing, setEditing] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
 
+  const reqIdRef = useRef(0);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      reqIdRef.current++;
+    };
+  }, []);
+
   const check = useCallback(async () => {
+    const seq = ++reqIdRef.current;
     setBusy(true);
     setError('');
     try {
-      setResult(
-        await req<CheckResult>('/api/peers/check', {
-          method: 'POST',
-          body: JSON.stringify({ id: peer.id }),
-        }),
-      );
+      const next = await req<CheckResult>('/api/peers/check', {
+        method: 'POST',
+        body: JSON.stringify({ id: peer.id }),
+      });
+      if (!mountedRef.current || seq !== reqIdRef.current) return;
+      setResult(next);
     } catch (e) {
+      if (!mountedRef.current || seq !== reqIdRef.current) return;
+      setResult(null);
       setError(errMsg(e));
     } finally {
-      setBusy(false);
+      if (mountedRef.current && seq === reqIdRef.current) setBusy(false);
     }
   }, [peer.id]);
   // Checked on open and after every edit (the url or web url may have changed).
@@ -232,8 +244,8 @@ function PeerCard({
             ) : null}
           </dl>
           <p className="install-dim">
-            In your rail: a heading named {peer.label}, marked remote, with its chats under it. They
-            open here read-only; replying opens them in {peer.label}.
+            In your rail: a heading named {peer.label}, marked team, mirroring its workspaces and
+            chats. Opening one frames {peer.label}’s own chat here.
           </p>
           {busy && !result ? <p className="install-dim">Dialling {peer.label}…</p> : null}
           {result ? <CheckList checks={result.checks} /> : null}
@@ -344,7 +356,7 @@ function PeerForm({
         />
       </label>
       <label className="install-grid__row">
-        <span>Web address (optional)</span>
+        <span>Web address</span>
         <input
           className="install-input"
           value={webUrl}
@@ -355,8 +367,8 @@ function PeerForm({
       <p className="install-dim">
         The federation address is the other muxpad’s tailnet IPv4 (<code>tailscale ip -4</code> on
         it) or its <code>*.ts.net</code> name, and its federation port — 7830 unless it set{' '}
-        <code>MUXPAD_FEDERATION_PORT</code>. The web address is where you open its own UI; chats
-        from it link there for writing.
+        <code>MUXPAD_FEDERATION_PORT</code>. The web address is where its own UI lives, required to
+        open its chats here.
       </p>
       <div className="install-form">
         <button type="submit" disabled={busy || !url.trim()}>

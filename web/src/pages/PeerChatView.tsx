@@ -1,6 +1,7 @@
 import { useParams } from '@tanstack/react-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
+  PEERS_CHANGED_EVENT,
   type Peer,
   type PeerRail,
   listPeers,
@@ -68,7 +69,12 @@ export function peerEmbedUrl(
   for (const w of rail.workspaces) {
     const t = (rail.tabs[w.id] ?? []).find((x) => x.id === tabId);
     if (!t) continue;
-    const base = webUrl.replace(/\/+$/, '');
+    let base: string;
+    try {
+      base = new URL(webUrl).origin;
+    } catch {
+      base = webUrl.replace(/\/+$/, '');
+    }
     const q = new URLSearchParams({ embed: '1' });
     if (theme) q.set('theme', theme);
     return {
@@ -79,30 +85,84 @@ export function peerEmbedUrl(
   return null;
 }
 
+function railHasTab(rail: PeerRail | null, tabId: string): boolean {
+  if (!rail) return false;
+  return rail.workspaces.some((w) => (rail.tabs[w.id] ?? []).some((t) => t.id === tabId));
+}
+
 export function PeerChatView() {
   const { peerId, tabId } = useParams({ strict: false }) as { peerId: string; tabId: string };
   const [peer, setPeer] = useState<Peer | null>(null);
+  const [peersLoaded, setPeersLoaded] = useState(false);
   const [rail, setRail] = useState<PeerRail | null>(null);
+  const [railLoading, setRailLoading] = useState(true);
   const [failure, setFailure] = useState<unknown>(null);
+  const [reloadGen, setReloadGen] = useState(0);
+  const reqIdRef = useRef(0);
+  const loadedPeerRef = useRef<string | null>(null);
+  const loadedGenRef = useRef(-1);
   const theme = usePaintedTheme();
 
   useEffect(() => {
-    let live = true;
-    setRail(null);
-    setFailure(null);
-    listPeers()
-      .then((r) => live && setPeer(r.peers.find((p) => p.id === peerId) ?? null))
-      .catch(() => {});
-    peerRail(peerId)
-      .then((r) => live && setRail(r))
-      .catch((e: unknown) => live && setFailure(e));
-    return () => {
-      live = false;
-    };
-  }, [peerId]);
+    const onChanged = () => setReloadGen((n) => n + 1);
+    window.addEventListener(PEERS_CHANGED_EVENT, onChanged);
+    return () => window.removeEventListener(PEERS_CHANGED_EVENT, onChanged);
+  }, []);
 
-  const label = peer?.label ?? peerId;
-  const target = peer?.webUrl && rail ? peerEmbedUrl(peer.webUrl, rail, tabId, theme) : null;
+  // Re-fetch when switching peers, when Settings updates peers, OR when
+  // navigating to a tabId not present in the cached rail (e.g. a chat just
+  // created via the peer workspace "+" button while already on this peer).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: rail is checked to avoid refetching already-known tabs on the same peer.
+  useEffect(() => {
+    const peerChanged = loadedPeerRef.current !== peerId;
+    const genChanged = loadedGenRef.current !== reloadGen;
+    if (!peerChanged && !genChanged && rail !== null && railHasTab(rail, tabId)) return;
+    const seq = ++reqIdRef.current;
+    loadedPeerRef.current = peerId;
+    loadedGenRef.current = reloadGen;
+    if (peerChanged) {
+      setPeer(null);
+      setPeersLoaded(false);
+      setRail(null);
+    }
+    setRailLoading(true);
+    setFailure(null);
+    Promise.all([
+      listPeers().then(
+        (r) => ({ ok: true as const, peers: r.peers }),
+        (e: unknown) => ({ ok: false as const, error: e }),
+      ),
+      peerRail(peerId).then(
+        (r) => ({ ok: true as const, rail: r }),
+        (e: unknown) => ({ ok: false as const, error: e }),
+      ),
+    ]).then(([pRes, rRes]) => {
+      if (seq !== reqIdRef.current) return;
+      if (pRes.ok) {
+        setPeer(pRes.peers.find((p) => p.id === peerId) ?? null);
+        setPeersLoaded(true);
+      } else {
+        setFailure(pRes.error);
+      }
+      if (rRes.ok) {
+        setRail(rRes.rail);
+        if (pRes.ok) setFailure(null);
+      } else {
+        setRail(null);
+        setFailure(rRes.error);
+      }
+      setRailLoading(false);
+    });
+    return () => {
+      // Invalidates any in-flight request when deps change or unmount occurs.
+      reqIdRef.current++;
+    };
+  }, [peerId, tabId, reloadGen]);
+
+  const matchedPeer = peer?.id === peerId ? peer : null;
+  const label = matchedPeer?.label ?? peerId;
+  const target =
+    matchedPeer?.webUrl && rail ? peerEmbedUrl(matchedPeer.webUrl, rail, tabId, theme) : null;
   const name = target?.name ?? '';
   useDocumentTitle(name ? `${name} · ${label}` : `${label} · muxpad`);
   useEffect(() => {
@@ -114,11 +174,13 @@ export function PeerChatView() {
   const note =
     failure !== null
       ? peerProblem(failure, label).text
-      : peer && !peer.webUrl
-        ? `Add ${label}’s web address in Settings → Other muxpads to open its chats here.`
-        : rail && !target
-          ? `This chat isn’t on ${label} any more — it was deleted, or made private.`
-          : null;
+      : peersLoaded && !matchedPeer
+        ? `${label} is no longer set up on this muxpad (Settings → Other muxpads).`
+        : matchedPeer && !matchedPeer.webUrl
+          ? `Add ${label}’s web address in Settings → Other muxpads to open its chats here.`
+          : !railLoading && matchedPeer?.webUrl && rail && !target
+            ? `This chat isn’t on ${label} any more — it was deleted, or made private.`
+            : null;
 
   return (
     <div className="peer-chat" data-peer={peerId}>

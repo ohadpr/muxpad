@@ -3438,6 +3438,10 @@ body.sidenav-resizing iframe {
   .navtree-done-head
   ~ .swiperow
   .navtree-tab-row:not([data-active="true"])
+  .navtree-name-text,
+.navtree[data-variant="sheet"]
+  .navtree-done-head
+  ~ .navtree-tab-row:not([data-active="true"])
   .navtree-name-text {
   color: var(--fg-dim);
   /* A size down as well as a rung of ink — see THE PHONE'S TYPE SCALE. */

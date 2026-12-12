@@ -534,6 +534,14 @@ export interface PeerOwners {
   users: ReadonlyMap<string, { id: string; email: string; name: string | null }>;
 }
 
+function safeDecodeURIComponent(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
 export function RemoteInstances({
   variant,
   onNavigate,
@@ -542,31 +550,45 @@ export function RemoteInstances({
   onNavigate?: (() => void) | undefined;
 }) {
   const [peers, setPeers] = useState<Peer[]>([]);
+  const [reloadGen, setReloadGen] = useState(0);
   useEffect(() => {
     let live = true;
+    let seq = 0;
     // Through a resolved promise, so a synchronous failure (a test's module
     // mock without this export) is a quiet "no peers", never a crash.
-    const load = () =>
-      Promise.resolve()
+    const load = () => {
+      const id = ++seq;
+      return Promise.resolve()
         .then(listPeers)
         .then((r) => {
-          if (live) setPeers(Array.isArray(r?.peers) ? r.peers : []);
+          if (live && id === seq) setPeers(Array.isArray(r?.peers) ? r.peers : []);
         })
         .catch(() => {
           // An older server without /api/peers, or a team install: no peers.
         });
+    };
+    const onChanged = () => {
+      setReloadGen((n) => n + 1);
+      void load();
+    };
     void load();
-    window.addEventListener(PEERS_CHANGED_EVENT, load);
+    window.addEventListener(PEERS_CHANGED_EVENT, onChanged);
     return () => {
       live = false;
-      window.removeEventListener(PEERS_CHANGED_EVENT, load);
+      window.removeEventListener(PEERS_CHANGED_EVENT, onChanged);
     };
   }, []);
   if (!peers.length) return null;
   return (
     <>
       {peers.map((p) => (
-        <RemoteInstance key={p.id} peer={p} variant={variant} onNavigate={onNavigate} />
+        <RemoteInstance
+          key={p.id}
+          peer={p}
+          reloadGen={reloadGen}
+          variant={variant}
+          onNavigate={onNavigate}
+        />
       ))}
     </>
   );
@@ -574,10 +596,12 @@ export function RemoteInstances({
 
 function RemoteInstance({
   peer,
+  reloadGen,
   variant,
   onNavigate,
 }: {
   peer: Peer;
+  reloadGen: number;
   variant: NavTreeVariant;
   onNavigate?: (() => void) | undefined;
 }) {
@@ -588,34 +612,49 @@ function RemoteInstance({
   const [failure, setFailure] = useState<unknown>(null);
   const loadRef = useRef<() => Promise<void>>(async () => {});
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reloadGen refreshes when Settings edits this peer's url.
   useEffect(() => {
     let live = true;
-    const load = () =>
-      Promise.resolve()
+    let seq = 0;
+    const load = () => {
+      const id = ++seq;
+      return Promise.resolve()
         .then(() => peerRail(peer.id))
         .then((r) => {
-          if (!live) return;
+          if (!live || id !== seq) return;
           setRail(r && Array.isArray(r.workspaces) ? r : null);
           setFailure(null);
         })
         .catch((e: unknown) => {
-          if (live) setFailure(e ?? new Error('failed'));
+          if (!live || id !== seq) return;
+          const err = e ?? new Error('failed');
+          setFailure(err);
+          const kind = peerProblem(err, peer.label).kind;
+          if (kind === 'unknown-you' || kind === 'refused' || kind === 'gone') setRail(null);
         });
+    };
+    const onVisibility = () => {
+      if (!document.hidden) void load();
+    };
     loadRef.current = load;
     void load();
-    const t = setInterval(load, PEER_POLL_MS);
+    const t = setInterval(() => {
+      if (!document.hidden) void load();
+    }, PEER_POLL_MS);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       live = false;
       clearInterval(t);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [peer.id]);
+  }, [peer.id, peer.label, reloadGen]);
 
   const owners = useMemo<PeerOwners | null>(
     () => (rail ? { me: rail.me, users: new Map((rail.users ?? []).map((u) => [u.id, u])) } : null),
     [rail],
   );
   const activeTabId = pathname.startsWith(`/peer/${peer.id}/`)
-    ? decodeURIComponent(pathname.slice(`/peer/${peer.id}/`.length).replace(/\/$/, ''))
+    ? safeDecodeURIComponent(pathname.slice(`/peer/${peer.id}/`.length).replace(/\/$/, ''))
     : null;
 
   /** The peer's own "+": a chat there, in that workspace, owned by you — then open it. */
@@ -3245,6 +3284,7 @@ function TabRow({
           <span className="navtree-name-text" dir="auto">
             {tab.name}
           </span>
+          <OwnerMarks tab={tab} peer={remote.owners} />
         </Link>
       ) : isEditing ? (
         renameInput

@@ -8,8 +8,9 @@ declare global {
 }
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
+let PARAMS = { peerId: 'team', tabId: 't-bo' };
 vi.mock('@tanstack/react-router', () => ({
-  useParams: () => ({ peerId: 'team', tabId: 't-bo' }),
+  useParams: () => PARAMS,
 }));
 
 let PEERS: unknown[] = [];
@@ -28,6 +29,7 @@ const BASE_RAIL = {
 
 let host: HTMLDivElement;
 beforeEach(() => {
+  PARAMS = { peerId: 'team', tabId: 't-bo' };
   PEERS = [{ id: 'team', label: 'Trayo', webUrl: 'https://muxpad.example.ts.net/' }];
   RAIL = BASE_RAIL;
   document.documentElement.dataset.theme = 'riso';
@@ -113,6 +115,43 @@ describe('a peer chat is the PEER’S OWN chat, framed', () => {
     const root = await mount(<PeerChatView />);
     expect(frame()).toBeNull();
     expect(host.textContent).toMatch(/isn’t on Trayo any more/);
+    root.unmount();
+  });
+
+  it('refetches the rail when navigating to a newly created tab on the same peer', async () => {
+    const { PeerChatView } = await import('./PeerChatView');
+    const root = await mount(<PeerChatView />);
+    expect(frame()?.getAttribute('src')).toContain('/t/6YjCuSQj?');
+    // Peer now has a brand-new tab; navigating to it on the same peerId must
+    // refetch instead of falsely declaring it deleted from the stale rail.
+    RAIL = {
+      ...BASE_RAIL,
+      tabs: {
+        ...BASE_RAIL.tabs,
+        w1: [...BASE_RAIL.tabs.w1, tab('t-new', 'newSlug', 'Brand new')],
+      },
+    };
+    PARAMS = { peerId: 'team', tabId: 't-new' };
+    await act(async () => root.render(<PeerChatView />));
+    await settle();
+    expect(frame()?.getAttribute('src')).toBe(
+      'https://muxpad.example.ts.net/w/UNdbfqAM/t/newSlug?embed=1&theme=riso',
+    );
+    root.unmount();
+  });
+
+  it('reloads when Settings adds a missing web address via PEERS_CHANGED_EVENT', async () => {
+    PEERS = [{ id: 'team', label: 'Trayo', webUrl: null }];
+    const { PeerChatView } = await import('./PeerChatView');
+    const { announcePeersChanged } = await import('../lib/peers');
+    const root = await mount(<PeerChatView />);
+    expect(frame()).toBeNull();
+    PEERS = [{ id: 'team', label: 'Trayo', webUrl: 'https://muxpad.example.ts.net/w/x?pane=1' }];
+    await act(async () => announcePeersChanged());
+    await settle();
+    expect(frame()?.getAttribute('src')).toBe(
+      'https://muxpad.example.ts.net/w/UNdbfqAM/t/6YjCuSQj?embed=1&theme=riso',
+    );
     root.unmount();
   });
 });

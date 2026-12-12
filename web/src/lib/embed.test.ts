@@ -74,6 +74,10 @@ describe('the flag survives the router', () => {
     expect(validate).toMatch(/embed:\s*search\.embed === '1' \? '1' : undefined/);
     // And the type has to carry it, or the object is silently narrowed away.
     expect(validate).toMatch(/embed\?:\s*'1' \| undefined/);
+    // Same for the guest theme param: otherwise reloading an embedded peer chat
+    // loses `?theme=` and repaints in the peer's own install theme.
+    expect(validate).toMatch(/theme\?:\s*string \| undefined/);
+    expect(validate).toMatch(/theme:\s*[\s\S]*search\.embed === '1'[\s\S]*search\.theme/);
   });
 });
 

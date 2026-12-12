@@ -85,6 +85,11 @@ export function peerProblem(e: unknown, label: string): { kind: PeerProblemKind;
       kind: 'unknown-you',
       text: `${label} can’t tell who you are. Settings → Other muxpads says why.`,
     };
+  if (code === 'not_tailnet')
+    return {
+      kind: 'refused',
+      text: `${label} refused the connection as non-tailnet. Check its federation address in Settings → Other muxpads.`,
+    };
   if (code === 'not_admitted' || code === 'disabled')
     return {
       kind: 'refused',
@@ -97,8 +102,8 @@ export function peerProblem(e: unknown, label: string): { kind: PeerProblemKind;
     };
   if (status === 404)
     return {
-      kind: 'gone',
-      text: `This chat isn’t on ${label} any more — it was deleted, or made private.`,
+      kind: 'other',
+      text: `${label} didn’t serve the federation rail (404) — check its federation port or update it in Settings → Other muxpads.`,
     };
   const msg = e instanceof Error ? e.message : String(e);
   return { kind: 'other', text: `${label} answered with an error: ${msg}` };

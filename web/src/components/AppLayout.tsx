@@ -43,7 +43,15 @@ export function AppLayout() {
   const wsSlugMatch = pathname.match(/^\/w\/([^/]+)/);
   const wsSlug = wsSlugMatch?.[1] ?? null;
   const tabMatch = pathname.match(/^\/w\/[^/]+\/t\/([^/]+)/);
-  const activeTabSlug = tabMatch?.[1] ? decodeURIComponent(tabMatch[1]) : null;
+  const activeTabSlug = tabMatch?.[1]
+    ? (() => {
+        try {
+          return decodeURIComponent(tabMatch[1]);
+        } catch {
+          return tabMatch[1];
+        }
+      })()
+    : null;
   const { workspaces } = useWorkspaces();
   // Favicon is driven by the cross-workspace rollup, not by the current
   // workspace's tab list, so a browser tab parked on Workspace A still
