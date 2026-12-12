@@ -101,13 +101,17 @@ export function freezeOrder<T extends { tabId: string }>(
   return kept;
 }
 
+/** An action a row's swipe tray can offer. Read/unread is implied by any. */
+export type SwipeAction = 'pin' | 'unread' | 'archive';
+const NO_SWIPE: readonly SwipeAction[] = [];
+
 export function PreviewList({
   rows,
   active,
   empty,
   explainAbsent = false,
   activeTabId = null,
-  swipe = false,
+  swipe = NO_SWIPE,
   pinned = [],
 }: {
   rows: SearchableTab[];
@@ -128,15 +132,18 @@ export function PreviewList({
   /** The chat you are on, marked as the rail marks it (the desktop rail). */
   activeTabId?: string | null;
   /**
-   * Give every row the sheet's swipe tray — pin, read/unread, archive.
+   * Which actions every row's swipe tray offers — a SET, not an on/off flag.
+   * Read/unread is in any non-empty tray; `pin` and `archive` only where they
+   * mean something in the list showing them (see SwipeRow's "THE TRAY IS A
+   * SET"). Empty, the default: no tray at all.
    *
    * OPT-IN, because the tray is a TOUCH affordance and these rows also render
-   * in the desktop rail, where the same three actions already live in the
-   * context menu (which is the keyboard path; a closed tray is deliberately
-   * inert to AT — see SwipeRow). The phone's Unread and Activity lists turn it
-   * on; nothing else does.
+   * in the desktop rail, where the same actions already live in the context
+   * menu (which is the keyboard path; a closed tray is deliberately inert to
+   * AT — see SwipeRow). The phone's Activity list asks for `['unread']`;
+   * nothing else turns it on.
    */
-  swipe?: boolean;
+  swipe?: readonly SwipeAction[];
 }) {
   // The cache is module-level (see PREVIEWS); this is only how a landing
   // reaches the screen.
@@ -313,14 +320,14 @@ export function ChatRow({
   preview,
   explainAbsent = false,
   active = false,
-  swipe = false,
+  swipe = NO_SWIPE,
 }: {
   tab: SearchableTab;
   preview: TabPreview | null;
   explainAbsent?: boolean;
   active?: boolean;
   /** See PreviewList's `swipe`. */
-  swipe?: boolean;
+  swipe?: readonly SwipeAction[];
 }) {
   const now = Date.now();
   const second = useMemo(
@@ -367,8 +374,12 @@ export function ChatRow({
       </span>
     </Link>
   );
-  if (!swipe) return row;
-  return <SwipeChatRow tab={tab}>{row}</SwipeChatRow>;
+  if (swipe.length === 0) return row;
+  return (
+    <SwipeChatRow tab={tab} actions={swipe}>
+      {row}
+    </SwipeChatRow>
+  );
 }
 
 /**
@@ -383,6 +394,12 @@ export function ChatRow({
  * chat row should not answer the same swipe differently depending on which
  * list you are looking at it in.
  *
+ * …with one correction since: the SAME action answers the same way, but not
+ * every action belongs in every list. Activity offers Read/Unread only —
+ * pinning a chat changes nothing in a recency log, and archiving is rail
+ * housekeeping (owner: "don't show unpin because there is no pinning concept
+ * in this view. Maybe remove archive too"). The caller names the set.
+ *
  * The actions come from `tabRowActions`, which is the one place these writes
  * and their refresh sets live — three hand-written copies is how two of them
  * end up disagreeing (see that file). It takes a workspace and a `Tab`;
@@ -390,7 +407,15 @@ export function ChatRow({
  * a different shape, so the two fields the actions actually read are passed
  * explicitly rather than the row being cast to something it is not.
  */
-function SwipeChatRow({ tab, children }: { tab: SearchableTab; children: ReactNode }) {
+function SwipeChatRow({
+  tab,
+  actions: offered,
+  children,
+}: {
+  tab: SearchableTab;
+  actions: readonly SwipeAction[];
+  children: ReactNode;
+}) {
   const actions = useMemo(() => tabRowActions({ id: tab.workspaceId }), [tab.workspaceId]);
   const subject = useMemo(
     () => ({ id: tab.tabId, name: tab.tabName }) as Tab,
@@ -402,9 +427,13 @@ function SwipeChatRow({ tab, children }: { tab: SearchableTab; children: ReactNo
       label={`chat ${tab.tabName}`}
       pinned={tab.pinned === true}
       unread={tab.unread === true}
-      onPin={() => void actions.setPinned(subject, tab.pinned !== true)}
+      onPin={
+        offered.includes('pin')
+          ? () => void actions.setPinned(subject, tab.pinned !== true)
+          : undefined
+      }
       onSetUnread={(want) => actions.setUnread(subject, want)}
-      onArchive={() => void actions.archive(subject)}
+      onArchive={offered.includes('archive') ? () => void actions.archive(subject) : undefined}
     >
       {children}
     </SwipeRow>

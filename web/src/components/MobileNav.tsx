@@ -13,7 +13,13 @@ import { flushSync } from 'react-dom';
 import { CHAT_SECTIONS, type ChatSection, activityChats, unreadChats } from '../lib/chat-sections';
 import { trackKeyboardInset } from '../lib/keyboard-inset';
 import { CHAT_LIST_PATH, backToList, trackListEntry } from '../lib/mobile-nav';
-import { readSection, subscribeSection, writeSection } from '../lib/mobile-section';
+import {
+  readSection,
+  requestSearchFocus,
+  subscribeSection,
+  takeSearchFocus,
+  writeSection,
+} from '../lib/mobile-section';
 import { toSearchableTabs } from '../lib/nav-search';
 import { tabRowActions } from '../lib/tab-row-actions';
 import { useAllChats } from '../lib/use-all-chats';
@@ -22,13 +28,16 @@ import { useTabs } from '../tabs';
 import { useDocumentTitle } from '../use-document-title';
 import { useWorkspaces, visibleWorkspaces } from '../workspaces';
 import { Brand } from './Brand';
-import { PreviewList } from './ChatPreviewList';
+import { PreviewList, type SwipeAction } from './ChatPreviewList';
 import { ChatSearch } from './CommandPalette';
 import { NavGlyph } from './NavGlyphs';
 import { NavContextMenu, NavTree, createHouseTab } from './NavTree';
 import { SettingsMenu } from './SettingsMenu';
 import { StatusMark } from './StatusMark';
 import './MobileNav.css';
+
+/** Activity's swipe tray: Read/Unread only — see ChatPreviewList's `swipe`. */
+const ACTIVITY_SWIPE: readonly SwipeAction[] = ['unread'];
 
 /**
  * THE LIST, on a phone: the root of the mobile layout. See lib/mobile-nav for
@@ -142,6 +151,15 @@ export function MobileChatList({
 
   const shown = (s: ChatSection) => visible && section === s;
 
+  // ARRIVING on search from a chat or a page — the other bar asked for it
+  // inside its tap (requestSearchFocus) and is holding the keyboard on a
+  // proxy. Layout effect: the input is on screen in this commit, and handing
+  // focus over before paint means no frame without a focused field.
+  const searchShown = shown('search');
+  useLayoutEffect(() => {
+    if (searchShown) takeSearchFocus(searchInput.current);
+  }, [searchShown]);
+
   return (
     <div className="mobile-chat-list" ref={listRef} hidden={!visible} aria-hidden={!visible}>
       {visible && <ListTitle />}
@@ -164,7 +182,7 @@ export function MobileChatList({
               rows={activity}
               pinned={unread}
               active={shown('activity')}
-              swipe={true}
+              swipe={ACTIVITY_SWIPE}
               empty={<CaughtUp />}
             />
           </KeptScroll>
@@ -309,6 +327,9 @@ export function MobileChatSectionBar({ onLeave }: { onLeave: () => void }) {
       section={section}
       unread={unreadChats(corpus).length}
       onPick={(next) => {
+        // Inside the tap, BEFORE the walk back: the only moment iOS will raise
+        // the keyboard. See requestSearchFocus.
+        if (next === 'search') requestSearchFocus();
         writeSection(next);
         // BACK TO THE LIST, NOT A SECOND COPY OF IT. Pushing /chats from a
         // chat made the stack list → chat → list, so the OS back gesture on

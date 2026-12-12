@@ -8,7 +8,6 @@ import {
 } from 'react';
 import {
   SWIPE_ACTION_WIDTH,
-  SWIPE_TRAY_WIDTH,
   type SwipeAxis,
   clampOffset,
   decideAxis,
@@ -72,19 +71,41 @@ function setOpenRow(id: string | null): void {
   for (const fn of listeners) fn();
 }
 
+/**
+ * ── THE TRAY IS A SET, NOT A FIXED THREE ─────────────────────────────────
+ *
+ * Pin and Archive are OPTIONAL, and an action is in the tray exactly when its
+ * handler is given — there is no "hide this button" flag that could leave a
+ * live action painted invisible, and no button without something to call.
+ *
+ * Why: the phone's Activity list wrapped its rows in this same tray, and there
+ * Pin and Archive mean nothing. Activity is a LOG ordered by recency with the
+ * unread held on top; pinning changes nothing you can see in it, and archiving
+ * is managing your rail, not reading your log. "In Activity list when swiping
+ * left don't show unpin because there is no pinning concept in this view.
+ * Maybe remove archive too." Read/Unread is the one that belongs, so it is the
+ * one action that is always here.
+ *
+ * The tray's travel follows the count: one action slides the row one action's
+ * width, not three — a row that slides 177px to reveal one 59px button is a
+ * gesture that overshoots its own payload.
+ */
 export interface SwipeRowProps {
   /** Stable id — the "only one open" token. */
   id: string;
   children: ReactNode;
-  onPin: () => void;
+  /** Pin toggle. Absent: no Pin action in the tray. */
+  onPin?: (() => void) | undefined;
   /** Toggle the manual unread mark — the same action the desktop context menu
    *  offers, reaching the same route. `true` marks unread, `false` marks read. */
   onSetUnread: (want: boolean) => void;
   /**
    * Move the row to done. NOT a delete — see the button's own comment.
+   * Absent: no Archive action in the tray.
    */
-  onArchive: () => void;
-  pinned: boolean;
+  onArchive?: (() => void) | undefined;
+  /** Whether the row is pinned — only read when `onPin` is given. */
+  pinned?: boolean;
   /** Whether the row currently carries the unread mark (the `ready` state's
    *  persisted flag) — decides which way the middle action toggles. */
   unread: boolean;
@@ -98,10 +119,12 @@ export function SwipeRow({
   onPin,
   onSetUnread,
   onArchive,
-  pinned,
+  pinned = false,
   unread,
   label,
 }: SwipeRowProps) {
+  /** How far the row slides open: one action's width per action present. */
+  const tray = SWIPE_ACTION_WIDTH * (1 + (onPin ? 1 : 0) + (onArchive ? 1 : 0));
   const [offset, setOffset] = useState(0);
   const [dragging, setDragging] = useState(false);
   const gesture = useRef({ x: 0, y: 0, base: 0, axis: 'undecided' as SwipeAxis, dx: 0 });
@@ -198,7 +221,7 @@ export function SwipeRow({
       }
     }
     swallowClick.current = true;
-    setOffset(clampOffset(g.base, dx));
+    setOffset(clampOffset(g.base, dx, tray));
   };
 
   const endGesture = (e: React.PointerEvent) => {
@@ -206,8 +229,8 @@ export function SwipeRow({
     const g = gesture.current;
     setDragging(false);
     if (g.axis !== 'horizontal') return;
-    const open = settleOpen(offset, g.dx);
-    setOffset(open ? -SWIPE_TRAY_WIDTH : 0);
+    const open = settleOpen(offset, g.dx, tray);
+    setOffset(open ? -tray : 0);
     setOpenRow(open ? id : null);
   };
 
@@ -216,7 +239,7 @@ export function SwipeRow({
       className="swiperow"
       ref={shell}
       data-open={isOpen ? 'true' : undefined}
-      // The action width is arithmetic, not styling: SWIPE_TRAY_WIDTH (which
+      // The action width is arithmetic, not styling: the tray width (which
       // decides how far the row slides, where the latch is, and what the tap
       // targets measure) is derived from it. Publishing it as a custom
       // property is what keeps the CSS from drifting away from the maths —
@@ -227,21 +250,23 @@ export function SwipeRow({
           Sliding the actions in instead would make them arrive from off-screen
           at a different speed from the finger, which reads as lag. */}
       <div className="swiperow-tray" aria-hidden={isOpen ? undefined : 'true'}>
-        <button
-          type="button"
-          className="swiperow-action -pin"
-          tabIndex={isOpen ? 0 : -1}
-          onClick={() => {
-            onPin();
-            setOpenRow(null);
-          }}
-          aria-label={pinned ? `Unpin ${label}` : `Pin ${label} to the top`}
-        >
-          <span className="swiperow-action-glyph" aria-hidden="true">
-            {pinned ? '📌' : '📍'}
-          </span>
-          {pinned ? 'Unpin' : 'Pin'}
-        </button>
+        {onPin && (
+          <button
+            type="button"
+            className="swiperow-action -pin"
+            tabIndex={isOpen ? 0 : -1}
+            onClick={() => {
+              onPin();
+              setOpenRow(null);
+            }}
+            aria-label={pinned ? `Unpin ${label}` : `Pin ${label} to the top`}
+          >
+            <span className="swiperow-action-glyph" aria-hidden="true">
+              {pinned ? '📌' : '📍'}
+            </span>
+            {pinned ? 'Unpin' : 'Pin'}
+          </button>
+        )}
         {/* MIDDLE, between the two that were already here.
 
             Only ONE of the two existing actions can keep its POSITION when a
@@ -294,21 +319,23 @@ export function SwipeRow({
           a gate in front of it, let alone two — and a gate is what taught people
           not to touch the old one, which is why the rail filled up instead.
         */}
-        <button
-          type="button"
-          className="swiperow-action -archive"
-          tabIndex={isOpen ? 0 : -1}
-          onClick={() => {
-            setOpenRow(null);
-            onArchive();
-          }}
-          aria-label={`Archive ${label}`}
-        >
-          <span className="swiperow-action-glyph" aria-hidden="true">
-            ↓
-          </span>
-          Archive
-        </button>
+        {onArchive && (
+          <button
+            type="button"
+            className="swiperow-action -archive"
+            tabIndex={isOpen ? 0 : -1}
+            onClick={() => {
+              setOpenRow(null);
+              onArchive();
+            }}
+            aria-label={`Archive ${label}`}
+          >
+            <span className="swiperow-action-glyph" aria-hidden="true">
+              ↓
+            </span>
+            Archive
+          </button>
+        )}
       </div>
       <div
         className="swiperow-face"

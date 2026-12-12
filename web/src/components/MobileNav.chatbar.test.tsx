@@ -70,6 +70,16 @@ describe('the chat view’s section ribbon', () => {
     expect(onLeave).toHaveBeenCalledTimes(1);
   });
 
+  it('tapping Search takes focus INSIDE the tap, so iOS raises the keyboard before the walk back', () => {
+    const onLeave = vi.fn();
+    mount(onLeave);
+    act(() => tab('Search')?.click());
+    expect(readSection()).toBe('search');
+    expect((document.activeElement as HTMLElement).className).toBe('mobile-search-focus-proxy');
+    expect(onLeave).toHaveBeenCalledTimes(1);
+    document.querySelector('.mobile-search-focus-proxy')?.remove();
+  });
+
   it('has no Unread tab — its chats are pinned atop Activity, which wears the count', () => {
     unreadCount = 3;
     mount(vi.fn());

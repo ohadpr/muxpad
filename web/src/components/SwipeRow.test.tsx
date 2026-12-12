@@ -226,3 +226,18 @@ describe('archiving takes ONE tap, and that is the change', () => {
     ).toBeNull();
   });
 });
+
+describe('the tray is a set — an action is there exactly when its handler is', () => {
+  it('offers Read/Unread alone when Pin and Archive are not given (the Activity list)', () => {
+    const h = renderToStaticMarkup(
+      <SwipeRow id="t1" label="chat Investing" unread={false} onSetUnread={vi.fn()}>
+        <div>row</div>
+      </SwipeRow>,
+    );
+    expect(h.match(/<button/g) ?? []).toHaveLength(1);
+    expect(h).toContain('-unread');
+    expect(h).not.toContain('-pin');
+    expect(h).not.toContain('-archive');
+    expect(h).not.toMatch(/Unpin|Pin chat|Archive/);
+  });
+});
