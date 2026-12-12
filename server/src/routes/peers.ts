@@ -1,6 +1,8 @@
+import { TabSchema, WorkspaceSchema } from '@muxpad/shared';
 import type Database from 'better-sqlite3';
 import { type Context, Hono } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
+import { z } from 'zod';
 import {
   type PeerConfig,
   type PeerResult,
@@ -37,6 +39,14 @@ import { isSignedInAdmin, principalOf } from '../team/identity.js';
  */
 
 const WORKSPACE_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const PeerRailSchema = z.object({
+  me: z.string(),
+  workspaces: z.array(WorkspaceSchema),
+  tabs: z.record(z.string(), z.array(TabSchema)),
+  users: z
+    .array(z.object({ id: z.string(), email: z.string(), name: z.string().nullable() }))
+    .optional(),
+});
 
 export interface PeersRouteDeps {
   dataDir: string;
@@ -68,6 +78,8 @@ export function peersRoutes(deps: PeersRouteDeps) {
 
   const bad = (c: Context, message: string) =>
     c.json({ error: { code: 'invalid_request', message } }, 400);
+  const invalidPeerResponse = (c: Context, message: string) =>
+    c.json({ error: { code: 'invalid_peer_response', message } }, 502);
   const audit = (verb: string, target: string) => {
     if (deps.db) recordAudit(deps.db, { verb, target });
   };
@@ -169,7 +181,10 @@ export function peersRoutes(deps: PeersRouteDeps) {
   app.get('/:id/rail', async (c) => {
     const peer = find(c.req.param('id'));
     if (!peer) return missing(c, c.req.param('id'));
-    return relay(c, await peerGet(peer, '/federation/v1/rail', opts));
+    const result = await peerGet(peer, '/federation/v1/rail', opts);
+    if (result.ok && !PeerRailSchema.safeParse(result.body).success)
+      return invalidPeerResponse(c, `${peer.label} did not return a federation rail`);
+    return relay(c, result);
   });
 
   // CREATE a chat in one of the peer's workspaces, as its own "+" does. The
@@ -189,7 +204,10 @@ export function peersRoutes(deps: PeersRouteDeps) {
         timeoutMs: 15000,
       },
     );
-    return r.ok ? c.json(r.body, 201) : relay(c, r);
+    if (!r.ok) return relay(c, r);
+    if (!TabSchema.safeParse(r.body).success)
+      return invalidPeerResponse(c, `${peer.label} did not return the chat it created`);
+    return c.json(r.body, 201);
   });
 
   return app;

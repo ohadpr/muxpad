@@ -214,6 +214,13 @@ describe('the Mac relays the rail and a create; the peer decides', () => {
     expect(via).toEqual(direct);
   });
 
+  it('reports a JSON response from the wrong service as a peer error', async () => {
+    const app = macApp({ request: () => Response.json({ status: 'ok' }) });
+    const rail = await app.request('/api/peers/trayo/rail');
+    expect(rail.status).toBe(502);
+    expect(await rail.json()).toMatchObject({ error: { code: 'invalid_peer_response' } });
+  });
+
   it('creates through the Mac; refused by the peer is relayed; an agent is refused here', async () => {
     const { app, ws, boWs, as } = team();
     as('ana@example.com');
