@@ -115,6 +115,11 @@ export function TabResult({
         </span>
         <span className="navsearch-row-sub" dir="auto">
           <span className="navsearch-row-ws">
+            {/* A chat on another muxpad names the INSTANCE first — "Trayo ·
+                Workspace 1" — as its Activity row does. Without it two chats
+                with the same workspace name on two machines are one row
+                repeated, and picking either is a guess. */}
+            {tab.peerLabel ? `${tab.peerLabel} · ` : ''}
             <Highlight text={tab.workspaceName} range={field === 'workspace' ? range : undefined} />
           </span>
           {tab.headline ? (
