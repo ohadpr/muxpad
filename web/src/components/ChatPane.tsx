@@ -458,6 +458,8 @@ type ServerMsg =
       // True when a headless turn is already in flight for this pane — a
       // reconnect mid-turn restores the working/Stop state from this.
       turnRunning?: boolean;
+      /** False while the chat has a socket but the runner has yet to reconnect. */
+      runnerAttached?: boolean;
       /** This pane's runner is executing a different build from the one the
        *  server would start now (server/src/runner-build.ts). Sent only when
        *  true, and it can arrive LATE — a build landing under an open chat
@@ -775,27 +777,13 @@ function relabelEcho(
   set: Dispatch<SetStateAction<string | null>>,
   landed: MutableRefObject<string | null>,
   stamped: string,
-  events?: readonly ChatEvent[],
 ): void {
   const team = isTeamShell();
   const retired = landed.current;
   landed.current = null;
   set((prev) => {
     if (prev !== null) return sameSend(prev, stamped, team) ? prev : stamped;
-    if (retired !== null && sameSend(retired, stamped, team)) return null;
-    // If the transcript already delivered this user message before turn-start
-    // arrived (e.g. a teammate's send or post-reconnect), don't draw a
-    // duplicate echo that sits beside the real row until turn-done.
-    if (events) {
-      for (let i = events.length - 1; i >= 0; i--) {
-        const e = events[i];
-        if (e?.kind === 'user') {
-          if (sameSend(e.text, stamped, team)) return null;
-          break;
-        }
-      }
-    }
-    return stamped;
+    return retired !== null && sameSend(retired, stamped, team) ? null : stamped;
   });
 }
 
@@ -2640,7 +2628,7 @@ export const ChatPane = memo(function ChatPane({
               streamingPreview(streamBuffer.current, ordered.current, !!optimisticUserRef.current),
             );
           }
-        } else {
+        } else if (msg.runnerAttached !== false) {
           // No turn is running, so there is nothing to preview — and a buffer
           // left over from a turn that finished while we were disconnected
           // would be re-derived into view by the very next events frame.
@@ -2858,7 +2846,7 @@ export const ChatPane = memo(function ChatPane({
         // away: "then message disappeared". `relabelEcho` keeps the echo that
         // is already this message. A turn nobody started (a cron fire, a
         // wakeup) carries no text and sets nothing.
-        if (msg.text) relabelEcho(setOptimisticUser, landedEcho, msg.text, ordered.current);
+        if (msg.text) relabelEcho(setOptimisticUser, landedEcho, msg.text);
       } else if (msg.t === 'stream') {
         // Append to the BUFFER and re-derive, rather than appending to the
         // preview. The two only differ when the transcript and the buffer have

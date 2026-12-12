@@ -173,6 +173,33 @@ it('a queued message from a teammate shows its author, not a tag', async () => {
   expect(row.querySelector('.chat-bubble')?.textContent).toBe('look at this');
 });
 
+it('shows a teammate’s new turn even when its text repeats the last turn', async () => {
+  const socket = await setup();
+  const text = '[from alice] continue';
+  await act(async () =>
+    socket.frame({ t: 'events', events: [{ kind: 'user', id: 'u-first', ts: Date.now(), text }] }),
+  );
+  await act(async () => socket.frame({ t: 'turn-done', ok: true }));
+  await act(async () => socket.frame({ t: 'turn-start', text }));
+  expect(userRows()).toEqual(['alice|continue', 'alice|continue']);
+});
+
+it('keeps an accepted message visible while the runner is reconnecting', async () => {
+  const socket = await setup();
+  await send('Test');
+  await act(async () => socket.frame({ t: 'turn-start', text: '[from ohadpr] Test' }));
+  await act(async () =>
+    socket.frame({
+      t: 'session',
+      turnRunning: false,
+      runnerAttached: false,
+      hasMessages: true,
+      session: { current_sid: 'session', writer: 'runner', view_mode: 'chat', assistant: 'claude' },
+    }),
+  );
+  expect(userRows()).toEqual(['ohadpr|Test']);
+});
+
 it('a tagged turn-start is evidence for the restored send it names', async () => {
   // dropRestoredText compared the TAGGED stamp with the typed text, so in a
   // team chat a late delivery never cleared the composer — inviting a resend.
