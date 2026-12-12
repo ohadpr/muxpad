@@ -26,6 +26,7 @@ export async function* accountCompletion(args: {
       /** The account's login is dead — a different failure from a quota
        *  block, and it has to fail over to the next account just the same. */
       let authDead: string | null = null;
+      let sawSuccess = false;
       const session = query({
         prompt: args.prompt,
         options: {
@@ -97,10 +98,26 @@ export async function* accountCompletion(args: {
             tried.add(account.id);
             break;
           }
+          if (
+            (message.type === 'result' && message.subtype === 'success') ||
+            message.type === 'assistant'
+          ) {
+            sawSuccess = true;
+          }
           yield message;
         }
       } finally {
         session.close?.();
+        if (pool && account) {
+          // A recovered expired-dead account must clear its dead mark and
+          // reservation on success; otherwise 'housekeeping' holds the
+          // reservation and refreshes it forever, starving all user panes.
+          if (sawSuccess && !denied && !authDead && pool.credential(account.id).expiresAt > 0) {
+            pool.markCredential(account.id, 'ok');
+          } else if (!authDead) {
+            pool.releaseReservation(account.id, 'housekeeping');
+          }
+        }
       }
       // Either kind of refusal means "try the next account"; anything else
       // means this one answered and the generator is done.

@@ -37,7 +37,7 @@ export interface MyClaude {
   accounts?: OwnedAccount[];
   needs?: PromptKind | null;
   prompt?: PromptKind | null;
-  pending?: { id: string; url: string } | null;
+  pending?: { id: string; url: string; accountId?: string; existing?: boolean } | null;
   /** Why connecting is impossible right now (the pool still shares one
    *  person's profile and an admin must move it). */
   blocked?: string | null;

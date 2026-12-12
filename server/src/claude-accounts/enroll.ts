@@ -15,6 +15,7 @@ import {
   lstatSync,
   mkdirSync,
   readdirSync,
+  readlinkSync,
   realpathSync,
   renameSync,
   rmdirSync,
@@ -31,6 +32,7 @@ import {
   configSchema,
   poolProfileRoot,
   readAccountConfig,
+  readAccountConfigOrNull,
   sharedProfileRoot,
 } from './pool.js';
 
@@ -136,7 +138,10 @@ export function unlinkShared(configDir: string, linked: string[]): void {
  *  profile directory orphaned on disk. mkdir is the atomic primitive POSIX
  *  gives for this, and the lock is held for the few milliseconds the
  *  read-modify-write takes. The CLI and the server take the same lock. */
+const STALE_LOCK_MS = 30_000;
+
 export function withConfigLock<T>(dir: string, run: () => T): T {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
   const lock = `${configPathFor(dir)}.lock`;
   const deadline = Date.now() + 5_000;
   for (;;) {
@@ -145,6 +150,15 @@ export function withConfigLock<T>(dir: string, run: () => T): T {
       break;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      // Reclaim a lock left behind by a SIGKILLed holder.
+      try {
+        if (Date.now() - statSync(lock).mtimeMs > STALE_LOCK_MS) {
+          rmdirSync(lock);
+          continue;
+        }
+      } catch {
+        /* lock vanished concurrently — retry */
+      }
       if (Date.now() > deadline)
         throw new Error(`Another muxpad claude-account command holds ${lock}`);
       // Synchronous sleep: the critical section is a few milliseconds, and an
@@ -249,6 +263,7 @@ export function planOwnedAccount(
   dir: string,
   owner: { id: string; email: string; name?: string | null },
   accountId?: string,
+  extraTaken?: Iterable<string>,
 ): { id: string; configDir: string; label: string; existing: boolean } {
   const config = readAccountConfig(dir);
   const accounts = config?.accounts ?? [];
@@ -258,7 +273,7 @@ export function planOwnedAccount(
       throw new Error(`No account "${accountId}" of yours to reconnect`);
     return { id: row.id, configDir: row.configDir, label: row.label, existing: true };
   }
-  const taken = new Set([...accounts.map((a) => a.id), defaultAccount().id]);
+  const taken = new Set([...accounts.map((a) => a.id), defaultAccount().id, ...(extraTaken ?? [])]);
   const id = ownedAccountId(owner.email, taken);
   const base = owner.name?.trim() || owner.email.split('@')[0] || owner.email;
   const n = accounts.filter((a) => a.owner === owner.id).length;
@@ -396,13 +411,20 @@ function ownsSharedEntries(configDir: string): boolean {
 }
 
 export function planPoolConversion(dir: string): ConversionPlan {
-  const config = readAccountConfig(dir);
+  const config = readAccountConfigOrNull(dir);
   if (!config || config.shared === 'pool') return { needed: false };
   const source = sharedProfileRoot(config, dir) ?? '';
   const realSource = realpathOr(source);
   const steps: ConversionStep[] = config.accounts.map((a) => {
     if (!a.enabled)
       return { id: a.id, label: a.label, action: 'keep', why: 'already switched off' };
+    if (!existsSync(a.configDir))
+      return {
+        id: a.id,
+        label: a.label,
+        action: 'disable',
+        why: 'its profile directory is missing on disk; it leaves the pool',
+      };
     if (realpathOr(a.configDir) === realSource || ownsSharedEntries(a.configDir))
       return {
         id: a.id,
@@ -494,37 +516,54 @@ export function convertToPoolRoot(
     const root = ensurePoolRoot(dir);
     const relinked: string[] = [];
     const disabled: string[] = [];
-    const accounts = config.accounts.map((a) => {
-      const step = plan.steps.find((x) => x.id === a.id);
-      if (step?.action === 'disable') {
-        disabled.push(a.id);
-        return { ...a, enabled: false };
-      }
-      if (step?.action !== 'relink') return a;
-      for (const name of SHARED) {
-        const link = join(a.configDir, name);
-        try {
-          if (lstatSync(link).isSymbolicLink()) unlinkSync(link);
-          else continue; // never replace a real file (ownsSharedEntries said there is none)
-        } catch {
-          /* absent — link it below */
+    const rollback: Array<{ link: string; prevTarget: string | null }> = [];
+    try {
+      const accounts = config.accounts.map((a) => {
+        const step = plan.steps.find((x) => x.id === a.id);
+        if (step?.action === 'disable') {
+          disabled.push(a.id);
+          return { ...a, enabled: false };
         }
-        symlinkSync(join(root, name), link);
+        if (step?.action !== 'relink') return a;
+        for (const name of SHARED) {
+          const link = join(a.configDir, name);
+          let prevTarget: string | null = null;
+          try {
+            if (lstatSync(link).isSymbolicLink()) {
+              prevTarget = readlinkSync(link);
+              unlinkSync(link);
+            } else continue; // never replace a real file (ownsSharedEntries said there is none)
+          } catch {
+            /* absent — link it below */
+          }
+          symlinkSync(join(root, name), link);
+          rollback.push({ link, prevTarget });
+        }
+        relinked.push(a.id);
+        return a;
+      });
+      const transcripts = copySessionTranscripts(
+        join(plan.source, 'projects'),
+        join(root, 'projects'),
+        opts.sids ?? [],
+      );
+      const enabled = accounts.filter((a) => a.enabled).sort((x, y) => x.priority - y.priority);
+      const preferred = enabled.some((a) => a.id === config.preferred)
+        ? config.preferred
+        : (enabled[0] as Account).id;
+      assertSharedHistory(accounts);
+      writeConfig(dir, { version: 1, shared: 'pool', preferred, accounts });
+      return { relinked, disabled, transcripts };
+    } catch (err) {
+      for (const { link, prevTarget } of rollback.reverse()) {
+        try {
+          unlinkSync(link);
+          if (prevTarget !== null) symlinkSync(prevTarget, link);
+        } catch {
+          /* best effort rollback */
+        }
       }
-      relinked.push(a.id);
-      return a;
-    });
-    const transcripts = copySessionTranscripts(
-      join(plan.source, 'projects'),
-      join(root, 'projects'),
-      opts.sids ?? [],
-    );
-    const enabled = accounts.filter((a) => a.enabled).sort((x, y) => x.priority - y.priority);
-    const preferred = enabled.some((a) => a.id === config.preferred)
-      ? config.preferred
-      : (enabled[0] as Account).id;
-    assertSharedHistory(accounts);
-    writeConfig(dir, { version: 1, shared: 'pool', preferred, accounts });
-    return { relinked, disabled, transcripts };
+      throw err;
+    }
   });
 }

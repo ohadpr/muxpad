@@ -113,6 +113,8 @@ function add(): void {
     if (clash)
       throw new Error(`Account "${clash.id}" already uses that directory (${clash.configDir})`);
     const root = pool ? ensurePoolRoot(dir) : (first as Account).configDir;
+    if (pool && real === realpathOr(root))
+      throw new Error('Refusing to use the pool root itself as an account directory');
     const rootName = pool ? 'the muxpad pool' : (first as Account).id;
 
     // EVERY REASON TO REFUSE, BEFORE ANYTHING IS LINKED. Sharing used to run
@@ -162,16 +164,21 @@ function removeLocked(pool: AccountPool | null): void {
   const left = config.accounts.filter((a) => a.id !== id);
   if (left.length === config.accounts.length) throw new Error(`No such account: ${id}`);
   if (!left.length) throw new Error('At least one account must remain; delete the file instead');
-  const first = left[0];
-  if (!first) throw new Error('At least one account must remain');
+  const fallback = [...left].filter((a) => a.enabled).sort((a, b) => a.priority - b.priority)[0];
+  if (!fallback)
+    throw new Error('At least one enabled account must remain; delete the file instead');
+  const keepPreferred = left.some((a) => a.id === config.preferred && a.enabled);
   write({
     version: 1,
     shared: config.shared,
-    preferred: left.some((a) => a.id === config.preferred) ? config.preferred : first.id,
+    preferred: keepPreferred ? config.preferred : fallback.id,
     accounts: left,
   });
   pool?.db.prepare('DELETE FROM cooldowns WHERE account = ?').run(id);
   pool?.db.prepare('DELETE FROM utilization WHERE account = ?').run(id);
+  pool?.db.prepare('DELETE FROM credentials WHERE account = ?').run(id);
+  pool?.db.prepare('DELETE FROM reservations WHERE account = ?').run(id);
+  pool?.db.prepare('DELETE FROM assignments WHERE account = ?').run(id);
   console.log(`Removed "${id}" from the pool. Its profile directory was left in place.`);
 }
 
@@ -245,7 +252,7 @@ function report(pool: AccountPool | null): void {
           // know" rather than "this needs you").
           credentials: accounts.map((a) => ({
             account: a.id,
-            ...(pool?.credential(a.id) ?? { state: 'ok', detail: '', updatedAt: 0 }),
+            ...(pool?.credential(a.id) ?? { state: 'ok', detail: '', updatedAt: 0, expiresAt: 0 }),
           })),
           assignments: pool?.db.prepare('SELECT * FROM assignments').all() ?? [],
           utilization: accounts.map((a) => ({ account: a.id, windows: pool?.usage(a.id) ?? [] })),
@@ -397,6 +404,7 @@ try {
         if (!pool.accounts().some((a) => a.id === id))
           throw new Error('Usage: muxpad claude-account reset <account-id>');
         pool.db.prepare('DELETE FROM cooldowns WHERE account = ?').run(id);
+        pool.db.prepare('DELETE FROM reservations WHERE account = ?').run(id);
         // ── AND THE SIGNED-OUT MARK ───────────────────────────────────────
         // It is a STICKY row, written the first time a runner saw this
         // account fail to authenticate, and nothing re-probes it. So an

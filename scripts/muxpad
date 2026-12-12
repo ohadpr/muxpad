@@ -5262,22 +5262,10 @@ cmd_agent() {
     exit 1
   fi
   # Account logins are isolated; profiles share projects so resume keeps history.
-  # Only Claude uses this selector. The runner applies persisted quota cooldowns.
-  local _backend=claude _previous='' _account_dir=''
-  for a in "$@"; do
-    if [ "$_previous" = '--backend' ]; then _backend="$a"; fi
-    case "$a" in --backend=*) _backend="${a#--backend=}" ;; esac
-    _previous="$a"
-  done
-  if [ "$_backend" = claude ] && [ -f "$DATA_DIR/claude-accounts.json" ]; then
-    require_jq
-    _account_dir="$(jq -er '.preferred as $id | .accounts[] | select(.id == $id) | .configDir' "$DATA_DIR/claude-accounts.json")" || {
-      echo 'muxpad: invalid Claude account configuration' >&2; exit 1;
-    }
-    export CLAUDE_CONFIG_DIR="$_account_dir"
-    unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN
-  fi
-
+  # The Claude runner opens AccountPool directly and passes accountEnv(account)
+  # per SDK query() call, preserving the process's own CLAUDE_CONFIG_DIR so
+  # pre-pool transcript resume (ownProjectsDir) still finds ~/.claude/projects
+  # and a malformed claude-accounts.json falls back cleanly instead of exiting.
   exec node "$runner" "$@"
 }
 
@@ -7177,7 +7165,7 @@ HTTP CLI (requires the daemon; defaults read from MUXPAD_*_ID env):
                                      view shows an activity log. Auto-resumes
                                      across ptyd restarts via its saved
                                      startup command.
-  claude-account [status|add <id>|remove <id>|use <id|auto>|reset <id>]
+  claude-account [status|add <id> [--pool]|remove <id>|use <id|auto>|reset <id>|pool-convert]
                                      run Claude chats across more than one
                                      subscription. One account needs no setup;
                                      `add` creates a second profile, shares the

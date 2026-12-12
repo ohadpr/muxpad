@@ -147,6 +147,7 @@ function OnboardingDialog({
       aria-labelledby="claude-onb-title"
       onCancel={(e) => {
         e.preventDefault();
+        if (step === 'connect') void cancelConnect().catch(() => {});
         onClose();
       }}
     >
@@ -219,8 +220,17 @@ function Connect({
   onClose: () => void;
   onConnected: () => void;
 }) {
+  const matchingPending =
+    state.pending &&
+    (accountId !== undefined
+      ? state.pending.accountId === undefined || state.pending.accountId === accountId
+      : state.pending.existing !== true)
+      ? state.pending
+      : null;
   const [phase, setPhase] = useState<Phase>(() =>
-    state.pending ? { at: 'code', ...state.pending } : { at: 'idle' },
+    matchingPending
+      ? { at: 'code', id: matchingPending.id, url: matchingPending.url }
+      : { at: 'idle' },
   );
   const [code, setCode] = useState('');
   const target = accountId ? state.accounts?.find((a) => a.id === accountId) : undefined;

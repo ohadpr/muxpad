@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 const query = vi.hoisted(() => vi.fn());
 vi.mock('@anthropic-ai/claude-agent-sdk', () => ({ query }));
 import { accountCompletion } from './completion.js';
+import { AccountPool, CREDENTIAL_RETRY_MS } from './pool.js';
 let dir: string;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'muxpad-completion-'));
@@ -100,5 +101,24 @@ it('disables thinking and uses low effort for all housekeeping, including retrie
       effort: 'low',
       tools: [],
     });
+  }
+});
+
+it('clears expired dead credentials and retry reservation on success so user panes are not starved', async () => {
+  const pool = new AccountPool(dir, () => Date.now() - CREDENTIAL_RETRY_MS - 1_000);
+  pool.markCredential('primary', 'dead', 'token expired');
+  pool.close();
+
+  query.mockReturnValueOnce(stream([{ type: 'result', subtype: 'success', result: 'ok' }]));
+  for await (const _ of accountCompletion({ prompt: 'title', options: { model: 'haiku' } })) {
+    /* drain */
+  }
+
+  const check = new AccountPool(dir);
+  try {
+    expect(check.credential('primary')).toMatchObject({ state: 'ok', expiresAt: 0 });
+    expect(check.choose('user-pane-1', 'opus')?.id).toBe('primary');
+  } finally {
+    check.close();
   }
 });

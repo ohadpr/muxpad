@@ -100,7 +100,12 @@ describe('connecting a subscription with no terminal', () => {
     const c = connector();
     const s = await c.start(alice);
     expect(s.url).toBe('https://claude.ai/oauth/authorize?abc123');
-    expect(c.pending(alice.id)).toEqual({ id: s.id, url: s.url });
+    expect(c.pending(alice.id)).toEqual({
+      id: s.id,
+      url: s.url,
+      accountId: s.accountId,
+      existing: false,
+    });
   });
 
   it('runs the login in the person’s own profile, with no browser and no borrowed credential', async () => {

@@ -183,6 +183,13 @@ export class AccountPool {
     chmodSync(join(dir, 'claude-accounts.sqlite'), 0o600);
     this.db.pragma('busy_timeout = 5000');
     this.db.pragma('journal_mode = WAL');
+    for (const suffix of ['-wal', '-shm']) {
+      try {
+        chmodSync(join(dir, `claude-accounts.sqlite${suffix}`), 0o600);
+      } catch {
+        /* sidecar not created yet */
+      }
+    }
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS cooldowns (
         account TEXT NOT NULL, scope TEXT NOT NULL, until_ms INTEGER NOT NULL,
@@ -412,6 +419,10 @@ export class AccountPool {
    * but this is also safe to call repeatedly — it is one upsert on a two-row
    * table.
    */
+  /** Release a retry reservation held by `pane` without marking credentials. */
+  releaseReservation(id: string, pane: string): void {
+    this.db.prepare('DELETE FROM reservations WHERE account = ? AND pane = ?').run(id, pane);
+  }
   markCredential(id: string, state: 'ok' | 'dead', detail = ''): void {
     // The attempt is over either way, so the reservation it held is spent. A
     // failure re-arms the window through the fresh dead mark; a success
@@ -479,9 +490,11 @@ export class AccountPool {
       : { state: 'dead', detail: row.detail, updatedAt: row.updatedAt, expiresAt };
   }
   block(id: string, block: QuotaBlock): void {
+    this.db.prepare('DELETE FROM reservations WHERE account = ?').run(id);
     this.db
       .prepare(`INSERT INTO cooldowns VALUES (?, ?, ?, ?) ON CONFLICT(account, scope)
-      DO UPDATE SET until_ms = MAX(until_ms, excluded.until_ms), reason = excluded.reason`)
+      DO UPDATE SET until_ms = MAX(until_ms, excluded.until_ms),
+                    reason = CASE WHEN excluded.until_ms > until_ms THEN excluded.reason ELSE reason END`)
       .run(id, block.scope, block.until, block.reason);
   }
   savePending(

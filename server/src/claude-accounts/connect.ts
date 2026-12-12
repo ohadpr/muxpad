@@ -41,7 +41,12 @@ import { randomBytes } from 'node:crypto';
 import { constants, accessSync, existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
-import { enrollOwnedAccount, planOwnedAccount, prepareOwnedProfile } from './enroll.js';
+import {
+  enrollOwnedAccount,
+  planOwnedAccount,
+  prepareOwnedProfile,
+  withConfigLock,
+} from './enroll.js';
 import { type Account, AccountPool, accountDataDir } from './pool.js';
 
 export type SpawnLogin = (
@@ -56,13 +61,14 @@ type Session = {
   id: string;
   owner: ConnectOwner;
   accountId: string;
+  existing: boolean;
   configDir: string;
   label: string;
   child: ChildProcessWithoutNullStreams;
   stdout: string;
   stderr: string;
   exited: { code: number | null } | null;
-  submitted: boolean;
+  submitting: boolean;
   timer: NodeJS.Timeout;
   waiters: Set<() => void>;
 };
@@ -229,25 +235,35 @@ export class ClaudeConnector {
     if (previous) this.end(previous);
     const bin = this.opts.bin === undefined ? findClaudeBin() : this.opts.bin;
     if (!bin) throw new Error('Claude Code is not installed on this server (no `claude` found)');
-    const plan = planOwnedAccount(this.dir, owner, accountId);
-    prepareOwnedProfile(this.dir, plan.configDir, owner.id);
+    const plan = withConfigLock(this.dir, () => {
+      const activeIds = [...this.sessions.values()].map((x) => x.accountId);
+      const p = planOwnedAccount(this.dir, owner, accountId, activeIds);
+      if ([...this.sessions.values()].some((x) => x.configDir === p.configDir))
+        throw new Error(`A sign-in for "${p.id}" is already in progress`);
+      prepareOwnedProfile(this.dir, p.configDir, owner.id);
+      return p;
+    });
     const spawn = this.opts.spawn ?? (nodeSpawn as unknown as SpawnLogin);
     const child = spawn(bin, ['auth', 'login', '--claudeai'], {
       env: loginEnv(plan.configDir),
       cwd: plan.configDir,
     });
+    // Prevent an unhandled EPIPE on stdin from crashing the server if the CLI
+    // exits right as submit() writes the code.
+    child.stdin.on('error', () => {});
     const id = randomBytes(12).toString('base64url');
     const s: Session = {
       id,
       owner,
       accountId: plan.id,
+      existing: plan.existing,
       configDir: plan.configDir,
       label: plan.label,
       child,
       stdout: '',
       stderr: '',
       exited: null,
-      submitted: false,
+      submitting: false,
       timer: setTimeout(() => this.end(s), this.opts.ttlMs ?? SESSION_TTL_MS),
       waiters: new Set(),
     };
@@ -303,12 +319,14 @@ export class ClaudeConnector {
           "That doesn't look like the whole code. Copy all of it, including the # in the middle.",
         retry: true,
       };
+    if (s.submitting)
+      return { ok: false, error: 'Already checking that code — wait a moment.', retry: true };
     if (s.exited) {
       this.end(s);
       return { ok: false, error: 'This sign-in has ended. Start again.', retry: false };
     }
     const errBefore = s.stderr.length;
-    s.submitted = true;
+    s.submitting = true;
     s.child.stdin.write(`${code}\n`);
     // Either the process ends (exchanged, or refused), or it complains and
     // keeps waiting for another paste — that complaint is on stderr.
@@ -331,7 +349,10 @@ export class ClaudeConnector {
     const exited = exitOf(s);
     if (!exited) {
       const said = lastComplaint(s.stderr.slice(errBefore));
-      if (said) return { ok: false, error: said, retry: true };
+      if (said) {
+        s.submitting = false;
+        return { ok: false, error: said, retry: true };
+      }
       this.end(s);
       return { ok: false, error: 'The sign-in did not finish in time. Start again.', retry: false };
     }
@@ -399,11 +420,13 @@ export class ClaudeConnector {
   }
 
   /** Is a sign-in open for this person? For the UI to resume a half-done one. */
-  pending(ownerId: string): { id: string; url: string } | null {
+  pending(
+    ownerId: string,
+  ): { id: string; url: string; accountId: string; existing: boolean } | null {
     const s = this.forOwner(ownerId);
     if (!s || s.exited) return null;
     const url = authUrlFrom(s.stdout);
-    return url ? { id: s.id, url } : null;
+    return url ? { id: s.id, url, accountId: s.accountId, existing: s.existing } : null;
   }
 
   /** Test/shutdown seam. */

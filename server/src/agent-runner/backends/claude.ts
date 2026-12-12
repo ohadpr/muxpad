@@ -542,8 +542,20 @@ export function applyTurnResult(
 export function createClaudeBackend(host: RunnerHost, opts: BackendOptions): AgentBackend {
   const { emit, log } = host;
   const { requestedSid, requestedModel } = opts;
-  const accountPool = AccountPool.open();
-  if (accountPool) assertSharedHistory(accountPool.accounts());
+  let accountPool = AccountPool.open();
+  if (accountPool) {
+    try {
+      assertSharedHistory(accountPool.accounts());
+    } catch (err) {
+      log(
+        dim(
+          `Claude account pool unusable (${err instanceof Error ? err.message : String(err)}); falling back to default login`,
+        ),
+      );
+      accountPool.close();
+      accountPool = null;
+    }
+  }
   let account = accountPool?.choose(host.paneId, requestedModel ?? 'opus') ?? null;
   // An exhausted pool may construct an idle child, but cannot deliver work.
   if (accountPool && !account) account = accountPool.accounts().find((a) => a.enabled) ?? null;
