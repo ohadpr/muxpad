@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3';
 import { UserStore, isDisabled } from './UserStore.js';
 import { canActOnPane, canSeePane } from './access.js';
-import { type Principal, currentPaneUser } from './identity.js';
+import { type Principal, currentPaneUser, teamAuthConfig } from './identity.js';
 
 /**
  * ACCESS IS DECIDED AGAIN, NOT ONCE (review R1, I3/V3).
@@ -35,6 +35,10 @@ export function freshPrincipal(db: Database.Database, p: Principal | null): Prin
     const user = new UserStore(db).get(p.user.id);
     // Review R2 (D3): a disabled person keeps nothing they had open.
     return user && !isDisabled(user) ? { kind: 'user', user } : null;
+  }
+  if (teamAuthConfig().mode !== 'off') {
+    const exists = db.prepare('SELECT 1 FROM panes WHERE id = ?').get(p.paneId);
+    if (!exists) return null;
   }
   const owner = currentPaneUser(db, p.paneId);
   if (isDisabled(owner)) return null;

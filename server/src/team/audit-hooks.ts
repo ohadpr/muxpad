@@ -54,6 +54,10 @@ const RULES: Rule[] = [
   { method: 'DELETE', re: new RegExp(`^/api/crons/${ID}$`), verb: 'cron.delete' },
   { method: 'POST', re: new RegExp(`^/api/crons/${ID}/run$`), verb: 'cron.run' },
   { method: 'PUT', re: new RegExp(`^/api/crons/${ID}/visibility$`), verb: 'cron.visibility' },
+  { method: 'PUT', re: new RegExp(`^/api/tabs/${ID}/owner$`), verb: 'tab.owner' },
+  { method: 'PUT', re: new RegExp(`^/api/workspaces/${ID}/owner$`), verb: 'workspace.owner' },
+  { method: 'PUT', re: new RegExp(`^/api/apps/${ID}/owner$`), verb: 'app.owner' },
+  { method: 'PUT', re: new RegExp(`^/api/crons/${ID}/owner$`), verb: 'cron.owner' },
   { method: 'POST', re: /^\/api\/apps\/?$/, verb: 'app.create' },
   { method: 'PATCH', re: new RegExp(`^/api/apps/${ID}$`), verb: 'app.update' },
   { method: 'DELETE', re: new RegExp(`^/api/apps/${ID}$`), verb: 'app.delete' },
@@ -64,6 +68,9 @@ const RULES: Rule[] = [
   { method: 'POST', re: new RegExp(`^/api/publish/${ID}/lifespan$`), verb: 'publish.lifespan' },
   { method: 'PUT', re: /^\/api\/publish\/base$/, verb: 'publish.base' },
   { method: 'DELETE', re: /^\/api\/publish\/base$/, verb: 'publish.base' },
+  { method: 'POST', re: /^\/api\/publish\/tunnel$/, verb: 'publish.tunnel' },
+  { method: 'DELETE', re: /^\/api\/publish\/tunnel$/, verb: 'publish.tunnel' },
+  { method: 'POST', re: new RegExp(`^/api/agent-sessions/${ID}/fork$`), verb: 'session.fork' },
   { method: 'PATCH', re: new RegExp(`^/api/users/${ID}$`), verb: 'user.role' },
   // Onboarding. The code's body is hashed like every other body here and the
   // hash is all that is kept: the code itself is single-use and PKCE-bound.

@@ -106,11 +106,18 @@ import { queuedCronRefused } from './team/cron-access.js';
 import { filterEventFor, subscriberView } from './team/event-filter.js';
 import {
   type Principal,
+  ambiguousPath,
   funnelUpgrade,
   principalForNodeHeaders,
   teamAuthConfig,
 } from './team/identity.js';
-import { freshPrincipal, mayAct, recheckLiveSockets, trackLiveSocket } from './team/live-access.js';
+import {
+  freshPrincipal,
+  mayAct,
+  maySee,
+  recheckLiveSockets,
+  trackLiveSocket,
+} from './team/live-access.js';
 import { paneOwnerDisabled } from './team/revoke.js';
 import { sessionClaimRefused } from './team/session-access.js';
 import { ptyAttachRefusal, ptyInputRefusal } from './team/terminal-access.js';
@@ -2295,6 +2302,10 @@ export function attachWsServer(deps: {
       refuseUpgrade(socket, 'unauthenticated');
       return;
     }
+    if (teamAuthConfig().mode !== 'off' && ambiguousPath(url.pathname)) {
+      refuseUpgrade(socket, 'ambiguous path');
+      return;
+    }
     // CSRF for WebSockets. FIRST, above the path dispatch, so it covers every
     // arm below — /ws/pane/:id, /ws/agent-runner/:paneId, /ws/chat/:paneId,
     // /ws/events — and any arm added later without anyone remembering this.
@@ -2481,14 +2492,27 @@ export function attachWsServer(deps: {
         // Mark this socket alive on attach + pong so it doesn't get
         // terminated as a ghost on the next round.
         keepAlive(ws);
+        const untrackEvents = upgradePrincipal
+          ? trackLiveSocket({
+              db: deps.db,
+              principal: upgradePrincipal,
+              paneId: '',
+              check: () => !!freshPrincipal(deps.db, upgradePrincipal),
+              close: () => ws.close(4403, 'access revoked'),
+            })
+          : () => {};
         const view = subscriberView(deps.db, upgradePrincipal);
         const unsub = deps.events.subscribe((e) => {
           // team-muxpad: private rows never reach a socket that may not see them.
           const out = filterEventFor(deps.db, upgradePrincipal, e, deps.cache, view);
           if (out && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(out));
         });
-        ws.on('close', unsub);
-        ws.on('error', unsub);
+        const cleanup = () => {
+          untrackEvents();
+          unsub();
+        };
+        ws.on('close', cleanup);
+        ws.on('error', cleanup);
       });
       return;
     }
@@ -4222,6 +4246,34 @@ export function attachWsServer(deps: {
             send({ t: 'pong' });
             return;
           }
+          // Read-only chat frames (scrollback pagination and background task
+          // output peeking) require only visibility, not write authority.
+          if (msg.t === 'load-older') {
+            if (!maySee(deps.db, upgradePrincipal, chatPaneId)) {
+              ws.close(4403, 'access revoked');
+              return;
+            }
+            if (remoteRelay) {
+              deps.hostLinks?.loadOlder(chatPaneId);
+              send({ t: 'older-done', hasMore: true });
+              return;
+            }
+            const hasMore = tail?.loadOlder() ?? false;
+            send({ t: 'older-done', hasMore });
+            return;
+          }
+          if (msg.t === 'task-output') {
+            if (!maySee(deps.db, upgradePrincipal, chatPaneId)) {
+              ws.close(4403, 'access revoked');
+              return;
+            }
+            const taskId = typeof msg.taskId === 'string' ? msg.taskId : '';
+            if (!/^[\w-]{1,64}$/.test(taskId)) return;
+            if (!sendToRunner(chatPaneId, { t: 'task-output', taskId })) {
+              send({ t: 'task-output', taskId, error: 'the agent is not connected right now' });
+            }
+            return;
+          }
           // A watcher's socket is a window, not a keyboard — decided NOW, not
           // at upgrade (review R1): a chat moved or a person demoted since.
           if (chatReadOnly || !mayAct(deps.db, upgradePrincipal, chatPaneId)) {
@@ -4274,17 +4326,6 @@ export function attachWsServer(deps: {
           // client's error handler treats errors as a rejected SEND and
           // resets sending/optimistic state — wrong for a menu action that
           // failed while a turn may be streaming.
-          if (msg.t === 'task-output') {
-            // Read-only, no turn, no queue: a peek at what a background
-            // command has printed. The id is bounded and shaped because it is
-            // handed to the SDK verbatim.
-            const taskId = typeof msg.taskId === 'string' ? msg.taskId : '';
-            if (!/^[\w-]{1,64}$/.test(taskId)) return;
-            if (!sendToRunner(chatPaneId, { t: 'task-output', taskId })) {
-              send({ t: 'task-output', taskId, error: 'the agent is not connected right now' });
-            }
-            return;
-          }
           if (msg.t === 'set-model') {
             if (typeof msg.model === 'string' && msg.model.length <= 128) {
               if (!sendToRunner(chatPaneId, { t: 'set-model', model: msg.model })) {
@@ -4324,24 +4365,6 @@ export function attachWsServer(deps: {
             // goes to the WORKER's runner, which is blocked on that qid.
             const action = resolveQuestionAction(chatPaneId, msg, questionRoutes);
             if (action) sendToRunner(action.target, action.frame);
-            return;
-          }
-          if (msg.t === 'load-older') {
-            // Page in the previous chunk of history (emitted as phase 'older'),
-            // then tell the client whether any remains so it can stop asking.
-            //
-            // For a remote chat the HOST owns the cursor — it is running the
-            // reader — so the request goes up the link and the page arrives as
-            // ordinary `events`. We cannot know `hasMore` from here, so we say
-            // true and let the client stop when a page comes back empty; the
-            // alternative (false) would silently truncate scroll-back.
-            if (remoteRelay) {
-              deps.hostLinks?.loadOlder(chatPaneId);
-              send({ t: 'older-done', hasMore: true });
-              return;
-            }
-            const hasMore = tail?.loadOlder() ?? false;
-            send({ t: 'older-done', hasMore });
             return;
           }
           if (msg.t === 'queue-cancel') {
@@ -4477,12 +4500,15 @@ export function attachWsServer(deps: {
       return;
     }
     wss.handleUpgrade(req, socket, head, (ws) => {
-      // Review R1 (I3/V3): a terminal viewer who loses sight of the pane is
-      // disconnected, not left reading its output.
+      // Review R1 (I3/V3): a terminal viewer who loses sight of the pane (or
+      // is demoted from admin on a plain terminal) is disconnected.
       const untrackPty = trackLiveSocket({
         db: deps.db,
         principal: upgradePrincipal,
         paneId,
+        check: () =>
+          maySee(deps.db, upgradePrincipal, paneId) &&
+          !ptyAttachRefusal(deps.db, freshPrincipal(deps.db, upgradePrincipal), paneId),
         close: () => ws.close(4403, 'access revoked'),
       });
       ws.on('close', untrackPty);
@@ -4527,7 +4553,7 @@ export function attachWsServer(deps: {
           // wrong machine. So it refuses the upgrade instead.
           const remote = remotePtyTarget(deps.db, pane);
           if (remote === 'unavailable') {
-            refuseUpgrade(socket, 'that machine is not reachable right now');
+            ws.close(1013, 'that machine is not reachable right now');
             return;
           }
           proxyAttach({

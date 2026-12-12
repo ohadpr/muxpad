@@ -5,7 +5,7 @@ import type { EventBus } from '../events.js';
 import { type PtydCache, decorateTab, decorateWorkspace } from '../ptyd-cache.js';
 import { TabStore } from '../store/TabStore.js';
 import { WorkspaceStore } from '../store/WorkspaceStore.js';
-import { UserStore } from './UserStore.js';
+import { UserStore, isDisabled } from './UserStore.js';
 import { canActOnTab, canSeeTab } from './access.js';
 import { resolveCronId, viewerTabFilter } from './access.js';
 import { actorUserId } from './actor.js';
@@ -164,6 +164,25 @@ export function teamUserRoutes(deps: {
         409,
       );
     }
+    if (role === 'member' && id === actorUserId()) {
+      return c.json(
+        { error: { code: 'conflict', message: 'an admin cannot demote themselves' } },
+        409,
+      );
+    }
+    if (role === 'member' && target?.role === 'admin') {
+      const otherAdmin = deps.db
+        .prepare(
+          "SELECT 1 FROM users WHERE role = 'admin' AND disabled_at IS NULL AND id != ? LIMIT 1",
+        )
+        .get(id);
+      if (!otherAdmin) {
+        return c.json(
+          { error: { code: 'conflict', message: 'at least one active admin must remain' } },
+          409,
+        );
+      }
+    }
     if (role !== undefined) {
       users.setRole(id, role);
       // A demoted admin's open sockets lose what only an admin could see.
@@ -250,6 +269,21 @@ export function teamUserRoutes(deps: {
         'UPDATE workspaces SET visibility = ?, owner_id = COALESCE(owner_id, ?) WHERE id = ?',
       )
       .run(v, actorUserId(), w.id);
+    if (v === 'private') {
+      // Making a workspace private also hides crons scoped to it (directly,
+      // or via tabs/panes inside it) so their prompts do not leak to the team.
+      deps.db
+        .prepare(
+          `UPDATE crons SET visibility = 'private'
+            WHERE workspace_id = ?
+               OR result_tab IN (SELECT id FROM tabs WHERE workspace_id = ?)
+               OR target_pane IN (
+                 SELECT p.id FROM panes p JOIN tabs t ON t.id = p.tab_id WHERE t.workspace_id = ?
+               )`,
+        )
+        .run(w.id, w.id, w.id);
+      recheckLiveSockets();
+    }
     const fresh = ws.getById(w.id);
     if (fresh && deps.events && deps.cache) {
       deps.events.emit({
@@ -340,10 +374,17 @@ export function teamUserRoutes(deps: {
       if (!isSignedInAdmin(principalOf(c))) return c.json(notAdmin, 403);
       const user = await readOwner(c);
       if (!user) return c.json(noUser, 404);
+      if (isDisabled(user))
+        return c.json({ error: { code: 'conflict', message: `${user.email} is disabled` } }, 409);
       const ref = c.req.param('id');
       const row = deps.db.prepare(lookup).get(ref, ref) as { id: string } | undefined;
       if (!row) return c.json(missing, 404);
       deps.db.prepare(`UPDATE ${table} SET owner_id = ? WHERE id = ?`).run(user.id, row.id);
+      if (table === 'tabs' && deps.events && deps.cache) {
+        const fresh = new TabStore(deps.db).getById(row.id);
+        if (fresh)
+          deps.events.emit({ type: 'tab.updated', tab: decorateTab(deps.cache, deps.db, fresh) });
+      }
       recheckLiveSockets();
       return c.json({ id: row.id, owner: user.email });
     });
@@ -353,6 +394,8 @@ export function teamUserRoutes(deps: {
     if (!isSignedInAdmin(principalOf(c))) return c.json(notAdmin, 403);
     const user = await readOwner(c);
     if (!user) return c.json(noUser, 404);
+    if (isDisabled(user))
+      return c.json({ error: { code: 'conflict', message: `${user.email} is disabled` } }, 409);
     const id = resolveCronId(deps.db, c.req.param('ref'));
     if (!id) return c.json(missing, 404);
     const cron = deps.db
@@ -366,6 +409,9 @@ export function teamUserRoutes(deps: {
     const why = cronTargetRefusal(deps.db, { kind: 'user', user }, cron);
     if (why) return c.json({ error: { code: 'conflict', message: why } }, 409);
     deps.db.prepare('UPDATE crons SET owner_id = ? WHERE id = ?').run(user.id, id);
+    if (deps.events && deps.cache)
+      emitCronTabUpdate({ db: deps.db, events: deps.events, cache: deps.cache }, cronTarget(id));
+    recheckLiveSockets();
     return c.json({ id, owner: user.email });
   });
 

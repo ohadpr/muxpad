@@ -86,9 +86,14 @@ export function pushRecipients(
     ).map((r) => [r.endpoint, r.user_id]),
   );
   const userOf = (endpoint: string) => owners.get(endpoint) ?? null;
-  const roleOf = db.prepare('SELECT role FROM users WHERE id = ?');
-  const isAdminId = (id: string | null) =>
-    !!id && (roleOf.get(id) as { role: string } | undefined)?.role === 'admin';
+  const userQ = db.prepare('SELECT role, disabled_at FROM users WHERE id = ?');
+  const activeUser = (id: string | null) => {
+    if (!id) return null;
+    const row = userQ.get(id) as { role: string; disabled_at: number | null } | undefined;
+    return row && row.disabled_at === null ? row : null;
+  };
+  const isActiveId = (id: string | null) => activeUser(id) !== null;
+  const isAdminId = (id: string | null) => activeUser(id)?.role === 'admin';
 
   const paneId = payload.pane_id ?? payload.tag;
   const tab = (
@@ -111,10 +116,10 @@ export function pushRecipients(
   ) as { id: string; owner_id: string | null; visibility: string; wvis: string | null } | undefined;
 
   if (!tab) return (e) => isAdminId(userOf(e));
-  if (tab.owner_id) return (e) => userOf(e) === tab.owner_id;
+  if (tab.owner_id) return (e) => userOf(e) === tab.owner_id && isActiveId(tab.owner_id);
   const isPrivate = tab.visibility === 'private' || tab.wvis === 'private';
   return (e) => {
     const u = userOf(e);
-    return !!u && (!isPrivate || isAdminId(u));
+    return isActiveId(u) && (!isPrivate || isAdminId(u));
   };
 }

@@ -5,6 +5,7 @@ import type { EventBus } from '../events.js';
 import type { PtydCache } from '../ptyd-cache.js';
 import { filterEventFor, subscriberView } from '../team/event-filter.js';
 import { principalOf } from '../team/identity.js';
+import { freshPrincipal, trackLiveSocket } from '../team/live-access.js';
 
 /**
  * GET /api/events — SSE mirror of the /ws/events stream, the script-friendly
@@ -59,13 +60,32 @@ export function eventsRoutes(deps: {
       // Subscription is live — flush the handshake comment (also forces the
       // response headers out immediately, before any event arrives).
       await stream.write(': connected\n\n');
-      // Hold the handler open until the client goes away; teardown there.
+      // Hold the handler open until the client goes away or access is revoked.
       await new Promise<void>((resolve) => {
-        stream.onAbort(() => {
+        let done = false;
+        let untrack = () => {};
+        const finish = () => {
+          if (done) return;
+          done = true;
           clearInterval(hb);
           unsub();
+          untrack();
           resolve();
-        });
+        };
+        if (deps.db && who) {
+          const db = deps.db;
+          untrack = trackLiveSocket({
+            db,
+            principal: who,
+            paneId: '',
+            check: () => !!freshPrincipal(db, who),
+            close: () => {
+              finish();
+              void stream.close();
+            },
+          });
+        }
+        stream.onAbort(finish);
       });
     });
   });
