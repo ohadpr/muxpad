@@ -531,6 +531,16 @@
      it would read as a stray sticker. */
   position: relative;
   z-index: 1;
+  /* ─── GROUPED IN THE MIDDLE, NOT SPREAD TO THE EDGES ──────────────────
+     Each tab was `flex: 1`, so four of them divided the WHOLE width. On a
+     phone that is fine; on anything wider the gaps grow without limit and
+     the bar reads as four lonely icons — "too much space between items,
+     maybe squeeze them all into the middle a bit".
+
+     So the tabs keep their own width and the row centres them. The cap is
+     per-tab rather than on the bar, so a fifth tab shrinks the group rather
+     than overflowing it. */
+  justify-content: center;
   /* 8% of the rail's ink over the rail, not --rail-elev's 6%: at 6% the lift
      was there and hard to see at arm's length. 8% is the ceiling — at 10%
      tokyo-night's resting label (the dimmest pairing) measured 4.37:1, and the
@@ -597,10 +607,18 @@
    eleven themes — 11px text. Dim is the quiet rung every theme holds at 4.5:1
    or better (themes.test.ts, the tree sweep). */
 .mcl-tab {
-  flex: 1;
+  /* Bounded, not greedy — see the bar above. The basis is comfortably wider
+     than the longest label ("Activity") so nothing wraps, and the max keeps
+     the group tight on a tablet. */
+  flex: 0 1 92px;
+  max-width: 104px;
   display: flex;
   flex-direction: column;
   align-items: center;
+  /* The icon and label sit as one block in the MIDDLE of the bar's content
+     box. Without this they hug the top and leave a band of ground beneath —
+     "not centered vertically". */
+  justify-content: center;
   gap: 2px;
   /* 6/4, not 7/6. "The bottom bar has too much of a margin at the bottom,
      it's too tall." Measured: 54px of bar in a browser and 68px in the
@@ -678,8 +696,14 @@
 }
 .mcl-tab-badge {
   position: absolute;
+  /* TOP-RIGHT of the pill, the place every platform puts a count. At
+     `left: 15px` it landed just past the centre of the 38px pill and read as
+     sitting ON the glyph rather than against its corner — "unread marker
+     move to the right on the activity icon not almost centered like now".
+     Negative, so it overlaps the pill's corner instead of pushing the row
+     wider. */
   top: -4px;
-  left: 15px;
+  right: -4px;
   min-width: 17px;
   height: 17px;
   padding: 0 4px;
