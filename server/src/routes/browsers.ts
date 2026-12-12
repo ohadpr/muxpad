@@ -933,13 +933,12 @@ export function browsersRoutes(deps: {
     const parsed = TakeSchema.safeParse(await c.req.json().catch(() => ({})));
     if (!parsed.success) return c.json({ error: 'by is required' }, 400);
 
-    const prevLease = wheel.holder(profile);
-    wheel.take(profile, takeRequest(parsed.data, 'human'));
+    const leaseId = wheel.take(profile, takeRequest(parsed.data, 'human')).lease?.id;
     // Fence old permission checks and drain commands already forwarded before
     // telling a person they can type. A live 503 ("command still running")
-    // leaves the protective lease held; a network/unreachable failure means
-    // nothing is behind the port, so release the lease we just took to avoid a
-    // 10-minute deadlock blocking CDP relaunch.
+    // leaves the protective lease held. A refused connection confirms there
+    // was no listener to quiesce, so release only this attempt's lease and
+    // allow CDP to relaunch. A timeout can still have work draining.
     try {
       const stopped = await fetch(`${state.viewerUrl}/agent-quiesce`, {
         method: 'POST',
@@ -947,12 +946,15 @@ export function browsersRoutes(deps: {
       });
       if (!stopped.ok)
         return c.json({ error: 'agent command still running; takeover not ready' }, 503);
-    } catch {
-      if (prevLease?.holder !== 'human' || prevLease.by !== parsed.data.by) {
-        wheel.release(profile, parsed.data.by);
+    } catch (err) {
+      const cause = err instanceof Error ? (err.cause as { code?: string } | undefined) : undefined;
+      if (leaseId && cause?.code === 'ECONNREFUSED') {
+        wheel.release(profile, parsed.data.by, leaseId);
       }
       return c.json({ error: 'browser unavailable; takeover not ready' }, 503);
     }
+    if (wheel.holder(profile)?.id !== leaseId)
+      return c.json({ error: 'takeover was superseded' }, 409);
     // Arriving IS the acknowledgement, so the card stops SHOUTING here — but it
     // does not disappear here. While you hold the wheel that card is your way
     // back to the browser: navigate away on a phone and, without it, there is

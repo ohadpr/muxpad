@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { GlobalsStore } from '../store/GlobalsStore.js';
 import { normalizeProfileName } from './BrowserProfile.js';
@@ -46,6 +47,8 @@ import { normalizeProfileName } from './BrowserProfile.js';
 export type WheelHolder = 'human' | 'agent';
 
 export interface WheelLease {
+  /** Stable across renewals. Leases written by older servers omit it. */
+  id?: string;
   holder: WheelHolder;
   /** Pane id, chat id — whatever identifies the specific claimant. */
   by: string;
@@ -142,6 +145,7 @@ export class BrowserWheel {
 
     const takenAt = this.now();
     const lease: WheelLease = {
+      id: randomUUID(),
       holder: request.holder,
       by: request.by,
       ...(request.reason ? { reason: request.reason } : {}),
@@ -170,10 +174,11 @@ export class BrowserWheel {
    * An agent quietly releasing a human's wheel and carrying on is the same bug
    * as taking it, wearing a different hat.
    */
-  release(profile: string, by: string): boolean {
+  release(profile: string, by: string, expectedId?: string): boolean {
     const name = normalizeProfileName(profile);
     const current = this.holder(name);
-    if (!current || current.by !== by) return false;
+    if (!current || current.by !== by || (expectedId !== undefined && current.id !== expectedId))
+      return false;
     this.globals.delete(KEY_PREFIX + name);
     return true;
   }

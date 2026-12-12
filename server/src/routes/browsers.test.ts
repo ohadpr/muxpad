@@ -1060,6 +1060,36 @@ describe('enforced browser handoffs', () => {
     expect((await (await get('/api/browsers/shopping')).json()).wheel.holder).toBe('human');
   });
 
+  it('keeps a later successful takeover when an older attempt reports connection refused', async () => {
+    await ensure();
+    let failFirst!: (err: Error) => void;
+    let firstStarted!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      firstStarted = resolve;
+    });
+    vi.mocked(fetch)
+      .mockImplementationOnce(async () => {
+        firstStarted();
+        return new Promise<Response>((_, reject) => {
+          failFirst = reject;
+        });
+      })
+      .mockResolvedValueOnce(new Response('{}'));
+    const first = post('/api/browsers/shopping/wheel/take', { by: 'person' });
+    await pending;
+    expect((await post('/api/browsers/shopping/wheel/take', { by: 'person' })).status).toBe(200);
+    failFirst(new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED' } }));
+    expect((await first).status).toBe(503);
+    expect((await (await get('/api/browsers/shopping')).json()).wheel?.holder).toBe('human');
+  });
+
+  it('keeps the protective lease when quiescing times out', async () => {
+    await ensure();
+    vi.mocked(fetch).mockRejectedValueOnce(new DOMException('timed out', 'TimeoutError'));
+    expect((await post('/api/browsers/shopping/wheel/take', { by: 'person' })).status).toBe(503);
+    expect((await (await get('/api/browsers/shopping')).json()).wheel?.holder).toBe('human');
+  });
+
   it('binds the requested target before photographing and recording the summons', async () => {
     await ensure();
     const response = await post('/api/browsers/shopping/needs-you', {
