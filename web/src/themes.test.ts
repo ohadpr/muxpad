@@ -907,9 +907,11 @@ describe('every theme’s tree reads, rail and phone', () => {
     for (const obj of [
       '.cards-tile',
       '.cards-undo',
+      '.cards-notice',
       '.hosted-row',
       '.hosted-btn',
       '.hosted-base-bad',
+      '.hosted-error',
     ])
       expect(rebinds(MOBILE, `.mobile-rail-ground ${obj}`), obj).toEqual(paneSet);
     // The tab bar is the rail's RAISED surface — same family, lifted off the

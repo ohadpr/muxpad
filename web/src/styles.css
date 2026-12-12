@@ -1936,6 +1936,7 @@
   background: var(--bg-chrome);
 }
 [data-theme="wokintosh"] .ws-tabbar:has(.mobile-chat-head) .mobile-chat-back,
+[data-theme="wokintosh"] .ws-tabbar:has(.mobile-chat-head) .mobile-chat-unread,
 [data-theme="wokintosh"] .ws-tabbar:has(.mobile-chat-head) .icon-btn {
   background: var(--bg-chrome);
   box-shadow: -7px 0 0 0 var(--bg-chrome), 7px 0 0 0 var(--bg-chrome);

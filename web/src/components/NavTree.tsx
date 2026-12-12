@@ -3274,7 +3274,8 @@ function TabRow({
           an idle row has no element here at all. One wrapper
           rather than an auto margin per mark: two auto margins on one flex
           line share the free space between them and the marks drift apart. */}
-      {!isEditing && (workspaceLabel || (tab.status && tab.status !== 'idle')) ? (
+      {!isEditing &&
+      (workspaceLabel || tab.unread === true || (tab.status && tab.status !== 'idle')) ? (
         <span className="navtree-rail-tail">
           {/* WHERE THIS ROW GOES, when it is not where you already are. It sits
               INSIDE the trailing group rather than after the name, which is

@@ -178,7 +178,7 @@ export function SwipeRow({
     // exceeds the threshold and closes the tray — reintroducing the bug the
     // threshold was added to fix, plus dismissal from unrelated scrollers
     // (the chat pane behind the sheet).
-    const scroller = shell.current?.closest('.navtree-scroll') ?? null;
+    const scroller = shell.current?.closest('.navtree-scroll, .mcl-scroll') ?? null;
     const from = scroller?.scrollTop ?? 0;
     const onScroll = (e: Event) => {
       if (scroller && e.target !== scroller) return;

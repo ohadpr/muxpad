@@ -244,7 +244,7 @@ export function PreviewList({
         </h2>
         {top.slice(0, budget).map(row)}
       </section>
-      {rest.length > 0 && <h2 className="mcl-group-head">Recent</h2>}
+      {rest.length > 0 && budget > top.length && <h2 className="mcl-group-head">Recent</h2>}
       {rest.slice(0, Math.max(0, budget - top.length)).map(row)}
     </div>
   );

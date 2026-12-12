@@ -21,6 +21,7 @@ import {
   writeSection,
 } from '../lib/mobile-section';
 import { toSearchableTabs } from '../lib/nav-search';
+import { isListDestination } from '../lib/shell-routes';
 import { tabRowActions } from '../lib/tab-row-actions';
 import { useAllChats } from '../lib/use-all-chats';
 import { useUnreadCorpus } from '../lib/use-unread';
@@ -320,11 +321,13 @@ export function MobileChatSectionBar({ onLeave }: { onLeave: () => void }) {
   // Home at the same time. Two entries claiming to be the current page is a
   // lie to a screen reader and a confusion to everyone else; the page route
   // owns the mark. Found by review, confirmed in the browser.
-  const onPage = /^\/(cards|unread|activity|artifacts|apps|hosted)(\/|$)/.test(pathname);
+  const onPage = isListDestination(pathname);
+  const onCards = /^\/cards(\/|$)/.test(pathname);
   const section = onPage ? null : readSection();
   return (
     <SectionBar
       section={section}
+      onCards={onCards}
       unread={unreadChats(corpus).length}
       onPick={(next) => {
         // Inside the tap, BEFORE the walk back: the only moment iOS will raise
@@ -345,12 +348,14 @@ export function MobileChatSectionBar({ onLeave }: { onLeave: () => void }) {
 /** The switcher. Bottom of the screen, icon over label, as Slack's is. */
 function SectionBar({
   section,
+  onCards = false,
   unread,
   onPick,
 }: {
   /** Null when a destination PAGE owns the current mark — see
    *  MobileChatSectionBar. */
   section: ChatSection | null;
+  onCards?: boolean;
   unread: number;
   onPick: (s: ChatSection) => void;
 }) {
@@ -403,17 +408,16 @@ function SectionBar({
       ))}
       {/* Cards sits between the destinations and Search — see BAR_SECTIONS. */}
       {/* ─── CARDS, AND WHY IT IS NOT A SECTION ──────────────────────────
-          The four above switch which VIEW this list is showing; the URL does
-          not change and `ChatSection` is their union. Cards is a PAGE at
-          /cards, so putting it in that union would mean every switch over a
-          section having to handle a value that is not one.
+          The sections switch which VIEW this list is showing; the URL does not
+          change and `ChatSection` is their union. Cards is a PAGE at /cards, so
+          putting it in that union would mean every switch over a section having
+          to handle a value that is not one.
           It is a <Link> for the same reason the desktop rail's page entries
           are: a real href gives long-press "open in new tab" and the browser's
-          own affordances, with no handler to write. Fifth tab on a 390px
-          phone is ~78px a column, which is what Slack ships. */}
+          own affordances, with no handler to write. */}
       <Link className="mcl-tab" to="/cards" activeProps={{ 'aria-current': 'page' }}>
         <span className="mcl-tab-icon">
-          <NavGlyph name="cards" size={24} weight={2} className="mcl-tab-glyph" />
+          <NavGlyph name="cards" size={24} weight={onCards ? 2.6 : 2} className="mcl-tab-glyph" />
         </span>
         <span className="mcl-tab-label">Cards</span>
       </Link>
@@ -437,9 +441,9 @@ function SectionBar({
 
 /**
  * The bar's glyphs are the DESKTOP RIBBON'S drawings (NavGlyphs) — "copy the
- * ribbon icon design from the desktop app to the mobile app" — so Home, Unread
- * and Activity are the same glyphs in both places, and Search is drawn into
- * the same family. The bar keeps its own scale and arrangement.
+ * ribbon icon design from the desktop app to the mobile app" — so Home and
+ * Activity are the same glyphs in both places, and Search is drawn into the
+ * same family. The bar keeps its own scale and arrangement.
  *
  * The current tab used to FILL its glyph. The ribbon's set is a line set and
  * has no filled forms (a filled pulse is a scribble, a filled tray loses its

@@ -63,9 +63,11 @@
    NavTree.css) — kept equal to it by themes.test.ts. */
 .mobile-rail-ground .cards-tile,
 .mobile-rail-ground .cards-undo,
+.mobile-rail-ground .cards-notice,
 .mobile-rail-ground .hosted-row,
 .mobile-rail-ground .hosted-btn,
-.mobile-rail-ground .hosted-base-bad {
+.mobile-rail-ground .hosted-base-bad,
+.mobile-rail-ground .hosted-error {
   --bg-elev: var(--pane-elev);
   --bg-hover: var(--pane-hover);
   --fg: var(--pane-ink);
@@ -85,8 +87,16 @@
    declare their own `color`, and setting it here would outrank theirs
    (it blacked out "Open" on the accent). */
 .mobile-rail-ground .cards-tile,
-.mobile-rail-ground .hosted-row {
+.mobile-rail-ground .cards-notice,
+.mobile-rail-ground .hosted-row,
+.mobile-rail-ground .hosted-error {
   color: var(--fg);
+}
+.mobile-rail-ground .cards-notice {
+  background: var(--bg-elev);
+}
+.mobile-rail-ground .hosted-error {
+  background: color-mix(in srgb, var(--danger) 10%, var(--bg-elev));
 }
 /* The one piece of danger TEXT on the ground itself — "the public base is not
    answering" — sits on a page-coloured chip, the pairing every theme already
@@ -314,7 +324,8 @@
 .mcl-pinned .mcl-row {
   padding-inline: 6px;
 }
-.mcl-pinned .mcl-row + .mcl-row::before {
+.mcl-pinned .mcl-row + .mcl-row::before,
+.mcl-pinned .swiperow + .swiperow .mcl-row::before {
   inset-inline-start: 46px;
 }
 .mcl-group-head {
@@ -383,7 +394,8 @@
 .mcl-row {
   position: relative;
 }
-.mcl-row + .mcl-row::before {
+.mcl-row + .mcl-row::before,
+.swiperow + .swiperow .mcl-row::before {
   content: "";
   position: absolute;
   inset-inline-start: 54px;
@@ -408,7 +420,8 @@
   text-decoration: none;
 }
 .mcl-row:hover::before,
-.mcl-row:hover + .mcl-row::before {
+.mcl-row:hover + .mcl-row::before,
+.swiperow:has(.mcl-row:hover) + .swiperow .mcl-row::before {
   border-top-color: transparent;
 }
 .mcl-row:active {
@@ -828,7 +841,7 @@
   padding: 0 9px;
   border: 0;
   background: none;
-  color: var(--rail-ink, var(--fg));
+  color: var(--fg);
   font: inherit;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
