@@ -77,11 +77,9 @@ export function peersRoutes(deps: PeersRouteDeps) {
     const write = c.req.method !== 'GET' && c.req.method !== 'HEAD';
     const path = new URL(c.req.url).pathname;
     const isCheck = c.req.method === 'POST' && path.endsWith('/check');
-    // The two writes INTO a peer (a message, a new chat) are the peer's to
-    // judge; their own guard below only keeps agents out.
-    const isSend =
-      c.req.method === 'POST' &&
-      (path.endsWith('/messages') || /\/workspaces\/[^/]+\/chats$/.test(path));
+    // The one write INTO a peer (a new chat) is the peer's to judge; its own
+    // guard below only keeps agents out.
+    const isSend = c.req.method === 'POST' && /\/workspaces\/[^/]+\/chats$/.test(path);
     if (write && !isCheck && !isSend && !isSignedInAdmin(principalOf(c)))
       return c.json(
         {
@@ -168,15 +166,6 @@ export function peersRoutes(deps: PeersRouteDeps) {
     return relay(c, await peerGet(peer, `/federation/v1/chats?scope=${scope}`, opts));
   });
 
-  app.get('/:id/chats/:tabId/events', async (c) => {
-    const peer = find(c.req.param('id'));
-    if (!peer) return missing(c, c.req.param('id'));
-    const tabId = c.req.param('tabId');
-    if (!TAB_ID.test(tabId))
-      return c.json({ error: { code: 'not_found', message: 'no such chat' } }, 404);
-    return relay(c, await peerGet(peer, `/federation/v1/chats/${tabId}/events`, opts));
-  });
-
   // THE PEER'S RAIL, verbatim: its own workspace and tab lists for this person.
   app.get('/:id/rail', async (c) => {
     const peer = find(c.req.param('id'));
@@ -212,47 +201,6 @@ export function peersRoutes(deps: PeersRouteDeps) {
       },
     );
     return r.ok ? c.json(r.body, 201) : relay(c, r);
-  });
-
-  // SEND a message into a peer chat. The peer decides whether this person may
-  // (writes.ts runs its own canActOnTab); nothing is pre-authorised here. The
-  // one local rule: only the person at the browser sends — an agent on this
-  // Mac must not post into team chats under the owner's tailnet identity.
-  app.post('/:id/chats/:tabId/messages', async (c) => {
-    const p = principalOf(c);
-    if (p?.kind === 'pane')
-      return c.json(
-        {
-          error: {
-            code: 'forbidden',
-            message: 'only you can send to another muxpad, not an agent',
-          },
-        },
-        403,
-      );
-    const peer = find(c.req.param('id'));
-    if (!peer) return missing(c, c.req.param('id'));
-    const tabId = c.req.param('tabId');
-    if (!TAB_ID.test(tabId))
-      return c.json({ error: { code: 'not_found', message: 'no such chat' } }, 404);
-    const body = (await c.req.json().catch(() => null)) as { text?: unknown } | null;
-    const text = typeof body?.text === 'string' ? body.text : '';
-    if (!text.trim()) return bad(c, 'text is required');
-    const r = await peerPost(
-      peer,
-      `/federation/v1/chats/${tabId}/messages`,
-      { text },
-      {
-        ...opts,
-        timeoutMs: 15000,
-      },
-    );
-    if (r.ok) return c.json(r.body, 202);
-    // Not delivered by the peer's agent (busy starting, no runner): a 409,
-    // as a local send — the browser words it like any declined send.
-    if (r.status === 409)
-      return c.json({ error: { code: r.code, message: r.message, peerStatus: 409 } }, 409);
-    return relay(c, r);
   });
 
   return app;

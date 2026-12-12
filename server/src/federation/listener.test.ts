@@ -140,11 +140,12 @@ describe('federation identity comes from whois on the socket', () => {
     }
   });
 
-  it("the one exception is POST to a chat's messages — nothing near it is admitted", async () => {
+  it("the one exception is POST to a workspace's chats — nothing near it is admitted", async () => {
     const { app } = world();
     for (const [method, path] of [
-      ['PUT', '/federation/v1/chats/abc/messages'],
-      ['DELETE', '/federation/v1/chats/abc/messages'],
+      ['POST', '/federation/v1/chats/abc/messages'],
+      ['PUT', '/federation/v1/workspaces/abc/chats'],
+      ['DELETE', '/federation/v1/workspaces/abc/chats'],
       ['POST', '/federation/v1/chats/abc'],
       ['POST', '/federation/v1/chats'],
       ['POST', '/federation/v1/chats/abc/messages/x'],

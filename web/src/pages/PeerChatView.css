@@ -1,26 +1,25 @@
-/* A chat on another muxpad: the ordinary chat surface (ChatPane.css). Only
-   the two things a local chat has no word for are styled here. */
-
-/* A run of tool calls the peer does not send the results of. */
-.peer-chat-tools {
-  margin: 2px 0;
-  color: var(--chat-dim);
-  font-size: 0.8125rem;
+/* A chat on another muxpad: the peer's own chat, framed, edge to edge. The
+   frame paints the same theme as this window (?theme=), so nothing here draws
+   a border, a header or a background of its own. */
+.peer-chat {
+  position: relative;
+  height: 100%;
+  min-height: 0;
+  background: var(--bg);
 }
 
-/* The peer could not be read: what was loaded stays, under one line. */
-.peer-chat-problem {
-  margin: 8px 0;
-  padding: 8px 12px;
-  border-radius: 12px;
-  border: 1px solid color-mix(in srgb, var(--chat-danger) 32%, transparent);
-  background: color-mix(in srgb, var(--chat-danger) 10%, var(--chat-bg));
-  color: var(--chat-fg);
-  font-size: 0.8125rem;
+.peer-chat-frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: var(--bg);
+}
+
+.peer-chat-note {
+  margin: 0;
+  padding: 24px 16px;
+  color: var(--fg-dim);
+  font-size: 0.875rem;
   text-wrap: pretty;
-}
-
-/* The echo of a message still on its way to the other muxpad. */
-.peer-chat .chat-turn-user[data-sending] .chat-bubble {
-  opacity: 0.7;
 }

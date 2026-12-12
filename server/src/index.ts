@@ -743,7 +743,6 @@ if (federation) {
       routes: (app) => {
         mountFederationReads(db, cache)(app);
         mountFederationWrites(db, {
-          bridge: agentBridge,
           // paneRouter, as POST /api/tabs gets it (server.ts `lifecycle`): a
           // workspace whose new chats go to another machine starts them there.
           bootstrap: { db, ptyd: paneRouter, cache, events },

@@ -160,44 +160,6 @@ describe('the widen switch', () => {
   });
 });
 
-describe('opening a chat', () => {
-  it('returns a watchable chat with its history', async () => {
-    const { app, ids, as } = team();
-    as('ana@example.com');
-    const res = await app.request(`/federation/v1/chats/${ids.boTeam}/events`);
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as {
-      chat: { name: string; mine: boolean; owner: string };
-      events: { text: string }[];
-    };
-    expect(body.chat).toMatchObject({ name: 'bo-team', mine: false, owner: 'bo@example.com' });
-    // Where it opens in the team app, so the reader can link to THIS chat.
-    expect((body.chat as unknown as { path: string }).path).toMatch(/^\/w\/[^/]+\/t\/[^/]+$/);
-    expect(body.events.map((e) => e.text)).toEqual(['hello from bo']);
-  });
-
-  it("another person's private chat: a member gets 404, an admin what the team app shows an admin", async () => {
-    const { app, ids, as } = team();
-    as('ana@example.com');
-    const res = await app.request(`/federation/v1/chats/${ids.boPriv}/events`);
-    expect(res.status).toBe(404);
-    expect(await res.text()).not.toContain('bo secret');
-    // The team app's own rule for an admin (canSeeTab): they see it there, so here.
-    as('boss@example.com');
-    expect((await app.request(`/federation/v1/chats/${ids.boPriv}/events`)).status).toBe(200);
-  });
-
-  it('a retired chat and a junk id are 404; a tab with no agent opens empty', async () => {
-    const { app, ids, as } = team();
-    as('bo@example.com');
-    for (const id of [ids.anaRetired, 'no-such', '..%2f..'])
-      expect((await app.request(`/federation/v1/chats/${id}/events`)).status).toBe(404);
-    const term = await app.request(`/federation/v1/chats/${ids.boTerminal}/events`);
-    expect(term.status).toBe(200);
-    expect(((await term.json()) as { events: unknown[] }).events).toEqual([]);
-  });
-});
-
 describe('the personal side relays, it does not trim', () => {
   it('/api/peers/:id/chats is exactly what the peer decided', async () => {
     const { app } = team();

@@ -104,9 +104,6 @@ the owner chip is the one the team app draws.
   everyone as a member ("admin is a capability, not a lens"). The owner
   replaced it with the mirror: an admin sees here what the team app shows an
   admin — which includes other people's private chats, as it does there.
-- Opening a chat (`/chats/:tabId/events`) and sending use the same rule:
-  `canSeeTab` on the real account. Any live tab the rail lists opens, even
-  one whose agent has not registered yet (it shows empty).
 - `GET /federation/v1/chats?scope=` (the older summary list) remains for
   Settings' check only; nothing draws it.
 
@@ -121,25 +118,39 @@ the owner chip is the one the team app draws.
 - Each peer workspace heading has the local "+": it creates a chat ON THE
   PEER in that workspace, owned by you, and opens it (see Writes). A refusal
   is a notice with the peer's words.
-- Opening one stays in the app: `/peer/<peer>/<tab>` is a shell route.
-- A peer chat opens as an ORDINARY chat: no header of its own (the phone's
-  top bar shows its name — the peer's name for it, verbatim), the transcript
-  with tool runs folded to their names, and the ordinary composer. It
-  refreshes every 5 s (1.5 s for a minute after you send); the rail every
-  20 s.
-- Failures go through one wording (`peerProblem` / `sendFailure` in
-  `web/src/lib/peers.ts`).
+- Opening one stays in the app: `/peer/<peer>/<tab>` is a shell route. The
+  rail and rows around it are this app's; the chat BODY is the peer's own.
+- **The body is the peer's own chat, framed** (`PeerChatView.tsx`): an iframe
+  of `<peer web address>/w/<ws>/t/<tab>?embed=1&theme=<this window's theme>`.
+  It is not a re-drawing: ChatPane binds to ~60 same-origin `/api/*` routes
+  and two sockets with no transport seam, so the only way a peer chat behaves
+  exactly like a local one — streaming, Stop, working state, attachments,
+  seen-marking — is to be one. The browser talks to the peer directly, over
+  the tailnet, signed in as you by the peer's own whois; nothing on the Mac
+  relays it. Needs the peer's web address (Settings → Other muxpads); without
+  it the view says so and frames nothing.
+- **Theme.** The theme is install-wide, so a framed peer would draw ITS
+  theme. In embed mode only, `?theme=<id>` (validated against the known list,
+  read once at load — `embedThemeRequested`, `settings.ts` `guestTheme`)
+  overrides the install theme for that document, which then ignores live
+  theme pushes: it is a guest. Without `embed=1` the param does nothing, so a
+  link cannot repaint somebody's muxpad. Fonts come with the theme.
+- **Theme switches reload the frame** (the url carries the theme; a new url is
+  a new document). Chosen over postMessage: a switch is rare, drafts persist
+  across loads, and a reload cannot leave the two documents disagreeing; a
+  message channel would be a second live path to keep honest.
+- The phone's top bar shows the chat's name — the peer's name for it,
+  verbatim. The rail refreshes every 20 s.
+- Failures go through one wording (`peerProblem` in `web/src/lib/peers.ts`).
 
-## Writes: two — send a message, create a chat
+## Writes: one — create a chat
 
-The listener refuses every non-GET with 405 except TWO paths
+The listener refuses every non-GET with 405 except ONE path
 (`fedWriteAllowed` in `server/src/federation/writes.ts`). It is not a proxy.
+Sending, stopping and everything else a chat does happen inside the frame,
+against the peer's own `/api`, under its own guard.
 
-1. `POST /federation/v1/chats/:tabId/messages` `{text}` — send.
-   `canSeeTab` (404) then `canActOnTab` (403) on the caller's real account,
-   then the HTTP send route's own path: `stampSend`, `agentBridge.send`,
-   `recordAuthor`. 202, or 409 with the runner's reason.
-2. `POST /federation/v1/workspaces/:wsId/chats` — create, as the team app's
+- `POST /federation/v1/workspaces/:wsId/chats` — create, as the team app's
    own "+" does (`POST /api/tabs` with HOUSE_CHAT_CREATE). The gate is
    guard.ts's for that request: the workspace must be one the caller can see
    (404 otherwise). Then `bootstrapTab` under `runAs(caller)` — the shared
@@ -151,17 +162,12 @@ The listener refuses every non-GET with 405 except TWO paths
    defaults for its "+", which has no picker either.
 
 - **Who:** the whois-named caller. No header, no second credential.
-- **The Mac:** `POST /api/peers/:id/chats/:tabId/messages` and
-  `POST /api/peers/:id/workspaces/:wsId/chats` relay (`peerPost`: no
+- **The Mac:** `POST /api/peers/:id/workspaces/:wsId/chats` relays (`peerPost`: no
   credentials, no redirects, 15 s timeout) and pre-authorise nothing, except
   that a pane principal is refused — an agent on the Mac must not act on the
   team instance under the owner's tailnet identity.
-- **Not the same as local:** the reply is not streamed (request/response
-  link; it lands whole on the next poll); no working indicator or Stop. Opening
-  a peer chat does not mark it seen there, so a chat unread on the peer stays
-  bold here until it is read on the peer.
 
 ## Not covered yet
 
-- No live updates over a socket; polling only.
+- The rail is polled (20 s), not pushed.
 - Search, unread and Activity do not include peer chats.

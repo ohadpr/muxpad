@@ -165,61 +165,6 @@ export function listChatsFor(
 }
 
 /** Most a single open ships: the recent tail, like the chat socket's first window. */
-const EVENTS_TAIL_BYTES = 256 * 1024;
-const MAX_EVENTS = 600;
-
-/**
- * A chat's recent history, if this person may WATCH it as a member. Opening
- * is not limited to the list scope (a link to a team-visible chat opens), but
- * it is limited to the member lens: a chat another person made private is
- * `null` — indistinguishable from one that does not exist.
- */
-export async function chatEventsFor(
-  db: Database.Database,
-  user: UserRow,
-  tabId: string,
-): Promise<{ chat: FedChat; events: ChatEvent[]; complete: boolean } | null> {
-  // THE TEAM APP'S OWN RULE for this person — what a browser session of theirs
-  // may open — and any live tab, not only one whose runner has registered: a
-  // chat created a second ago is in their rail before its agent is up.
-  const exists = db.prepare('SELECT 1 FROM tabs WHERE id = ? AND retired_at IS NULL').get(tabId);
-  if (!exists || !canSeeTab(db, { kind: 'user', user }, tabId)) return null;
-  const chat = chatRow(db, user, tabId);
-  if (!chat) return null;
-  const pane = db
-    .prepare(
-      `SELECT p.id FROM panes p JOIN agent_sessions s ON s.pane_id = p.id
-        WHERE p.tab_id = ? ORDER BY p.created_at LIMIT 1`,
-    )
-    .get(tabId) as { id: string } | undefined;
-  if (!pane) return { chat, events: [], complete: true };
-  const sess = new AgentSessionStore(db).getByPane(pane.id);
-  const res = await readTranscriptForPane(db, pane.id, sess?.current_sid ?? null, sess?.assistant, {
-    mode: 'tail',
-    maxBytes: EVENTS_TAIL_BYTES,
-  });
-  if (res.kind !== 'lines') return { chat, events: [], complete: true };
-  const all = parseTailEvents(res.lines, res.assistant);
-  const events = all.length > MAX_EVENTS ? all.slice(-MAX_EVENTS) : all;
-  return { chat, events, complete: res.complete && events.length === all.length };
-}
-
-/** One chat's row in the same shape as the list, member lens applied. */
-function chatRow(db: Database.Database, user: UserRow, tabId: string): FedChat | null {
-  const r = db
-    .prepare(
-      `SELECT t.id, t.name, t.headline, t.icon, t.workspace_id, w.name AS ws_name,
-              t.owner_id, u.email AS owner_email, t.visibility, NULL AS status,
-              t.last_activity_at, t.created_at, t.slug AS tab_slug, w.slug AS ws_slug
-         FROM tabs t
-         LEFT JOIN workspaces w ON w.id = t.workspace_id
-         LEFT JOIN users u ON u.id = t.owner_id
-        WHERE t.id = ?`,
-    )
-    .get(tabId) as Row | undefined;
-  return r ? toChat(r, user, tabLifecycle(db, tabId, Date.now()).done) : null;
-}
-
 const TAB_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 /**
@@ -285,12 +230,6 @@ export function mountFederationReads(db: Database.Database, cache: PtydCache = n
           (rank.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (rank.get(b.id) ?? Number.MAX_SAFE_INTEGER),
       );
       return c.json({ scope, chats });
-    });
-    app.get('/federation/v1/chats/:tabId/events', async (c) => {
-      const tabId = c.req.param('tabId');
-      const out = TAB_ID.test(tabId) ? await chatEventsFor(db, c.get('user'), tabId) : null;
-      if (!out) return c.json({ error: { code: 'not_found', message: 'no such chat' } }, 404);
-      return c.json(out);
     });
   };
 }
