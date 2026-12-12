@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { embedThemeRequested } from './lib/embed';
 import { syncStatusBarTint } from './lib/status-bar-tint.js';
 
 export type Theme =
@@ -207,6 +208,26 @@ let current: Settings = typeof window === 'undefined' ? DEFAULTS : read();
 let serverTheme: ThemeChoice | null = null;
 
 /**
+ * A FRAMING HOST'S THEME, for this document only (`?embed=1&theme=<id>`, see
+ * lib/embed `embedThemeRequested`). Latched at module load — before the router
+ * can rewrite the search — and it outranks the install's theme for as long as
+ * the document lives: pushes still update `serverTheme`, they just do not
+ * paint. Null outside an embed, always.
+ */
+const guestTheme: Theme | null =
+  typeof window === 'undefined'
+    ? null
+    : (embedThemeRequested(
+        window.location.search,
+        THEMES.map((t) => t.value),
+      ) as Theme | null);
+
+/** The host's theme when this document is a themed embed, else null. */
+export function getGuestTheme(): Theme | null {
+  return guestTheme;
+}
+
+/**
  * The theme ACTUALLY IN FORCE — the install's if it has one, else this
  * browser's.
  *
@@ -216,7 +237,7 @@ let serverTheme: ThemeChoice | null = null;
  * stayed put. Every theme looked unselectable ("memphis is not selectable").
  */
 export function themeInForce(s: Settings): ThemeChoice {
-  return serverTheme ?? s.theme;
+  return guestTheme ?? serverTheme ?? s.theme;
 }
 
 function applyToDocument(s: Settings) {

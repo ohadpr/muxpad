@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { embedRequested, shellChrome } from './embed';
+import { embedRequested, embedThemeRequested, shellChrome } from './embed';
 
 describe('embedRequested', () => {
   it('is on only for the exact flag', () => {
@@ -99,5 +99,19 @@ describe('AppLayout actually consults it', () => {
     // chrome for another.
     expect(src).toMatch(/=\s*chrome\.sidebar/);
     expect(src).toMatch(/=\s*chrome\.topBar/);
+  });
+});
+
+describe('embedThemeRequested — a framing host names the theme', () => {
+  const known = ['riso', 'memphis', 'dracula'];
+  it('applies only inside an embed, and only a theme this build knows', () => {
+    expect(embedThemeRequested('?embed=1&theme=riso', known)).toBe('riso');
+    expect(embedThemeRequested('?theme=memphis&embed=1', known)).toBe('memphis');
+    // Not an embed: an install's theme cannot be repainted by a link.
+    expect(embedThemeRequested('?theme=riso', known)).toBeNull();
+    expect(embedThemeRequested('?embed=0&theme=riso', known)).toBeNull();
+    // Unknown or empty: ignored, never half-applied.
+    for (const s of ['?embed=1&theme=nope', '?embed=1&theme=', '?embed=1', '?embed=1&theme=system'])
+      expect(embedThemeRequested(s, known), s).toBeNull();
   });
 });

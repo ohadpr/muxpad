@@ -61,3 +61,28 @@ export function shellChrome(view: {
   const sidebar = !view.isMobile && !view.embedded;
   return { sidebar, topBar: !(sidebar && view.inWorkspace) && !view.embedded };
 }
+
+/**
+ * THE GUEST'S THEME — `?embed=1&theme=<id>`.
+ *
+ * Another muxpad frames one of this install's chats as part of ITS OWN window
+ * (federation: the personal muxpad shows a team chat in its pane). A frame
+ * painted in this install's theme would sit inside the host's theme as a
+ * foreign object, so the host says which theme to draw and the document
+ * draws it.
+ *
+ * ONLY IN AN EMBED. Without `embed=1` the param is ignored: an install's theme
+ * is an install setting, and a link must not be a way to repaint somebody's
+ * muxpad. The value must be a theme this build knows (`known`); anything else
+ * is ignored rather than half-applied. Read ONCE, at boot, like the embed flag
+ * itself — the router drops unknown search params on its first navigation —
+ * and the document then keeps it: a guest does not follow the install's live
+ * theme pushes (settings.ts `themeInForce`).
+ *
+ * Pure, so it can be tested.
+ */
+export function embedThemeRequested(search: string, known: readonly string[]): string | null {
+  if (!embedRequested(search)) return null;
+  const t = new URLSearchParams(search).get('theme');
+  return t && known.includes(t) ? t : null;
+}
