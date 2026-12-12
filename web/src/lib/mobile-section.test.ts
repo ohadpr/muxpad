@@ -22,12 +22,17 @@ describe('the phone list’s section', () => {
   it('tells an ALREADY MOUNTED reader — the whole point', () => {
     const seen: string[] = [];
     const off = subscribeSection((s) => seen.push(s));
-    writeSection('unread');
+    writeSection('activity');
     writeSection('search');
-    expect(seen).toEqual(['unread', 'search']);
+    expect(seen).toEqual(['activity', 'search']);
     off();
     writeSection('home');
-    expect(seen).toEqual(['unread', 'search']);
+    expect(seen).toEqual(['activity', 'search']);
+  });
+
+  it('reads the retired Unread tab as Activity, where its chats are pinned now', () => {
+    sessionStorage.setItem('muxpad.mobileSection.v1', 'unread');
+    expect(readSection()).toBe('activity');
   });
 
   it('refuses a value that is not a section, so a stale key cannot blank the list', () => {
@@ -41,8 +46,8 @@ describe('the phone list’s section', () => {
     });
     const seen: string[] = [];
     const off = subscribeSection((s) => seen.push(s));
-    expect(() => writeSection('unread')).not.toThrow();
-    expect(seen).toEqual(['unread']);
+    expect(() => writeSection('activity')).not.toThrow();
+    expect(seen).toEqual(['activity']);
     off();
     spy.mockRestore();
   });

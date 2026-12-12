@@ -35,7 +35,7 @@ import './MobileNav.css';
  * why it is a route and not a panel.
  *
  * ONE header row (muxpad, new chat, settings), the section's content, and a
- * BOTTOM tab bar — Home · Unread · Activity · Search — the way Slack's mobile
+ * BOTTOM tab bar — Home · Activity · Cards · Search — the way Slack's mobile
  * app switches Home · DMs · Mentions/Activity (the references are on the
  * published mobile-nav page). Bottom, not a row under the header: that is
  * where Slack puts it, where a thumb is, and it costs the list no row at the
@@ -155,23 +155,17 @@ export function MobileChatList({
             hideBar={true}
           />
         </KeptScroll>
-        {visited.has('unread') && (
-          <KeptScroll visible={shown('unread')} selector=".mcl-scroll">
-            <PreviewList rows={unread} active={shown('unread')} empty={<CaughtUp />} swipe={true} />
-          </KeptScroll>
-        )}
         {visited.has('activity') && (
           <KeptScroll visible={shown('activity')} selector=".mcl-scroll">
+            {/* UNREAD, PINNED. It was a tab of its own; now it is the head
+                of this list, in a block of its own, and its count rides on
+                this tab's icon. Recent follows underneath, as before. */}
             <PreviewList
               rows={activity}
+              pinned={unread}
               active={shown('activity')}
               swipe={true}
-              empty={
-                <div className="mcl-empty">
-                  <p className="mcl-empty-title">Nothing recent</p>
-                  <p className="mcl-empty-sub">Chats you open show up here.</p>
-                </div>
-              }
+              empty={<CaughtUp />}
             />
           </KeptScroll>
         )}
@@ -260,7 +254,7 @@ function CaughtUp() {
         />
       </svg>
       <p className="mcl-empty-title">You’re all caught up</p>
-      <p className="mcl-empty-sub">Nothing unread in any chat.</p>
+      <p className="mcl-empty-sub">Nothing unread, and nothing recent yet.</p>
     </div>
   );
 }
@@ -277,7 +271,6 @@ const TAIL_SECTIONS: readonly ChatSection[] = CHAT_SECTIONS.filter((s) => s === 
 
 const SECTION_LABEL: Record<ChatSection, string> = {
   home: 'Home',
-  unread: 'Unread',
   activity: 'Activity',
   search: 'Search',
 };
@@ -381,7 +374,10 @@ function SectionBar({
         >
           <span className="mcl-tab-icon">
             <SectionIcon section={s} filled={s === section} />
-            {s === 'unread' && unread > 0 && (
+            {/* THE UNREAD COUNT, ON ACTIVITY — Unread's tab is gone, but
+                "is anything waiting for me" must still be answered without
+                opening anything. */}
+            {s === 'activity' && unread > 0 && (
               <span className="mcl-tab-badge" aria-label={`${unread} unread`}>
                 {unread > 99 ? '99+' : unread}
               </span>
@@ -614,10 +610,9 @@ function MarkUnreadAndLeave({
           read as a badge, big words that out-measured the chat's own name,
           then small words — "make icon with small text or something".
           So borrow the idiom that is ALREADY on this screen. The bar at the
-          bottom is icon-over-caption, and one of its five entries is Unread
-          wearing exactly this glyph. Reusing it means the control does not
-          have to teach anything: it is the thing you already tap to see
-          unread chats, here, as a verb.
+          bottom is icon-over-caption, and the glyph is the desktop rail's
+          Unread mark. (The phone's own Unread tab is gone — its chats are
+          pinned to the top of Activity — but the glyph still means unread.)
           Narrow by construction — a 10px caption under an 18px icon is the
           bottom bar's own proportion, and it leaves the title its row. */}
       <NavGlyph name="unread" size={18} weight={2} className="mobile-chat-unread-glyph" />

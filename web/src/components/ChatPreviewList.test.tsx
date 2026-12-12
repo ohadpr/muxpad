@@ -533,3 +533,47 @@ describe('tapping the third row twice, 80ms apart', () => {
     expect(nameAt(0)).toBe('erdos');
   });
 });
+
+describe('pinned rows — the phone’s unread, atop Activity', () => {
+  let host: HTMLDivElement;
+  let root: Root;
+  beforeEach(() => {
+    resetPreviewCache();
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    host.remove();
+  });
+  const names = (sel: string) =>
+    [...host.querySelectorAll(`${sel} .mcl-row-name`)].map((e) => e.textContent);
+
+  it('draws them first, in their own counted block, and each chat once', () => {
+    act(() => {
+      root.render(
+        <PreviewList
+          rows={[row('a', 3), row('u1', 2), row('b', 1)]}
+          pinned={[row('u1', 2), row('u2', 0)]}
+          active={true}
+          empty={<p>none</p>}
+        />,
+      );
+    });
+    expect(names('.mcl-pinned')).toEqual(['u1', 'u2']);
+    expect(names('.mcl-scroll')).toEqual(['u1', 'u2', 'a', 'b']);
+    const heads = [...host.querySelectorAll('.mcl-group-head')].map((h) => h.textContent);
+    expect(heads).toEqual(['Unread 2', 'Recent']);
+  });
+
+  it('nothing unread: no block and no headings, the list as it was', () => {
+    act(() => {
+      root.render(
+        <PreviewList rows={[row('a', 1)]} pinned={[]} active={true} empty={<p>none</p>} />,
+      );
+    });
+    expect(host.querySelector('.mcl-pinned')).toBeNull();
+    expect(host.querySelector('.mcl-group-head')).toBeNull();
+  });
+});

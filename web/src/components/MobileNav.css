@@ -240,6 +240,54 @@
   --swipe-surface: var(--rail-surface);
 }
 
+/* ─── ACTIVITY'S PINNED UNREAD BLOCK ─────────────────────────────────────
+   Unread stopped being a tab and became the top of Activity, so it has to be
+   findable at a glance: a tinted block under a counted heading, then a plain
+   "Recent" heading where the rest begins. The tint is mixed from the ink, so
+   it follows every theme without a new colour. */
+.mcl-pinned {
+  /* The rows' swipe face is opaque (SwipeRow paints --swipe-surface), so the
+     tint has to BE that surface inside the block, not a layer under it. */
+  --swipe-surface: color-mix(in srgb, var(--fg) 8%, var(--rail-surface));
+  background: var(--swipe-surface);
+  border-radius: 12px;
+  margin: 2px 8px 8px;
+  padding-bottom: 2px;
+  overflow: hidden;
+}
+.mcl-pinned .mcl-row {
+  padding-inline: 6px;
+}
+.mcl-pinned .mcl-row + .mcl-row::before {
+  inset-inline-start: 46px;
+}
+.mcl-group-head {
+  margin: 0;
+  padding: 10px 14px 4px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--fg-dim);
+}
+.mcl-pinned > .mcl-group-head {
+  padding-inline: 6px;
+  color: var(--fg);
+}
+.mcl-group-count {
+  display: inline-block;
+  min-width: 17px;
+  margin-inline-start: 4px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--danger, #e01e5a);
+  color: var(--accent-fg);
+  font-size: 0.6875rem;
+  line-height: 17px;
+  text-align: center;
+  letter-spacing: 0;
+}
+
 /* ─── A row in Unread / Activity: name over its last message ──────────── */
 
 /* ─── A LIST, NOT A BLOCK ────────────────────────────────────────────────

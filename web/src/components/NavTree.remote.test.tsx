@@ -265,3 +265,35 @@ describe('another muxpad in the rail — a workspace heading, not a region', () 
     root.unmount();
   });
 });
+
+describe('another muxpad on the PHONE — the sheet', () => {
+  it('renders, with the phone’s own row and no swipe tray (every tray action is a write)', async () => {
+    PEERS = [{ id: 'team', label: 'Trayo', webUrl: null }];
+    const { RemoteInstances } = await import('./NavTree');
+    const root = await mount(<RemoteInstances variant="sheet" />);
+    expect(host.querySelector('.navtree-ws-name')?.textContent).toMatch(/Trayo/);
+    const rows = [...host.querySelectorAll('.navtree-tab-row')];
+    expect(rows.map((r) => r.querySelector('.navtree-name-text')?.textContent)).toContain(
+      'bo chat',
+    );
+    // The phone's row: its icon cell, not the rail's chip cell.
+    expect(rows[0]?.querySelector('.navtree-tab-icon')).not.toBeNull();
+    expect(rows[0]?.querySelector('.navtree-tab-chip')).toBeNull();
+    // Read-only: no swipe shell around it, and it opens the peer route.
+    expect(host.querySelector('.swiperow')).toBeNull();
+    expect(rows[0]?.querySelector('a.navtree-tab-link')?.getAttribute('href')).toMatch(
+      /^\/peer\/team\//,
+    );
+    root.unmount();
+  });
+
+  it('is in the phone’s list at all, and FIRST — above the local workspaces', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const src = readFileSync(join(__dirname, 'NavTree.tsx'), 'utf8');
+    const sheet = src.slice(src.indexOf('function SheetRail('));
+    const peers = sheet.indexOf('<RemoteInstances variant="sheet"');
+    expect(peers).toBeGreaterThan(-1);
+    expect(peers).toBeLessThan(sheet.indexOf('{workspaces.map((w) => ('));
+  });
+});

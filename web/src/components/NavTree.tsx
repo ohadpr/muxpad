@@ -1301,6 +1301,19 @@ function SheetRail({
             about what a workspace row is, what collapses, or where the done
             drawer lives. Collapsed-by-default keeps the scroller short: only
             the workspace you are in is open (isExpanded). */}
+        {/* ─── OTHER MUXPADS, FIRST ON A PHONE ───────────────────────────
+            The rail puts a peer LAST, after the local workspaces, and that is
+            right there: the rail is a fixed-height column you take in at a
+            glance. This is a scroller, and the bottom of it is past every
+            chat of the workspace you are in (expanded, often 25+ rows), past
+            every collapsed workspace, and past the Artifacts/Apps foot — the
+            furthest point on the surface. The top is one flick or one tap on
+            the status bar away. And it costs your own chats nothing on open:
+            the list's first showing centres the chat you are in (KeptScroll),
+            not row one. Same component as the rail — only the order differs.
+            It was missing here entirely: RemoteInstances was rendered by the
+            rail's tree and never by this one. */}
+        <RemoteInstances variant="sheet" onNavigate={onNavigate} />
         {workspaces.map((w) => (
           <WorkspaceNode
             key={w.id}
@@ -3090,8 +3103,8 @@ function TabRow({
       chat={{ ...tab, icon: tab.icon ?? fallbackTabIcon(tab.id) }}
       shape="tile"
       className="navtree-tab-icon"
-      title="Change icon"
-      onClick={openPicker}
+      title={remote ? remote.title : 'Change icon'}
+      onClick={remote ? undefined : openPicker}
       onDoubleClick={swallowDoubleClick}
     />
   );
@@ -3227,7 +3240,26 @@ function TabRow({
           permanent controls at all by design. */}
       {tab.pinned && <span className="navtree-pin-edge" aria-hidden="true" />}
       {sheetLeadCell}
-      {isEditing ? (
+      {remote ? (
+        // A PEER'S ROW: the same line, pointing at the read-only peer route.
+        // No long-press — its menu is all writes (rename, unread, move,
+        // archive), none of which a remote chat takes.
+        <Link
+          to="/peer/$peerId/$tabId"
+          params={{ peerId: remote.peerId, tabId: tab.id }}
+          className="navtree-tab-link"
+          draggable={false}
+          title={remote.title}
+          onClick={(e) => {
+            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+            onNavigate?.();
+          }}
+        >
+          <span className="navtree-name-text" dir="auto">
+            {tab.name}
+          </span>
+        </Link>
+      ) : isEditing ? (
         renameInput
       ) : (
         <Link
@@ -3286,7 +3318,10 @@ function TabRow({
     </div>
   );
 
-  if (sheet && !remote) {
+  // A peer's row on the phone is the phone's row, minus the swipe shell: pin,
+  // mark-unread and archive are all writes a read-only remote cannot take.
+  if (sheet && remote) return sheetRow;
+  if (sheet) {
     return (
       <>
         {/* The swipe shell wraps every row: pin, mark-unread and archive live

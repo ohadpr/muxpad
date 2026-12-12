@@ -1,10 +1,11 @@
-import { Outlet, useRouterState } from '@tanstack/react-router';
+import { Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 import { useAppTheme } from '../lib/app-theme';
 import { currentWorkspaceSlug } from '../lib/chat-sections';
 import { isEmbedded, shellChrome } from '../lib/embed';
 import { MOBILE_BREAKPOINT } from '../lib/mobile-layout';
-import { isChatListPath, rendersAppBody, usesChatList } from '../lib/mobile-nav';
+import { CHAT_LIST_PATH, isChatListPath, rendersAppBody, usesChatList } from '../lib/mobile-nav';
+import { writeSection } from '../lib/mobile-section';
 import { keepsShell } from '../lib/shell-routes';
 import { SIDENAV_MIN_WIDTH, updateSettings, useSettings } from '../settings';
 import { useTabs } from '../tabs';
@@ -142,6 +143,18 @@ export function AppLayout() {
   // route bounces to `/`).
   const chatList = usesChatList({ isMobile, embedded });
   const onChatList = chatList && isChatListPath(pathname);
+  // ── /unread AND /activity ON A PHONE ARE THE LIST'S ACTIVITY TAB ─────
+  // Both are desktop destination pages (cmd-click targets of the rail). On a
+  // phone Unread is no longer a destination at all — it is pinned to the top
+  // of the list's Activity tab — so a link to either lands THERE, replacing
+  // the history entry, rather than on a desktop page with no unread pinned.
+  const navigate = useNavigate();
+  const phoneActivityLink = chatList && /^\/(unread|activity)\/?$/.test(pathname);
+  useEffect(() => {
+    if (!phoneActivityLink) return;
+    writeSection('activity');
+    void navigate({ to: CHAT_LIST_PATH, replace: true });
+  }, [phoneActivityLink, navigate]);
   // ONE row of chrome on the phone's list: its own bar (title, search,
   // settings) is the top bar there, so this one does not render at all.
   const showTopBar = chrome.topBar && !onChatList;

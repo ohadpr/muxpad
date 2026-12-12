@@ -108,8 +108,15 @@ export function PreviewList({
   explainAbsent = false,
   activeTabId = null,
   swipe = false,
+  pinned = [],
 }: {
   rows: SearchableTab[];
+  /**
+   * Rows held ABOVE `rows`, under their own heading — the phone's Activity
+   * pins its unread chats here (Unread is no longer a tab of its own). A row
+   * in both is shown once, up here. Empty: no heading, the list as it was.
+   */
+  pinned?: readonly SearchableTab[];
   active: boolean;
   empty: ReactNode;
   /**
@@ -136,9 +143,22 @@ export function PreviewList({
   const [, landed] = useState(0);
   /** The order this showing started with — see freezeOrder. */
   const held = useRef<readonly string[]>([]);
-  if (!active) held.current = [];
-  const shown = freezeOrder(held.current, rows);
-  held.current = shown.map((r) => r.tabId);
+  const heldPinned = useRef<readonly string[]>([]);
+  if (!active) {
+    held.current = [];
+    heldPinned.current = [];
+  }
+  // Each group holds its OWN order: a row read (swiped) while the list is up
+  // leaves the pinned group rather than freezing in place inside it.
+  const top = freezeOrder(heldPinned.current, pinned);
+  heldPinned.current = top.map((r) => r.tabId);
+  const topIds = new Set(heldPinned.current);
+  const rest = freezeOrder(
+    held.current,
+    rows.filter((r) => !topIds.has(r.tabId)),
+  );
+  held.current = rest.map((r) => r.tabId);
+  const shown = [...top, ...rest];
   /** Rows this render may paint. Reset on every activation — each switch pays
    *  for a screenful, not for the whole list. */
   const [budget, setBudget] = useState(FIRST_PAINT_ROWS);
@@ -147,7 +167,7 @@ export function PreviewList({
       setBudget(FIRST_PAINT_ROWS);
       return;
     }
-    if (rows.length <= FIRST_PAINT_ROWS) return;
+    if (rows.length + pinned.length <= FIRST_PAINT_ROWS) return;
     // After the paint the reader is waiting for, not during it.
     const idle = (window.requestIdleCallback ?? ((fn: () => void) => window.setTimeout(fn, 32)))(
       () => setBudget(Number.POSITIVE_INFINITY),
@@ -155,8 +175,8 @@ export function PreviewList({
     return () => {
       (window.cancelIdleCallback ?? window.clearTimeout)(idle as number);
     };
-  }, [active, rows.length]);
-  const key = rows.map((r) => `${r.tabId}:${r.lastActivityAt ?? ''}`).join(',');
+  }, [active, rows.length, pinned.length]);
+  const key = shown.map((r) => `${r.tabId}:${r.lastActivityAt ?? ''}`).join(',');
   // ─── ASK FOR WHAT MOVED, NOT FOR EVERYTHING, AND NOT ON EVERY EDGE ───────
   //
   // This re-fetched EVERY row's preview whenever ANY row's activity changed,
@@ -171,7 +191,7 @@ export function PreviewList({
   // with its headline; this only decides when the second line arrives.
   // biome-ignore lint/correctness/useExhaustiveDependencies: keyed on `key` — the ids and their activity — not on the array's identity, which changes every corpus publish.
   useEffect(() => {
-    if (!active || rows.length === 0) return;
+    if (!active || shown.length === 0) return;
     const stale = shown.filter((r) => FETCHED_AT.get(r.tabId) !== (r.lastActivityAt ?? 0));
     if (stale.length === 0) return;
     let cancelled = false;
@@ -192,22 +212,33 @@ export function PreviewList({
       clearTimeout(timer);
     };
   }, [key, active]);
+  const row = (t: SearchableTab) => (
+    <ChatRow
+      key={t.tabId}
+      tab={t}
+      preview={PREVIEWS.get(t.tabId) ?? null}
+      explainAbsent={explainAbsent}
+      active={t.tabId === activeTabId}
+      swipe={swipe}
+    />
+  );
+  if (shown.length === 0) return <div className="mcl-scroll">{empty}</div>;
+  if (top.length === 0) return <div className="mcl-scroll">{shown.slice(0, budget).map(row)}</div>;
+  // ─── PINNED: ITS OWN BLOCK, NOT A HIGHLIGHT IN THE RUN ─────────────────
+  // A tinted group under a heading with its count, then a second heading for
+  // everything else. Bold names alone would not do it: with agents running,
+  // Activity is forty rows, and "somewhere in there, in bold" is exactly the
+  // search the Unread tab existed to save.
   return (
     <div className="mcl-scroll">
-      {shown.length === 0
-        ? empty
-        : shown
-            .slice(0, budget)
-            .map((t) => (
-              <ChatRow
-                key={t.tabId}
-                tab={t}
-                preview={PREVIEWS.get(t.tabId) ?? null}
-                explainAbsent={explainAbsent}
-                active={t.tabId === activeTabId}
-                swipe={swipe}
-              />
-            ))}
+      <section className="mcl-pinned" aria-label={`Unread, ${top.length}`}>
+        <h2 className="mcl-group-head">
+          Unread <span className="mcl-group-count">{top.length}</span>
+        </h2>
+        {top.slice(0, budget).map(row)}
+      </section>
+      {rest.length > 0 && <h2 className="mcl-group-head">Recent</h2>}
+      {rest.slice(0, Math.max(0, budget - top.length)).map(row)}
     </div>
   );
 }

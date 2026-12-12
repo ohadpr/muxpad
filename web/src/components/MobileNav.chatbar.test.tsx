@@ -24,9 +24,10 @@ vi.mock('@tanstack/react-router', () => ({
     select({ location: { pathname } }),
 }));
 vi.mock('../lib/use-unread', () => ({ useUnreadCorpus: () => [] }));
+let unreadCount = 0;
 vi.mock('../lib/chat-sections', async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
-  unreadChats: () => [],
+  unreadChats: () => Array.from({ length: unreadCount }, (_, i) => ({ tabId: `u${i}` })),
 }));
 
 const { MobileChatSectionBar } = await import('./MobileNav');
@@ -49,6 +50,7 @@ describe('the chat view’s section ribbon', () => {
 
   beforeEach(() => {
     pathname = '/w/a/t/b';
+    unreadCount = 0;
     sessionStorage.clear();
     host = document.createElement('div');
     document.body.append(host);
@@ -63,9 +65,19 @@ describe('the chat view’s section ribbon', () => {
     const onLeave = vi.fn();
     writeSection('home');
     mount(onLeave);
-    act(() => tab('Unread')?.click());
-    expect(readSection()).toBe('unread');
+    act(() => tab('Activity')?.click());
+    expect(readSection()).toBe('activity');
     expect(onLeave).toHaveBeenCalledTimes(1);
+  });
+
+  it('has no Unread tab — its chats are pinned atop Activity, which wears the count', () => {
+    unreadCount = 3;
+    mount(vi.fn());
+    const labels = [...host.querySelectorAll('.mcl-tab-label')].map((e) => e.textContent);
+    expect(labels).toEqual(['Home', 'Activity', 'Cards', 'Search']);
+    const badge = host.querySelector('.mcl-tab-badge');
+    expect(badge?.textContent).toBe('3');
+    expect(badge?.closest('.mcl-tab')?.textContent).toContain('Activity');
   });
 
   it('marks the section you came from while you are in the chat', () => {
@@ -125,10 +137,10 @@ describe('the bar when a keyboard is up', () => {
     act(() => {
       root.render(<MobileChatSectionBar onLeave={onLeave} />);
     });
-    const unread = [...host.querySelectorAll('button')].find((b) =>
-      b.textContent?.includes('Unread'),
+    const activity = [...host.querySelectorAll('button')].find((b) =>
+      b.textContent?.includes('Activity'),
     );
-    act(() => unread?.click());
+    act(() => activity?.click());
     expect(onLeave).toHaveBeenCalledTimes(1);
   });
 });

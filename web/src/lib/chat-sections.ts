@@ -1,22 +1,26 @@
 import { type SearchableTab, recentTabs } from './nav-search';
 
 /**
- * THE PHONE LIST'S FOUR SECTIONS, switched from a bottom tab bar the way
- * Slack's mobile app switches Home · DMs · Activity (references on the
- * published mobile-nav page):
+ * THE PHONE LIST'S SECTIONS, switched from a bottom tab bar the way Slack's
+ * mobile app switches Home · DMs · Activity (references on the published
+ * mobile-nav page):
  *
  *   home      every workspace and its chats — the list as it always was.
- *   unread    only the chats with something you have not read.
- *   activity  the chats you have been in lately, each with its last message.
+ *   activity  the unread chats PINNED at the top, then the chats you have
+ *             been in lately, each with its last message.
  *   search    the ⌘K search, inline.
+ *
+ * Unread WAS its own tab. "Merge activity and unread, pin them to top": it is
+ * now the head of Activity, and its count badge rides on Activity's icon. The
+ * desktop rail keeps its own Unread view (RailView, below).
  *
  * Which chats each section holds is decided HERE, purely, from the same corpus
  * ⌘K searches (lib/all-tabs, every visible workspace) — so a chat cannot be in
  * Unread on one surface and missing from it on another.
  */
-export type ChatSection = 'home' | 'unread' | 'activity' | 'search';
+export type ChatSection = 'home' | 'activity' | 'search';
 
-export const CHAT_SECTIONS: readonly ChatSection[] = ['home', 'unread', 'activity', 'search'];
+export const CHAT_SECTIONS: readonly ChatSection[] = ['home', 'activity', 'search'];
 
 /** Activity is a screenful of recent chats, not an archive. */
 export const ACTIVITY_LIMIT = 40;
@@ -63,11 +67,11 @@ export function activityChats(
   return recentTabs(tabs, { limit }).map((m) => m.tab);
 }
 
-/** Every section a chat appears in. Home holds them all; Search finds them. */
+/** Every section a chat appears in. Home holds them all; Search finds them.
+ *  Activity holds the recent ones AND every unread one (pinned at its top). */
 export function sectionsOf(t: SearchableTab, tabs: readonly SearchableTab[]): ChatSection[] {
   const out: ChatSection[] = ['home'];
-  if (isUnreadChat(t)) out.push('unread');
-  if (activityChats(tabs).some((x) => x.tabId === t.tabId)) out.push('activity');
+  if (isUnreadChat(t) || activityChats(tabs).some((x) => x.tabId === t.tabId)) out.push('activity');
   out.push('search');
   return out;
 }

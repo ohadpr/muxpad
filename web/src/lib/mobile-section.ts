@@ -21,7 +21,10 @@ const SECTION_KEY = 'muxpad.mobileSection.v1';
 /** The tab you were on survives a reload of the PWA, not just a trip into a chat. */
 export function readSection(): ChatSection {
   try {
-    const v = sessionStorage.getItem(SECTION_KEY);
+    const raw = sessionStorage.getItem(SECTION_KEY);
+    // Unread was a tab of its own and is now the top of Activity — a PWA
+    // reloaded onto the old tab lands where those chats went.
+    const v = raw === 'unread' ? 'activity' : raw;
     return (CHAT_SECTIONS as readonly string[]).includes(v ?? '') ? (v as ChatSection) : 'home';
   } catch {
     return 'home';

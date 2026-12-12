@@ -103,10 +103,12 @@ describe('the list renders beside the kept-alive workspace hosts', () => {
     const nav = read('../components/MobileNav.tsx');
     // The bar sits after the body, i.e. at the bottom — Slack's placement.
     expect(nav.indexOf('<SectionBar')).toBeGreaterThan(nav.indexOf('className="mcl-body"'));
-    // Unread, Activity and Search mount on first visit and are then only
-    // hidden, with their scroll recorded (KeptScroll) — never unmounted.
-    for (const s of ['unread', 'activity', 'search'])
-      expect(nav).toContain(`visited.has('${s}') && (`);
+    // Activity and Search mount on first visit and are then only hidden, with
+    // their scroll recorded (KeptScroll) — never unmounted. (Unread is not a
+    // section any more: it is pinned atop Activity.)
+    expect(nav).not.toContain("visited.has('unread')");
+    expect(nav).toContain('pinned={unread}');
+    for (const s of ['activity', 'search']) expect(nav).toContain(`visited.has('${s}') && (`);
     expect(nav).toMatch(/<KeptScroll visible=\{shown\('home'\)\}/);
   });
 
