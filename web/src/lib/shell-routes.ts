@@ -31,6 +31,17 @@ export function keepsShell(pathname: string): boolean {
   // the right, with the rail exactly as it was. It used to fall through to the
   // bare-Outlet branch — the rail vanished and the page took the whole window.
   if (/^\/peer\/[^/]+\/[^/]+\/?$/.test(pathname)) return true;
+  return isListDestination(pathname);
+}
+
+/**
+ * Is this one of the workspace-less LISTS (Cards, Artifacts, Apps, Unread,
+ * Activity) — every shell route except a peer chat, which is a conversation?
+ *
+ * On the phone a list sits on the RAIL's ground and a conversation on the
+ * page's (AppLayout's `.mobile-rail-ground`), so this is the line between them.
+ */
+export function isListDestination(pathname: string): boolean {
   // Exact, or the path with a trailing slash. NOT a prefix test: `/apps`
   // must not claim `/hosted/a/…`, and a future `/apps/settings` should have
   // to opt in here rather than inherit silently.

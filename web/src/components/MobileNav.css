@@ -10,6 +10,12 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
+}
+/* The phone's list-destination pages (Cards, Artifacts, Apps) are the same
+   island: AppLayout puts .mobile-rail-ground on their slot, on the phone only.
+   ONE rule for both, so there is still no third copy of the rebinds. */
+.mobile-chat-list,
+.mobile-rail-ground {
   /* ─── THE PHONE'S LIST IS THE RAIL ─────────────────────────────────────
      Same NavTree, different container — so the same SURFACE and the same INK.
      It was painted --bg-chrome under the pane's ink, which on a theme whose
@@ -39,6 +45,56 @@
 }
 .mobile-chat-list[hidden] {
   display: none;
+}
+/* The page paints --bg on its own scroller; on the island the island's
+   ground shows through instead. */
+.mobile-rail-ground > .hosted {
+  background: transparent;
+}
+/* ─── …AND THE THINGS ON THAT GROUND KEEP THE PAGE'S COLOURS ─────────────
+   The ground, the headings and the notes are the list's, so they wear the
+   rail. The OBJECTS standing on it — a card, an artifact or app row, a
+   button, the undo toast — do not: a card's body is somebody's HTML written
+   against the page palette, and these controls pair --accent-fg, --danger and
+   --bg with the PAGE's accent and surfaces. Recoloured to the rail they fail:
+   --accent-fg on --rail-accent 1.15:1 in wokintosh, --danger on --rail-surface
+   1.06:1, and the rail has no danger or accent-fg of its own. So they leave
+   the island with the set the rail's own overlays use (.navtree-menu in
+   NavTree.css) — kept equal to it by themes.test.ts. */
+.mobile-rail-ground .cards-tile,
+.mobile-rail-ground .cards-undo,
+.mobile-rail-ground .hosted-row,
+.mobile-rail-ground .hosted-btn,
+.mobile-rail-ground .hosted-base-bad {
+  --bg-elev: var(--pane-elev);
+  --bg-hover: var(--pane-hover);
+  --fg: var(--pane-ink);
+  --fg-dim: var(--pane-ink-dim);
+  --fg-faint: var(--pane-ink-faint);
+  --border: var(--pane-border);
+  --border-strong: var(--pane-border);
+  --accent: var(--pane-accent);
+  --status-ready: var(--pane-status-ready);
+  --status-working: var(--pane-status-working);
+  --status-blocked: var(--pane-status-blocked);
+  --status-dead: var(--pane-status-dead);
+}
+/* Rebinding --fg does not re-ink text that only INHERITS `color` — that was
+   resolved to the rail's ink on the island (measured: white on white). Only
+   the two containers inherit it; the buttons, the toast and the danger chip
+   declare their own `color`, and setting it here would outrank theirs
+   (it blacked out "Open" on the accent). */
+.mobile-rail-ground .cards-tile,
+.mobile-rail-ground .hosted-row {
+  color: var(--fg);
+}
+/* The one piece of danger TEXT on the ground itself — "the public base is not
+   answering" — sits on a page-coloured chip, the pairing every theme already
+   guarantees (--danger on --bg-elev). */
+.mobile-rail-ground .hosted-base-bad {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--bg-elev);
 }
 
 /* ─── The chat's header, in the top bar ─────────────────────────────── */

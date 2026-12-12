@@ -7,7 +7,7 @@ import { MOBILE_BREAKPOINT } from '../lib/mobile-layout';
 import { CHAT_LIST_PATH, isChatListPath, rendersAppBody, usesChatList } from '../lib/mobile-nav';
 import { writeSection } from '../lib/mobile-section';
 import { openPeerChatTitle, subscribeOpenPeerChatTitle } from '../lib/peers';
-import { keepsShell } from '../lib/shell-routes';
+import { isListDestination, keepsShell } from '../lib/shell-routes';
 import { SIDENAV_MIN_WIDTH, updateSettings, useSettings } from '../settings';
 import { useTabs } from '../tabs';
 import { useMediaQuery } from '../use-media-query';
@@ -298,7 +298,23 @@ export function AppLayout() {
                 did) threw all of that away every time, which is a large part
                 of why these two pages felt like leaving the app. */}
             {shellRoute && (
-              <div className="workspace-host-slot">
+              // ─── ON THE PHONE A LIST IS ON THE RAIL'S GROUND ─────────────
+              // "Show chats with chat colours and show cards with sidebar
+              // colours." The phone's list (.mobile-chat-list) wears the
+              // rail; Cards, Artifacts and Apps are lists too, reached from
+              // the same bottom bar, so they wear the same island — the class
+              // shares that rule in MobileNav.css. Keyed on `chatList`, the
+              // same switch that renders the phone's list at all (phone, not
+              // an embed), so desktop — where these pages sit in the main
+              // pane beside the real rail — keeps the page's colours. A peer
+              // chat is a shell route too, and a conversation: page ground.
+              <div
+                className={
+                  chatList && isListDestination(pathname)
+                    ? 'workspace-host-slot mobile-rail-ground'
+                    : 'workspace-host-slot'
+                }
+              >
                 <Outlet />
               </div>
             )}

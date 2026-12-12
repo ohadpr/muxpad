@@ -886,6 +886,32 @@ describe('every theme’s tree reads, rail and phone', () => {
       'var(--rail-surface)',
     );
     expect(decl(MOBILE, '.mobile-chat-list', 'background')).toBe('var(--rail-surface)');
+    // The phone's list DESTINATIONS (Cards, Artifacts, Apps) are lists too:
+    // "show cards with sidebar colours". Same island, same ground — and the
+    // page's own scroller must not paint --bg back over it.
+    expect(rebinds(MOBILE, '.mobile-rail-ground')).toEqual(sidenav);
+    expect(decl(MOBILE, '.mobile-rail-ground', 'background')).toBe('var(--rail-surface)');
+    expect(decl(MOBILE, '.mobile-rail-ground > .hosted', 'background')).toBe('transparent');
+    // …but the OBJECTS on that ground keep the page's colours, with the same
+    // "leave the island" set the rail's own overlays use (.navtree-menu). A
+    // card is somebody's HTML written against the page palette, and the
+    // buttons in a row pair --accent-fg/--danger/--bg with the PAGE's accent
+    // and surfaces: rail-recoloured, --accent-fg on --rail-accent measured
+    // 1.15:1 (wokintosh) and --danger on --rail-surface 1.06:1. The rail has
+    // no danger or accent-fg of its own to rebind them to.
+    const menu = rebinds(NAV, '.navtree-menu');
+    const paneSet = Object.fromEntries(
+      Object.entries(menu).filter(([k]) => !k.startsWith('--nt-')),
+    );
+    expect(Object.keys(paneSet).length).toBeGreaterThanOrEqual(12);
+    for (const obj of [
+      '.cards-tile',
+      '.cards-undo',
+      '.hosted-row',
+      '.hosted-btn',
+      '.hosted-base-bad',
+    ])
+      expect(rebinds(MOBILE, `.mobile-rail-ground ${obj}`), obj).toEqual(paneSet);
     // The tab bar is the rail's RAISED surface — same family, lifted off the
     // list it sits over ("it blends with the list too much").
     expect(decl(MOBILE, '.mcl-tabs', 'background')).toBe('var(--bg-elev)');
@@ -1282,7 +1308,7 @@ describe('no text, placeholder, or focus ring leans on --fg-faint', () => {
     // Rail island scrollbars matching the rail palette (replaces pane's inherited scrollbar-color).
     'components/NavTree.css :: .navtree[data-variant="sidebar"] :: scrollbar-color',
     'components/NavTree.css :: .sidenav :: scrollbar-color',
-    'components/MobileNav.css :: .mobile-chat-list :: scrollbar-color',
+    'components/MobileNav.css :: .mobile-chat-list, .mobile-rail-ground :: scrollbar-color',
     'components/MobileNav.css :: .ws-tabbar:has(.mobile-chat-head) :: scrollbar-color',
     // Legacy mosaic/desktop-tab rules in pages/tab.css (left for owner cleanup).
     'pages/tab.css :: .workspace-body .mosaic-window:not([data-focused="true"]) .mosaic-window-toolbar :: color',
@@ -1324,7 +1350,9 @@ describe('no text, placeholder, or focus ring leans on --fg-faint', () => {
     expect(nav).toMatch(
       /\.navtree\[data-variant="sidebar"\]\s*\{[^}]*scrollbar-color:\s*var\(--rail-ink-faint\)/,
     );
-    expect(mob).toMatch(/\.mobile-chat-list\s*\{[^}]*scrollbar-color:\s*var\(--rail-ink-faint\)/);
+    expect(mob).toMatch(
+      /\.mobile-chat-list,\s*\.mobile-rail-ground\s*\{[^}]*scrollbar-color:\s*var\(--rail-ink-faint\)/,
+    );
   });
 });
 
