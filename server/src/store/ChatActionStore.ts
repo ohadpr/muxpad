@@ -71,6 +71,50 @@ export class ChatActionStore {
   }
 
   /**
+   * ── A SECOND PUBLISH OF THE SAME THING IS THE SAME CARD ───────────────
+   *
+   * `resolveByRef` only touches a PENDING row, because its job is settling an
+   * approval. A publish card is born `sent`, so it could never be updated and
+   * every republish appended another one. Measured: one turn that published,
+   * screenshotted the result, fixed it and republished left FIVE identical
+   * "Published maui-week · SENT · Open" cards in the chat, four of which were
+   * already wrong by the time the turn ended.
+   *
+   * A published slug is ONE artifact. The url does not change, the latest
+   * contents are what it serves, and what a reader wants is the current file
+   * count and when it last changed — not a stack of superseded rows. So a
+   * repeat refreshes the row in place, moves it to now, and collapses any
+   * pre-existing duplicates for the same (pane_id, ref).
+   *
+   * Scoped to the PANE as well as the ref: two chats that publish the same
+   * slug each keep their own card, because each is a record of what THAT
+   * conversation did.
+   */
+  refreshByRef(
+    paneId: string,
+    ref: string,
+    patch: { title?: string; url?: string | null; detail?: string | null },
+  ): ChatAction | null {
+    return this.db.transaction(() => {
+      const row = this.db
+        .prepare(
+          'SELECT * FROM chat_actions WHERE pane_id = ? AND ref = ? ORDER BY at DESC LIMIT 1',
+        )
+        .get(paneId, ref) as Row | undefined;
+      if (!row) return null;
+      this.db
+        .prepare(
+          'UPDATE chat_actions SET at = ?, title = COALESCE(?, title), url = COALESCE(?, url), detail = COALESCE(?, detail) WHERE id = ?',
+        )
+        .run(Date.now(), patch.title ?? null, patch.url ?? null, patch.detail ?? null, row.id);
+      this.db
+        .prepare('DELETE FROM chat_actions WHERE pane_id = ? AND ref = ? AND id != ?')
+        .run(paneId, ref, row.id);
+      return this.getById(row.id);
+    })();
+  }
+
+  /**
    * Resolve an act by the outside system's id.
    *
    * Returns the updated row, or null when nothing matched — which is a normal
@@ -83,49 +127,15 @@ export class ChatActionStore {
    * `sent` back to `pending` — the state here is the history of the act, not a
    * mirror of whatever the last poll happened to see.
    */
-  /**
-   * ── A SECOND PUBLISH OF THE SAME THING IS THE SAME CARD ───────────────
-   *
-   * `resolveByRef` only touches a PENDING row, because its job is settling an
-   * approval. A publish card is born `sent`, so it could never be updated and
-   * every republish appended another one. Measured: one turn that published,
-   * screenshotted the result, fixed it and republished left FIVE identical
-   * "Published maui-week · SENT · Open" cards in the chat, four of which were
-   * already wrong by the time the turn ended.
-   *
-   * A published slug is ONE artifact. The url does not change, the latest
-   * contents are what it serves, and what a reader wants is the current file
-   * count and when it last changed — not a stack of supersed`ed rows. So a
-   * repeat refreshes the row in place and moves it to now.
-   *
-   * Scoped to the PANE as well as the ref: two chats that publish the same
-   * slug each keep their own card, because each is a record of what THAT
-   * conversation did.
-   */
-  refreshByRef(
-    paneId: string,
-    ref: string,
-    patch: { title?: string; url?: string | null; detail?: string | null },
-  ): ChatAction | null {
-    const row = this.db
-      .prepare('SELECT * FROM chat_actions WHERE pane_id = ? AND ref = ? ORDER BY at DESC LIMIT 1')
-      .get(paneId, ref) as Row | undefined;
-    if (!row) return null;
-    this.db
-      .prepare(
-        'UPDATE chat_actions SET at = ?, title = COALESCE(?, title), url = COALESCE(?, url), detail = COALESCE(?, detail) WHERE id = ?',
-      )
-      .run(Date.now(), patch.title ?? null, patch.url ?? null, patch.detail ?? null, row.id);
-    return this.getById(row.id);
-  }
-
   resolveByRef(
     ref: string,
     patch: { state: ChatActionState; url?: string | null; detail?: string | null },
   ): ChatAction | null {
-    const row = this.db.prepare('SELECT * FROM chat_actions WHERE ref = ?').get(ref) as
-      | Row
-      | undefined;
+    const row = this.db
+      .prepare(
+        "SELECT * FROM chat_actions WHERE ref = ? ORDER BY (state = 'pending') DESC, at DESC LIMIT 1",
+      )
+      .get(ref) as Row | undefined;
     if (!row) return null;
     if (row.state !== 'pending') return this.decorate(row);
     this.db

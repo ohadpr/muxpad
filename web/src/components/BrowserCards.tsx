@@ -241,17 +241,20 @@ export function useBrowsers({
   }, [refresh, pollMs, useShared]);
 
   const post = useCallback(
-    async (path: string, body: unknown) => {
+    async (path: string, body: unknown): Promise<boolean> => {
+      let ok = false;
       try {
-        await doFetch(path, {
+        const res = await doFetch(path, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify(body),
         });
+        ok = res.ok;
       } catch {
         // Same reasoning as refresh: the next poll re-reads the truth.
       }
       void refresh();
+      return ok;
     },
     [doFetch, refresh],
   );
@@ -266,10 +269,11 @@ export function useBrowsers({
       // the page: a viewer accepting clicks while the agent still holds it is
       // the exact race the wheel exists to prevent.
       if (intent === 'drive') {
-        await post(`/api/browsers/${data.profile}/wheel/take`, {
+        const ok = await post(`/api/browsers/${data.profile}/wheel/take`, {
           by,
           ...(data.needsYou ? { reason: data.needsYou.reason } : {}),
         });
+        if (!ok) return;
       }
       if (mode === 'tab') {
         const url = `${
@@ -307,9 +311,9 @@ export function useBrowsers({
    * it was open over this browser: the person has said they are finished.
    */
   const answer = useCallback(
-    async (profile: string, outcome: 'done' | 'skip') => {
+    async (profile: string, outcome: 'done' | 'skip'): Promise<boolean> => {
       if (openProfile === profile) setOpenProfile(null);
-      await post(`/api/browsers/${profile}/handback`, { by, outcome });
+      return post(`/api/browsers/${profile}/handback`, { by, outcome });
     },
     [by, post, openProfile],
   );

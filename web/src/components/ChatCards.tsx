@@ -474,7 +474,7 @@ export function CardBody({
  * unhandled one in a click handler. The writers are an enrichment; losing them
  * costs a sentence in the chat, not the removal.
  */
-async function removeCard(tabId: string, name: string): Promise<CardWriter[]> {
+async function removeCard(tabId: string, name: string): Promise<CardWriter[] | null> {
   try {
     const res = await req<{ writers?: CardWriter[] }>(
       `/api/tabs/${encodeURIComponent(tabId)}/cards/${encodeURIComponent(name)}`,
@@ -482,7 +482,7 @@ async function removeCard(tabId: string, name: string): Promise<CardWriter[]> {
     );
     return res?.writers ?? [];
   } catch {
-    return [];
+    return null;
   }
 }
 
@@ -518,6 +518,7 @@ export const ChatCards = memo(function ChatCards({
   // so this fills in from the frame's first measurement, and until it does an
   // html card behaves exactly as it always did: whole, and not a control.
   const [foldable, setFoldable] = useState<Record<string, boolean>>({});
+  const removingRef = useRef(new Set<string>());
   const opened = useCardOpen();
 
   const load = useCallback(() => {
@@ -698,10 +699,15 @@ export const ChatCards = memo(function ChatCards({
                 aria-label={`Remove the ${card.name} card`}
                 onClick={(e) => {
                   e.stopPropagation();
-                  if (!tabId) return;
-                  void removeCard(tabId, card.name).then((writers) => {
-                    onRemoved?.(removalFollowUp(card.name, writers));
-                  });
+                  if (!tabId || removingRef.current.has(card.name)) return;
+                  removingRef.current.add(card.name);
+                  void removeCard(tabId, card.name)
+                    .then((writers) => {
+                      if (writers !== null) onRemoved?.(removalFollowUp(card.name, writers));
+                    })
+                    .finally(() => {
+                      removingRef.current.delete(card.name);
+                    });
                 }}
               >
                 ×

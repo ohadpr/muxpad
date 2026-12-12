@@ -33,7 +33,7 @@ export interface BrowserCardProps {
    * Answers the summons: "I'm done" or "Skip". Wakes the agent parked on it.
    * Absent, the card offers neither — a card drawn somewhere nobody can answer.
    */
-  onAnswer?: (outcome: 'done' | 'skip') => void;
+  onAnswer?: (outcome: 'done' | 'skip') => unknown;
   /** Injected in tests; defaults to the real viewport. */
   viewportWidth?: number;
   now?: number;
@@ -504,7 +504,11 @@ export function BrowserCard({ moment, onOpen, onAnswer, viewportWidth, now }: Br
               onClick={(e) => {
                 e.stopPropagation();
                 setAnswering(true);
-                onAnswer(outcome);
+                Promise.resolve(onAnswer(outcome))
+                  .then((ok) => {
+                    if (ok === false) setAnswering(false);
+                  })
+                  .catch(() => setAnswering(false));
               }}
             >
               {outcome === 'done' ? 'I’m done' : 'Skip'}

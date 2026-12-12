@@ -77,7 +77,12 @@ import { capabilitiesFor, loadPolicy } from './connectors/scope.js';
 import type { EventBus } from './events.js';
 import type { PaneOps } from './node-link/PaneRouter.js';
 import { withPaneKey } from './pane-key.js';
-import { clearProvisionError, setProvisionError } from './pane-provision-state.js';
+import {
+  bumpProvisionGen,
+  clearProvisionError,
+  provisionGen,
+  setProvisionError,
+} from './pane-provision-state.js';
 import { type PtydCache, decoratePane } from './ptyd-cache.js';
 import type { PtydClient } from './ptyd-client/PtydClient.js';
 import type { PaneRuntimeSpec } from './runtime/PaneRuntime.js';
@@ -293,9 +298,11 @@ export function provisionPane(
     }
   };
 
+  const gen = bumpProvisionGen(spec.id);
   const settled = (async () => {
     let why = '';
     for (let i = 0; i < total; i++) {
+      if (provisionGen(spec.id) !== gen) return;
       // A row that has gone means the pane was deleted while we were retrying.
       // Re-ensuring it would leave ptyd holding a pty with nothing behind it:
       // invisible to every UI and unreachable by anything except the straggler
@@ -307,6 +314,7 @@ export function provisionPane(
         return;
       }
       const result = await attempt(i === 0 ? resolveFirst : () => {});
+      if (provisionGen(spec.id) !== gen) return;
       if (result.ok) {
         // Announce a RECOVERY too: a chat showing the failure must drop it the
         // moment a later attempt lands, or the user is told to retry something
@@ -319,7 +327,7 @@ export function provisionPane(
       if (i < total - 1 && delay !== undefined) await sleep(delay);
     }
     // Out of attempts. Record it, then tell every open surface — see announce.
-    if (rowStillThere() !== true) return;
+    if (provisionGen(spec.id) !== gen || rowStillThere() !== true) return;
     setProvisionError(spec.id, { error: why, at: Date.now(), attempts: total });
     announce(deps, spec.id);
     console.error(`[provision] ${spec.id}: ${why} (after ${total} attempts)`);

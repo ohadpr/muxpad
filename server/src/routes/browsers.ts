@@ -28,6 +28,7 @@ import {
   outstandingSummons,
 } from '../browser/ResumeAfterHandback.js';
 import { findChrome } from '../browser/findChrome.js';
+import { AppStore } from '../store/AppStore.js';
 import { canActOnTab } from '../team/access.js';
 import { browserAccess } from '../team/browser-access.js';
 import { type Principal, isAdmin, principalOf, teamAuthConfig } from '../team/identity.js';
@@ -762,8 +763,9 @@ export function browsersRoutes(deps: {
     console.log(`[browser] ${profile} upgraded to the full browser — ${why}`);
     // Restart so the new binary is the one running. The host's own command is
     // rebuilt from the tier on start, which is the hook this whole feature
-    // hangs off.
-    await deps.registry.stop(browserAppSlug(profile)).catch(() => undefined);
+    // hangs off. AppRegistry.stop expects the app ULID, not its slug.
+    const appRow = new AppStore(deps.db).getBySlug(browserAppSlug(profile));
+    if (appRow) await deps.registry.stop(appRow.id).catch(() => undefined);
     return c.json({ upgraded: true, why });
   });
 
@@ -931,9 +933,13 @@ export function browsersRoutes(deps: {
     const parsed = TakeSchema.safeParse(await c.req.json().catch(() => ({})));
     if (!parsed.success) return c.json({ error: 'by is required' }, 400);
 
+    const prevLease = wheel.holder(profile);
     wheel.take(profile, takeRequest(parsed.data, 'human'));
     // Fence old permission checks and drain commands already forwarded before
-    // telling a person they can type. Failure leaves the protective lease held.
+    // telling a person they can type. A live 503 ("command still running")
+    // leaves the protective lease held; a network/unreachable failure means
+    // nothing is behind the port, so release the lease we just took to avoid a
+    // 10-minute deadlock blocking CDP relaunch.
     try {
       const stopped = await fetch(`${state.viewerUrl}/agent-quiesce`, {
         method: 'POST',
@@ -942,6 +948,9 @@ export function browsersRoutes(deps: {
       if (!stopped.ok)
         return c.json({ error: 'agent command still running; takeover not ready' }, 503);
     } catch {
+      if (prevLease?.holder !== 'human' || prevLease.by !== parsed.data.by) {
+        wheel.release(profile, parsed.data.by);
+      }
       return c.json({ error: 'browser unavailable; takeover not ready' }, 503);
     }
     // Arriving IS the acknowledgement, so the card stops SHOUTING here — but it

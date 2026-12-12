@@ -207,6 +207,16 @@ export function createAppRegistry(deps: AppRegistryDeps): AppRegistry {
         tab_id: created.tabId,
         workspace_id: workspaceId,
       });
+      // If stop() or remove() ran while ensurePane was in flight, kill the
+      // newly spawned pane so it doesn't linger holding the port as an orphan.
+      const after = apps.getById(app.id);
+      if (!after || !after.enabled || after.pane_id !== created.paneId) {
+        try {
+          await deps.ptyd.killPane(created.paneId);
+        } catch {
+          queuePaneKill(deps.db, created.paneId);
+        }
+      }
     } catch (err) {
       // The rows are committed and `pane_id` is set, so the serve supervisor's
       // sweep (and its reconnect hook) brings the pty up shortly — with the
@@ -249,6 +259,10 @@ export function createAppRegistry(deps: AppRegistryDeps): AppRegistry {
    * nothing left for the supervisor to resurrect.
    */
   const teardown = async (app: App): Promise<void> => {
+    // Always clear the materialize cooldown on stop/teardown, even if pane_id
+    // was already null — otherwise stop()+start() within 10s leaves enabled=1
+    // with pane_id=null (a row claiming 'running' with no pane behind it).
+    lastMaterializeAt.delete(app.id);
     if (!app.pane_id) return;
     const pane = panes.getById(app.pane_id);
     if (pane) {
@@ -265,7 +279,6 @@ export function createAppRegistry(deps: AppRegistryDeps): AppRegistry {
       if (siblings.length === 0) tabs.delete(pane.tab_id);
     }
     apps.setPane(app.id, null);
-    lastMaterializeAt.delete(app.id);
   };
 
   const start = async (appId: string): Promise<App | null> => {

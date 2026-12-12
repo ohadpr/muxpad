@@ -31,6 +31,19 @@ export function setProvisionError(paneId: string, failure: ProvisionFailure): vo
   failures.set(paneId, failure);
 }
 
+const generations = new Map<string, number>();
+
+/** Advance and return a pane's provisioning generation (invalidates older retry ladders). */
+export function bumpProvisionGen(paneId: string): number {
+  const next = (generations.get(paneId) ?? 0) + 1;
+  generations.set(paneId, next);
+  return next;
+}
+
+export function provisionGen(paneId: string): number {
+  return generations.get(paneId) ?? 0;
+}
+
 /**
  * Forget a recorded failure; true iff there was one.
  *
@@ -39,10 +52,12 @@ export function setProvisionError(paneId: string, failure: ProvisionFailure): vo
  * outlive the problem it describes.
  */
 export function clearProvisionError(paneId: string): boolean {
+  bumpProvisionGen(paneId);
   return failures.delete(paneId);
 }
 
 /** Test seam: this is module state shared by every caller in the process. */
 export function resetProvisionErrors(): void {
   failures.clear();
+  generations.clear();
 }

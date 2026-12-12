@@ -195,14 +195,52 @@ async function viewerAnswers(viewerUrl: string): Promise<boolean> {
  * Idempotent on the slug. Calling it twice for one profile returns the same row
  * and never produces a second process.
  */
+const inFlightEnsure = new WeakMap<Database.Database, Map<string, Promise<BrowserAppState>>>();
+const coldStartAt = new WeakMap<Database.Database, Map<string, number>>();
+const COLD_START_GRACE_MS = 15_000;
+
+function ensureMap(db: Database.Database): Map<string, Promise<BrowserAppState>> {
+  let m = inFlightEnsure.get(db);
+  if (!m) {
+    m = new Map();
+    inFlightEnsure.set(db, m);
+  }
+  return m;
+}
+
+function coldStarts(db: Database.Database): Map<string, number> {
+  let m = coldStartAt.get(db);
+  if (!m) {
+    m = new Map();
+    coldStartAt.set(db, m);
+  }
+  return m;
+}
+
 export async function ensureBrowserApp(
   profileName: string,
   deps: EnsureBrowserAppDeps,
 ): Promise<BrowserAppState> {
   const profile = normalizeProfileName(profileName);
   const slug = browserAppSlug(profile);
+  const inflight = ensureMap(deps.db);
+  const running = inflight.get(slug);
+  if (running) return running;
+  const p = ensureBrowserAppInner(profile, slug, deps).finally(() => {
+    if (inflight.get(slug) === p) inflight.delete(slug);
+  });
+  inflight.set(slug, p);
+  return p;
+}
+
+async function ensureBrowserAppInner(
+  profile: string,
+  slug: string,
+  deps: EnsureBrowserAppDeps,
+): Promise<BrowserAppState> {
   const apps = new AppStore(deps.db);
   const log = deps.log ?? ((line: string) => console.log(line));
+  const starts = coldStarts(deps.db);
   const existing = apps.getBySlug(slug);
 
   if (existing) {
@@ -240,12 +278,14 @@ export async function ensureBrowserApp(
         // does not restart is a repair that has not happened.
         await deps.registry.stop(existing.id);
         await deps.registry.start(existing.id);
+        starts.set(slug, Date.now());
         return { ...state, state: 'started' };
       }
     }
 
     if (deps.start !== false && !existing.enabled) {
       await deps.registry.start(existing.id);
+      starts.set(slug, Date.now());
       return { ...state, state: 'started' };
     }
 
@@ -266,14 +306,19 @@ export async function ensureBrowserApp(
      * clears the registry's belief, and start it again.
      */
     if (deps.start !== false && existing.enabled) {
-      const alive = await (deps.reachable ?? viewerAnswers)(state.viewerUrl);
-      if (!alive) {
-        log(
-          `[browser] '${slug}' claimed running, nothing answers at ${state.viewerUrl} — relaunching`,
-        );
-        await deps.registry.stop(existing.id);
-        await deps.registry.start(existing.id);
-        return { ...state, state: 'started' };
+      const recentlyBooted =
+        !deps.reachable && Date.now() - (starts.get(slug) ?? 0) < COLD_START_GRACE_MS;
+      if (!recentlyBooted) {
+        const alive = await (deps.reachable ?? viewerAnswers)(state.viewerUrl);
+        if (!alive) {
+          log(
+            `[browser] '${slug}' claimed running, nothing answers at ${state.viewerUrl} — relaunching`,
+          );
+          await deps.registry.stop(existing.id);
+          await deps.registry.start(existing.id);
+          starts.set(slug, Date.now());
+          return { ...state, state: 'started' };
+        }
       }
     }
     return state;
@@ -315,5 +360,6 @@ export async function ensureBrowserApp(
   };
   if (deps.start === false) return state;
   await deps.registry.start(created.id);
+  starts.set(slug, Date.now());
   return { ...state, state: 'started' };
 }
