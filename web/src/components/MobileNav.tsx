@@ -308,7 +308,6 @@ export function MobileChatSectionBar({ onLeave }: { onLeave: () => void }) {
     <SectionBar
       section={section}
       unread={unreadChats(corpus).length}
-      onChat={true}
       onPick={(next) => {
         writeSection(next);
         // BACK TO THE LIST, NOT A SECOND COPY OF IT. Pushing /chats from a
@@ -327,21 +326,16 @@ function SectionBar({
   section,
   unread,
   onPick,
-  onChat = false,
 }: {
   /** Null when a destination PAGE owns the current mark — see
    *  MobileChatSectionBar. */
   section: ChatSection | null;
   unread: number;
   onPick: (s: ChatSection) => void;
-  /** Rendered under a CHAT rather than under the list — see `.mcl-tabs.-onchat`.
-   *  The bar's ground is mixed from the rail on the list and from the page
-   *  here, because its labels inherit whichever ink surrounds it. */
-  onChat?: boolean;
 }) {
   return (
     <nav
-      className={`mcl-tabs${onChat ? ' -onchat' : ''}`}
+      className="mcl-tabs"
       aria-label="Sections"
       // ─── A TAP HERE MUST NOT BE SPENT DISMISSING THE KEYBOARD ──────────
       //

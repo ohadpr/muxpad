@@ -23,23 +23,36 @@ import { describe, expect, it } from 'vitest';
  * pair. Verified live on memphis at #e8e5df ground with rgb(18,16,22) ink.
  */
 const css = readFileSync(join(__dirname, 'MobileNav.css'), 'utf8');
-const rule = /\.mcl-tabs\.-onchat\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+const base = /\.mcl-tabs\s*\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? '';
 
-describe('the chat view’s tab bar', () => {
-  it('mixes its ground from the page, not the rail', () => {
-    expect(rule).toMatch(/--bg-elev:\s*color-mix\([^)]*var\(--fg\)[^)]*var\(--bg\)/);
-    expect(rule).not.toMatch(/--rail-/);
+/**
+ * THE BAR IS ONE OBJECT, IN THE RAIL'S COLOURS, WHEREVER IT SITS.
+ *
+ * It used to have a chat-only variant (`.mcl-tabs.-onchat`) that recomputed
+ * its ground from the PAGE, because in a chat its ink came from the page
+ * while its ground came from the rail and the two families clashed. That
+ * cured the clash by giving up the rail's identity on half the screens.
+ *
+ * "Keep the bottom bar always styled with the sidebar colouring." So the bar
+ * now carries the rail's INK as well as its ground and there is no second
+ * variant to drift from the first.
+ */
+describe('the phone tab bar', () => {
+  it('takes its ink from the rail, not from whatever it is sitting in', () => {
+    for (const token of ['--fg', '--fg-dim', '--border', '--accent'])
+      expect(base, `${token} should be rebound to the rail`).toMatch(
+        new RegExp(`${token}:\\s*var\\(--rail-`),
+      );
   });
 
-  it('uses the same lift as the list’s bar, not a second design', () => {
-    // The point is one object in two places, not two bars. If these drift,
-    // the phone grows a second kind of tab bar nobody designed.
-    const base = /\.mcl-tabs\s*\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? '';
-    const pct = (s: string) => /var\(--(?:fg|rail-ink)\)\s+(\d+)%/.exec(s)?.[1];
-    expect(pct(rule)).toBe(pct(base));
+  it('mixes its ground from the rail pair', () => {
+    expect(base).toMatch(
+      /--bg-elev:\s*color-mix\([^)]*var\(--rail-ink\)[^)]*var\(--rail-surface\)/,
+    );
+    expect(base).toMatch(/background:\s*var\(--bg-elev\)/);
   });
 
-  it('still paints a ground at all', () => {
-    expect(rule).toMatch(/background:\s*var\(--bg-elev\)/);
+  it('has NO chat-only variant — that is what used to drift', () => {
+    expect(css).not.toMatch(/\.mcl-tabs\.-onchat\s*\{/);
   });
 });

@@ -548,8 +548,31 @@
      ground, failed it. The edge and the shadow carry the rest.
      Declared as --bg-elev so the badge's ring and anything else inside the bar
      reads the bar's ground, and so a theme can replace it (wokintosh does). */
+  /* ─── THE BAR IS THE RAIL'S, WHEREVER IT IS ──────────────────────────
+     "Keep the bottom bar always styled with the sidebar colouring."
+
+     It already mixed its GROUND from the rail's pair. Its INK came from
+     whatever it was sitting in — the rail island on the list, the page in a
+     chat — so in a chat the two came from different families and the bar
+     read as a foreign plate. That was patched by recomputing the ground from
+     the page (`.mcl-tabs.-onchat`), which fixed the mismatch by giving up the
+     rail's identity on half the screens.
+
+     The honest fix is the other direction: bring the INK from the rail too,
+     so ground and ink are one family and the bar is the same object
+     everywhere. These are .sidenav's rebinds, the same ones .mobile-chat-list
+     carries, for the same reason — everything inside reads --fg/--fg-dim/
+     --border directly. */
+  --fg: var(--rail-ink);
+  --fg-dim: var(--rail-ink-dim);
+  --fg-faint: var(--rail-ink-faint);
+  --bg-hover: var(--rail-hover);
+  --border: var(--rail-border);
+  --border-strong: var(--rail-border);
+  --accent: var(--rail-accent);
   --bg-elev: color-mix(in srgb, var(--rail-ink) 8%, var(--rail-surface));
   background: var(--bg-elev);
+  color: var(--fg);
   border-top: 1px solid color-mix(in srgb, var(--fg) 30%, transparent);
   box-shadow: 0 -12px 22px -10px rgb(0 0 0 / 0.6);
   /* ─── THE HOME INDICATOR, AND HOW MUCH OF IT TO CLEAR ────────────────────
@@ -718,33 +741,10 @@
   box-shadow: 0 0 0 2px var(--bg-elev);
 }
 
-/* ─── THE SAME BAR, IN A CHAT ────────────────────────────────────────────
-   "Bottom bar colour scheme in chat view is not good in some themes."
-
-   `.mcl-tabs` builds its ground out of the RAIL's tokens — `--rail-ink` over
-   `--rail-surface` — which is right on the chat LIST, because the list sits
-   on the rail island and the bar's labels inherit the rail's ink from it.
-
-   In a chat there is no island. The bar's labels inherit the APP's `--fg`,
-   while its background is still mixed from the rail's palette, so ink and
-   ground come from two different families: on the themes where those
-   families diverge most (wokintosh's teal rail under a cream page, the dark
-   rails under a light pane) the result is a dark plate wearing dark text, or
-   a slab that reads as a foreign object dropped on the page.
-
-   So the chat's bar mixes the SAME RECIPE from the surroundings it actually
-   has. Not a second design — the identical 8% lift and the identical upward
-   shadow — just computed from `--fg` over `--bg` instead of the rail's pair,
-   so it belongs to the page it is sitting on and its labels are guaranteed
-   to be the ink of that page. */
-.mcl-tabs.-onchat {
-  --bg-elev: color-mix(in srgb, var(--fg) 8%, var(--bg));
-  background: var(--bg-elev);
-  /* The rail version draws its top edge in --fg at 30%, where --fg IS the
-     rail's ink. Here --fg is the page's, and 30% of it on an 8% lift is a
-     hard line; 18% reads as the same edge at the same strength. */
-  border-top-color: color-mix(in srgb, var(--fg) 18%, transparent);
-}
+/* The bar needs no chat-specific variant any more: it carries the rail's ink
+   and ground wherever it sits, so a chat and the list get the identical
+   object. `.-onchat` used to recompute the ground from the page to cure an
+   ink/ground mismatch; the mismatch is gone at the source. */
 
 /* ─── Mark unread, from inside the chat ───────────────────────────────────
    Right edge of the chat header, opposite Back. Deliberately a labelled
