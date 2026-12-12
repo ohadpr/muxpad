@@ -78,9 +78,10 @@ import type { EventBus } from './events.js';
 import type { PaneOps } from './node-link/PaneRouter.js';
 import { withPaneKey } from './pane-key.js';
 import {
-  bumpProvisionGen,
+  beginProvision,
   clearProvisionError,
-  provisionGen,
+  endProvision,
+  isCurrentProvision,
   setProvisionError,
 } from './pane-provision-state.js';
 import { type PtydCache, decoratePane } from './ptyd-cache.js';
@@ -92,13 +93,7 @@ import { PaneStore } from './store/PaneStore.js';
 // The registry lives in pane-provision-state.ts (see the note there — it is
 // what keeps decoratePane out of an import cycle with this file). Re-exported
 // so callers have ONE module to import from.
-export {
-  clearProvisionError,
-  provisionAttempts,
-  provisionError,
-  resetProvisionErrors,
-  setProvisionError,
-} from './pane-provision-state.js';
+export { clearProvisionError, provisionError, setProvisionError } from './pane-provision-state.js';
 
 /**
  * The retry ladder, in ms of delay BEFORE each retry. Four attempts total.
@@ -298,11 +293,11 @@ export function provisionPane(
     }
   };
 
-  const gen = bumpProvisionGen(spec.id);
+  const token = beginProvision(spec.id);
   const settled = (async () => {
     let why = '';
     for (let i = 0; i < total; i++) {
-      if (provisionGen(spec.id) !== gen) return;
+      if (!isCurrentProvision(spec.id, token)) return;
       // A row that has gone means the pane was deleted while we were retrying.
       // Re-ensuring it would leave ptyd holding a pty with nothing behind it:
       // invisible to every UI and unreachable by anything except the straggler
@@ -314,7 +309,7 @@ export function provisionPane(
         return;
       }
       const result = await attempt(i === 0 ? resolveFirst : () => {});
-      if (provisionGen(spec.id) !== gen) return;
+      if (!isCurrentProvision(spec.id, token)) return;
       if (result.ok) {
         // Announce a RECOVERY too: a chat showing the failure must drop it the
         // moment a later attempt lands, or the user is told to retry something
@@ -327,8 +322,8 @@ export function provisionPane(
       if (i < total - 1 && delay !== undefined) await sleep(delay);
     }
     // Out of attempts. Record it, then tell every open surface — see announce.
-    if (provisionGen(spec.id) !== gen || rowStillThere() !== true) return;
-    setProvisionError(spec.id, { error: why, at: Date.now(), attempts: total });
+    if (!isCurrentProvision(spec.id, token) || rowStillThere() !== true) return;
+    setProvisionError(spec.id, why);
     announce(deps, spec.id);
     console.error(`[provision] ${spec.id}: ${why} (after ${total} attempts)`);
   })().catch(() => {
@@ -339,7 +334,10 @@ export function provisionPane(
 
   // `first` must resolve even if the ladder ends some way not anticipated here —
   // a create awaiting a promise that never settles is worse than the bug.
-  void settled.finally(() => resolveFirst());
+  void settled.finally(() => {
+    endProvision(spec.id, token);
+    resolveFirst();
+  });
   return { first, settled };
 }
 

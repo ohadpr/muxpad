@@ -992,7 +992,7 @@ export function panesScopedRoutes(deps: {
       // not), so a reload came back to the neutral "no agent yet" and the
       // diagnosis was lost.
       const why = whyNot(`restart this ${rowNoun(p)}`, err);
-      setProvisionError(id, { error: why, at: Date.now(), attempts: 1 });
+      setProvisionError(id, why);
       announceProvision(deps, id);
       return c.json({ error: { code: 'ptyd_unavailable', message: why } }, 503);
     }

@@ -7,41 +7,32 @@
 // The WHY of the registry — what it is for, why it is in memory rather than in
 // SQLite, and what the retry ladder around it does — is in pane-provision.ts,
 // which is the file to read.
-export interface ProvisionFailure {
-  /** In the words of whatever refused: "posix_spawnp failed", "ptyd disconnected". */
-  error: string;
-  at: number;
-  attempts: number;
-}
-
-const failures = new Map<string, ProvisionFailure>();
+const failures = new Map<string, string>();
+const active = new Map<string, symbol>();
 
 /** The reason this pane has no pty, or null if none was recorded. */
 export function provisionError(paneId: string): string | null {
-  return failures.get(paneId)?.error ?? null;
-}
-
-/** How many attempts were spent before giving up (0 if it never failed). */
-export function provisionAttempts(paneId: string): number {
-  return failures.get(paneId)?.attempts ?? 0;
+  return failures.get(paneId) ?? null;
 }
 
 /** Record a pane as out of attempts. */
-export function setProvisionError(paneId: string, failure: ProvisionFailure): void {
-  failures.set(paneId, failure);
+export function setProvisionError(paneId: string, error: string): void {
+  failures.set(paneId, error);
 }
 
-const generations = new Map<string, number>();
-
-/** Advance and return a pane's provisioning generation (invalidates older retry ladders). */
-export function bumpProvisionGen(paneId: string): number {
-  const next = (generations.get(paneId) ?? 0) + 1;
-  generations.set(paneId, next);
-  return next;
+/** Start a ladder, superseding any earlier one. Only active ladders are stored. */
+export function beginProvision(paneId: string): symbol {
+  const token = Symbol(paneId);
+  active.set(paneId, token);
+  return token;
 }
 
-export function provisionGen(paneId: string): number {
-  return generations.get(paneId) ?? 0;
+export function isCurrentProvision(paneId: string, token: symbol): boolean {
+  return active.get(paneId) === token;
+}
+
+export function endProvision(paneId: string, token: symbol): void {
+  if (isCurrentProvision(paneId, token)) active.delete(paneId);
 }
 
 /**
@@ -52,12 +43,6 @@ export function provisionGen(paneId: string): number {
  * outlive the problem it describes.
  */
 export function clearProvisionError(paneId: string): boolean {
-  bumpProvisionGen(paneId);
+  active.delete(paneId);
   return failures.delete(paneId);
-}
-
-/** Test seam: this is module state shared by every caller in the process. */
-export function resetProvisionErrors(): void {
-  failures.clear();
-  generations.clear();
 }
