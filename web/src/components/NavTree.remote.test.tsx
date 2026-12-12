@@ -169,7 +169,7 @@ describe('another muxpad in the rail — a MIRROR of its own rail', () => {
     expect(ASKED).toContain('/api/peers/team/rail');
     const head = host.querySelector('.navtree-group > .navtree-ws-row');
     expect(head?.querySelector('.navtree-ws-name .navtree-name-text')?.textContent).toBe('Trayo');
-    expect(head?.querySelector('.navtree-remote-chip')?.textContent).toBe('remote');
+    expect(head?.querySelector('.navtree-remote-chip')?.textContent).toBe('team');
     const nested = [...host.querySelectorAll('.navtree-group[data-depth="1"]')];
     // EVERY workspace, the empty one too, by its own name, in its order.
     expect(

@@ -694,7 +694,7 @@ function RemoteInstance({
       onNavigate={onNavigate}
       remote={{
         expandKey: key,
-        chip: 'remote',
+        chip: 'team',
         title: `${peer.label} — another muxpad`,
         children: body,
       }}
