@@ -308,13 +308,24 @@ describe('another muxpad on the PHONE — the sheet', () => {
     root.unmount();
   });
 
-  it('is in the phone’s list at all, and FIRST — above the local workspaces', async () => {
+  // It used to be FIRST here, on the argument that a scroller's bottom is its
+  // furthest point. "Show these team workspaces at bottom not top" — twice —
+  // and then variant B, which is team-last. The top of your own chat list is
+  // the most valuable row on the phone and a place you VISIT does not get it:
+  // on open it was five headings of another instance before your first chat.
+  // Last is also the rail's order, so there is no longer a surface that
+  // disagrees.
+  it('is in the phone’s list, LAST — under every local workspace', async () => {
     const { readFileSync } = await import('node:fs');
     const { join } = await import('node:path');
     const src = readFileSync(join(__dirname, 'NavTree.tsx'), 'utf8');
     const sheet = src.slice(src.indexOf('function SheetRail('));
     const peers = sheet.indexOf('<RemoteInstances variant="sheet"');
     expect(peers).toBeGreaterThan(-1);
-    expect(peers).toBeLessThan(sheet.indexOf('{workspaces.map((w) => ('));
+    expect(peers).toBeGreaterThan(sheet.indexOf('{workspaces.map((w) => ('));
+    // …and still ABOVE Artifacts/Apps, which belong to no workspace and close
+    // the list. Without this the assertion above passes on a peer block that
+    // fell off the end of the surface entirely.
+    expect(peers).toBeLessThan(sheet.indexOf('<HostedFoot'));
   });
 });

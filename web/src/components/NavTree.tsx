@@ -1246,19 +1246,6 @@ function SheetRail({
             about what a workspace row is, what collapses, or where the done
             drawer lives. Collapsed-by-default keeps the scroller short: only
             the workspace you are in is open (isExpanded). */}
-        {/* ─── OTHER MUXPADS, FIRST ON A PHONE ───────────────────────────
-            The rail puts a peer LAST, after the local workspaces, and that is
-            right there: the rail is a fixed-height column you take in at a
-            glance. This is a scroller, and the bottom of it is past every
-            chat of the workspace you are in (expanded, often 25+ rows), past
-            every collapsed workspace, and past the Artifacts/Apps foot — the
-            furthest point on the surface. The top is one flick or one tap on
-            the status bar away. And it costs your own chats nothing on open:
-            the list's first showing centres the chat you are in (KeptScroll),
-            not row one. Same component as the rail — only the order differs.
-            It was missing here entirely: RemoteInstances was rendered by the
-            rail's tree and never by this one. */}
-        <RemoteInstances variant="sheet" onNavigate={onNavigate} />
         {workspaces.map((w) => (
           <WorkspaceNode
             key={w.id}
@@ -1273,6 +1260,21 @@ function SheetRail({
             onNavigate={onNavigate}
           />
         ))}
+        {/* ─── OTHER MUXPADS, LAST — THE SAME ORDER AS THE RAIL ───────────
+            This put a peer FIRST on a phone, on the argument that a scroller's
+            bottom is the furthest point on the surface while its top is one
+            flick away. That argument is not wrong, and it still lost: "Show
+            these team workspaces at bottom not top", said twice, and then
+            variant B picked over a variant that folded them away.
+
+            The reason it loses is whose list this is. The top of your chat
+            list is the most valuable row on the phone, and a place you VISIT
+            does not get it ahead of the place you live — on open it was five
+            headings of somebody else's instance before your own first chat.
+            Reachability was never the complaint; precedence was. Last also
+            means one order on both surfaces, so there is no longer a "the
+            sheet differs here" to keep true. */}
+        <RemoteInstances variant="sheet" onNavigate={onNavigate} />
         {/* ─── ARTIFACTS AND APPS, ON THE SURFACE YOU ARE ACTUALLY ON ──────
             They were reachable on a phone only through the WORKSPACE PICKER —
             tap the workspace name, scroll past every workspace, and there

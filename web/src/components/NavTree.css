@@ -487,8 +487,16 @@
      390×844: the list's 740px viewport held 16 rows and now holds 15. One row
      a screen, against Slack's mobile list as the reference — its names are
      17pt too. */
-  --nt-rail-h: 48px;
-  --nt-row-tab: 48px;
+  /* 42, not 48 — variant B of the three he was shown ("team last, rows
+     tighter"). The 48 above bought a 17px name room to breathe and it bought
+     too much: at 390×844 the list held 15 rows of a 20-row install, so the
+     bottom of your own chats was always below the fold. 42 holds 17 and keeps
+     the name's leading untouched (the row is min-height; nothing clips).
+     It is under Apple's 44pt figure and that figure is about an ISOLATED
+     control — these rows tile with no gaps, so every pixel of the list belongs
+     to some row and a thumb cannot land between two of them. */
+  --nt-rail-h: 42px;
+  --nt-row-tab: 42px;
   --nt-hit: 32px;
   --nt-icon-h: 20px;
   --nt-chip: 24px;
@@ -731,6 +739,17 @@
    52px of a rail that scrolls anyway. */
 .navtree-group + .navtree-group {
   margin-top: 26px;
+}
+/* …BUT NOT 26 ON THE PHONE. Measured on the live list at 390×844: 38px of
+   nothing before "Personal" and 70px before the next workspace, because the
+   group gap stacks with the heading's own air. On a rail that is three gaps
+   in a fixed column; on a scroller holding every workspace it is most of a
+   screen spent on separation, which is what "too much vertical space filled"
+   was pointing at. 14px still reads as a break — the heading is uppercase,
+   tracked and on its own band, so the gap is not carrying the grouping alone
+   here the way it does in the rail. */
+.navtree[data-variant="sheet"] .navtree-group + .navtree-group {
+  margin-top: 14px;
 }
 
 /* ─── STICKY, so you never lose which workspace you are reading ─────────────

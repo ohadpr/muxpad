@@ -611,16 +611,25 @@ describe('the MOBILE RAIL — a flex line, and its four numbers', () => {
     }).toEqual({ lead: 14, emoji: 22, gap: 8, trail: 12 });
   });
 
-  it('the row is EXACTLY 48px — one number, and not a floor with slack', () => {
+  it('the row is EXACTLY 42px — one number, and not a floor with slack', () => {
     // NavTree.spacing's old sheet arm pinned 44 as a MINIMUM under a 46px
     // nominal row, so one-line and two-line rows had different leading. There
     // is one row shape now, so there is one number: block-size and
     // min-block-size are both it, and it is the floor exactly.
     const h = resolve(SHEET['--nt-rail-h'] as string, SHEET);
-    // 48, not the 44px touch floor it was: the names went 15 → 17px ("the
-    // fonts are just a tad too small") and the row follows the type. Still
-    // one number — that is what this test is for.
-    expect(h).toBe(48);
+    // 42. It was 44 (the touch floor), then 48 when the names went 15 → 17px
+    // ("the fonts are just a tad too small"), and 48 bought the type more room
+    // than it needed: at 390×844 the list showed 15 rows of a 20-row install,
+    // so the end of your own chats was always below the fold. 42 shows 17 and
+    // does not touch the 17px name or its leading.
+    //
+    // UNDER 44 ON PURPOSE, which is only safe because of what these rows are:
+    // 44pt is Apple's figure for an ISOLATED control with dead space around
+    // it, and this list tiles with no gaps — every pixel belongs to some row,
+    // so a thumb cannot land between two of them, only on the wrong one. The
+    // CONTROLS on these rows keep their own 44 (--nt-ctl); this is the row.
+    // Still one number — that is what this test is for.
+    expect(h).toBe(42);
     expect(resolve(decl(ROW(), 'block-size'), SHEET)).toBe(h);
     expect(resolve(decl(ROW(), 'min-block-size'), SHEET)).toBe(h);
     // Nothing may put vertical padding back on it — that is what used to make
