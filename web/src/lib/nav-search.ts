@@ -55,6 +55,20 @@ export interface SearchableTab {
   spawnedBy?: string | null | undefined;
   /** Layout leaves — how a content hit's `session.pane_id` finds its tab. */
   paneIds: string[];
+  /**
+   * THE CHAT LIVES ON ANOTHER MUXPAD — the peer's id, and the name that peer
+   * is listed under here.
+   *
+   * Absent on every local row, which is what every consumer keys on: a row
+   * with a `peerId` routes to `/peer/$peerId/$tabId` instead of
+   * `/w/$wsSlug/t/$tabSlug`, and is not offered to this server's preview or
+   * archive routes, which know nothing about it. Everything else about the row
+   * — name, headline, status, unread, times — came off the peer's own rail and
+   * ranks and sorts exactly like a local one, because the lists are the same
+   * lists (see lib/use-all-chats `usePeerChats`).
+   */
+  peerId?: string | undefined;
+  peerLabel?: string | undefined;
 }
 
 /** Which field the query hit. Also decides where the highlight is painted. */
@@ -486,6 +500,9 @@ export interface WorkspaceTabs {
   slug: string;
   name: string;
   tabs: Tab[];
+  /** Set only for a PEER's workspace — stamped onto every row it carries. */
+  peerId?: string | undefined;
+  peerLabel?: string | undefined;
 }
 
 /** Flatten the grouped payload into the corpus `rankTabs` consumes. */
@@ -515,6 +532,8 @@ export function toSearchableTabs(groups: readonly WorkspaceTabs[]): SearchableTa
         done: t.done,
         spawnedBy: t.spawned_by,
         paneIds: collectLayoutLeaves(t.layout),
+        peerId: g.peerId,
+        peerLabel: g.peerLabel,
       });
     }
   }

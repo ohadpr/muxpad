@@ -5,6 +5,7 @@ import { useWorkspaces, visibleWorkspaces } from '../workspaces';
 import { cachedAllTabs, loadAllTabs, subscribeAllTabs } from './all-tabs';
 import { corpusTabs } from './corpus-tabs';
 import { type SearchableTab, toSearchableTabs } from './nav-search';
+import { usePeerChats } from './peer-chats';
 
 /**
  * Every visible workspace's tabs, for the navigator's flat 'recent' view.
@@ -121,7 +122,11 @@ function stableGroups(ref: { current: Groups | null }, next: Groups): Groups {
  */
 export function useChatCorpus(): SearchableTab[] {
   const groups = useAllChats();
-  return useMemo(
+  // The peers' chats are in the corpus too, flattened the same way and marked
+  // with `peerId` — see lib/peer-chats for why they are a second request and
+  // what a broken peer contributes (nothing).
+  const peerRows = usePeerChats();
+  const local = useMemo(
     () =>
       toSearchableTabs(
         groups.map((g) => ({
@@ -132,5 +137,9 @@ export function useChatCorpus(): SearchableTab[] {
         })),
       ),
     [groups],
+  );
+  return useMemo(
+    () => (peerRows.length === 0 ? local : [...local, ...peerRows]),
+    [local, peerRows],
   );
 }

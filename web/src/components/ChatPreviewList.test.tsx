@@ -33,8 +33,22 @@ vi.mock('../api', () => ({
   },
 }));
 vi.mock('@tanstack/react-router', () => ({
-  Link: ({ children, className }: { children?: unknown; className?: string }) => (
-    <span className={className}>{children as never}</span>
+  // `to` and `params` are kept on the element so a test can assert WHERE a row
+  // goes — a peer's chat must not be routed as if its slug were local.
+  Link: ({
+    children,
+    className,
+    to,
+    params,
+  }: {
+    children?: unknown;
+    className?: string;
+    to?: string;
+    params?: Record<string, string>;
+  }) => (
+    <span className={className} data-to={to} data-params={JSON.stringify(params ?? {})}>
+      {children as never}
+    </span>
   ),
 }));
 
@@ -575,5 +589,57 @@ describe('pinned rows — the phone’s unread, atop Activity', () => {
     });
     expect(host.querySelector('.mcl-pinned')).toBeNull();
     expect(host.querySelector('.mcl-group-head')).toBeNull();
+  });
+});
+
+describe('a chat on another muxpad', () => {
+  let host: HTMLDivElement;
+  let root: Root;
+  beforeEach(() => {
+    asked.length = 0;
+    resetPreviewCache();
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+  });
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    host.remove();
+  });
+
+  const peerRow = (): SearchableTab =>
+    ({
+      ...row('t-peer', 1_000),
+      workspaceName: 'Shared',
+      peerId: 'team',
+      peerLabel: 'Trayo',
+    }) as SearchableTab;
+
+  it('goes to the federation route, not to a local slug that means nothing here', async () => {
+    await act(async () =>
+      root.render(<PreviewList rows={[peerRow()]} active={true} empty={null} />),
+    );
+    const link = host.querySelector('.mcl-row') as HTMLElement;
+    expect(link.dataset.to).toBe('/peer/$peerId/$tabId');
+    expect(JSON.parse(link.dataset.params ?? '{}')).toEqual({ peerId: 'team', tabId: 't-peer' });
+  });
+
+  it('is never asked of this server’s preview route, which knows nothing about it', async () => {
+    await act(async () =>
+      root.render(
+        <PreviewList rows={[peerRow(), row('t-local', 1_000)]} active={true} empty={null} />,
+      ),
+    );
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 320));
+    });
+    expect(asked.flat()).toEqual(['t-local']);
+  });
+
+  it('names the instance it lives on, ahead of the workspace', async () => {
+    await act(async () =>
+      root.render(<PreviewList rows={[peerRow()]} active={true} empty={null} />),
+    );
+    expect(host.querySelector('.mcl-row-meta')?.textContent).toContain('Trayo · Shared');
   });
 });

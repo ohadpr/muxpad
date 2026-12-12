@@ -15,6 +15,7 @@ import {
 } from '../lib/nav-search';
 import { MAX_OUTPUT_RESULTS, type OutputMatch, rankOutputs } from '../lib/output-search';
 import { cachedOutputs, loadOutputs, subscribeOutputs } from '../lib/outputs-corpus';
+import { loadPeerChats, usePeerChats } from '../lib/peer-chats';
 import { requestSearchJump } from '../lib/search-jump';
 import { mergeTabGroups, rankLiveThenHistory, useTabLookup } from '../lib/tab-lookup';
 import { cachedTabsFor } from '../tabs';
@@ -150,7 +151,16 @@ export function useSessionSearch(
       })),
     [remote, allWorkspaces],
   );
-  const liveCorpus = useMemo(() => toSearchableTabs(liveGroups), [liveGroups]);
+  // THE PEERS' CHATS ARE LIVE ROWS TOO. The palette holds its own corpus (the
+  // lazy one above) rather than `useChatCorpus`, so putting them in that hook
+  // was not enough — a chat on the team instance was in the sidebar tree and
+  // unfindable by name. They join the LIVE tier, which is where they belong:
+  // the peer's rail IS its live list, and "history" here means this archive.
+  const peerRows = usePeerChats();
+  const liveCorpus = useMemo(() => {
+    const local = toSearchableTabs(liveGroups);
+    return peerRows.length === 0 ? local : [...local, ...peerRows];
+  }, [liveGroups, peerRows]);
 
   // STABLE, so a caller can list it as an effect dependency honestly. Recreated
   // per render it was a dependency nobody could declare without refetching the
@@ -161,6 +171,8 @@ export function useSessionSearch(
     // trigger: there is one moment that means "the user is looking for
     // something", and two half-loaded tiers would be two ways to be empty.
     void loadOutputs();
+    // …and the peers' chats, on the same trigger and for the same reason.
+    void loadPeerChats();
     void loadAllTabs().then((groups) => {
       // An empty answer is a real answer (no workspaces), but it must not
       // REPLACE a usable fallback when it came from a failed request — see
@@ -373,6 +385,16 @@ export function useSearchResultOpener(): (
           ts: opts.hit.ts,
         });
       }
+    }
+    if (tab.peerId) {
+      // A chat on another muxpad: the federation route, which is the same chat
+      // view. There is no pane handoff to make — the archive this server
+      // searched holds nothing from a peer, so `opts` is never set for one.
+      void navigate({
+        to: '/peer/$peerId/$tabId',
+        params: { peerId: tab.peerId, tabId: tab.tabId },
+      });
+      return;
     }
     void navigate({
       to: '/w/$wsSlug/t/$tabSlug',

@@ -199,7 +199,12 @@ export function PreviewList({
   // biome-ignore lint/correctness/useExhaustiveDependencies: keyed on `key` — the ids and their activity — not on the array's identity, which changes every corpus publish.
   useEffect(() => {
     if (!active || shown.length === 0) return;
-    const stale = shown.filter((r) => FETCHED_AT.get(r.tabId) !== (r.lastActivityAt ?? 0));
+    const stale = shown.filter(
+      // A peer's chat is not in THIS server's transcripts, so asking for its
+      // preview is a request that can only answer "no such tab". Its row shows
+      // the headline the peer's own rail gave it.
+      (r) => !r.peerId && FETCHED_AT.get(r.tabId) !== (r.lastActivityAt ?? 0),
+    );
     if (stale.length === 0) return;
     let cancelled = false;
     const timer = setTimeout(() => {
@@ -335,10 +340,17 @@ export function ChatRow({
     [preview, tab.headline, explainAbsent],
   );
   const status = tab.status ?? 'idle';
+  // A peer's chat opens at the federation route, which is the SAME chat view;
+  // its slug means nothing on this install.
+  const link = tab.peerId
+    ? ({ to: '/peer/$peerId/$tabId', params: { peerId: tab.peerId, tabId: tab.tabId } } as const)
+    : ({
+        to: '/w/$wsSlug/t/$tabSlug',
+        params: { wsSlug: tab.workspaceSlug, tabSlug: tab.tabSlug },
+      } as const);
   const row = (
     <Link
-      to="/w/$wsSlug/t/$tabSlug"
-      params={{ wsSlug: tab.workspaceSlug, tabSlug: tab.tabSlug }}
+      {...link}
       className="mcl-row"
       data-unread={tab.unread ? 'true' : undefined}
       data-active={active ? 'true' : undefined}
@@ -357,6 +369,7 @@ export function ChatRow({
             </span>
           )}
           <span className="mcl-row-meta">
+            {tab.peerLabel ? `${tab.peerLabel} · ` : ''}
             {tab.workspaceName} · {shortAgo(tab.lastActivityAt, now)}
           </span>
         </span>
