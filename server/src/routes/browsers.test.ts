@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import type Database from 'better-sqlite3';
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AppStore } from '../store/AppStore.js';
 import { browserTestDb } from '../test-helpers/browserTestDb.js';
 import { insertChatPane } from '../test-helpers/chatPane.js';
 import { OPENED_QUIET_MS, browsersRoutes } from './browsers.js';
@@ -1218,13 +1219,17 @@ describe('a site that refuses this browser', () => {
    * (measured) and a dozen sessions of it is an 18 GB machine.
    */
   it('upgrades the session once and restarts its browser', async () => {
+    await ensure();
+    const row = new AppStore(db).getBySlug('browser-shopping');
+    expect(row).not.toBeNull();
+    registry.stop.mockClear();
     const res = await post('/api/browsers/shopping/walled', { why: 'cloudflare refused with 403' });
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ upgraded: true, why: 'cloudflare refused with 403' });
     expect(
       registry.stop.mock.calls.flat(),
-      'the browser restarts so the new binary is the one running',
-    ).toContain('browser-shopping');
+      'the browser restarts by app ULID so AppRegistry.stop actually finds the row',
+    ).toContain(row?.id);
   });
 
   it('is idempotent — a page that says it three times upgrades once', async () => {
