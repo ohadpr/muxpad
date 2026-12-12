@@ -163,16 +163,17 @@ export function MentionMessage({
       const name = recorded ?? tag?.name;
       const shown = tag && (!recorded || recorded === tag.name) ? tag.rest : text;
       return (
-        <>
+        <div className="chat-bubble" dir="auto">
+          {/* The name sits ON the bubble's top edge (see .chat-author), so it
+            is the bubble's child: it costs no line and cannot drift from the
+            message it names. */}
           {name ? (
-            <div className="chat-author" data-author={name}>
+            <div className="chat-author" data-author={name} title={name}>
               {name}
             </div>
           ) : null}
-          <div className="chat-bubble" dir="auto">
-            <UserText text={shown} onOpenImage={onOpenImage} hl={hl} />
-          </div>
-        </>
+          <UserText text={shown} onOpenImage={onOpenImage} hl={hl} />
+        </div>
       );
     }
     return (

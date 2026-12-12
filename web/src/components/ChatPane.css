@@ -275,20 +275,34 @@
   justify-content: flex-end;
 }
 
-/* team-muxpad (identity batch): a person's name over their message, so a
-   viewer of a shared chat can tell who said what. The row stacks name over
-   bubble, both on the right. */
-.chat-turn-user:has(> .chat-author) {
-  flex-direction: column;
-  align-items: flex-end;
+/* team-muxpad (identity batch): a person's name ON their message, so a viewer
+   of a shared chat can tell who said what. It sits in the bubble's top edge
+   like a fieldset legend — a cut-out in the border, not a line of its own —
+   so a chat where every message is one person's costs no extra height for
+   saying so. The cut-out is the PAGE's ground (--chat-bg follows the theme),
+   never a fixed colour. A long name is clipped to the bubble with an ellipsis
+   (the full name is the title); `min-width` on the bubble keeps a one-word
+   message wide enough that an ordinary name is not cut to a letter. */
+.chat-bubble:has(> .chat-author) {
+  position: relative;
+  min-width: 7em;
 }
 .chat-author {
-  font-size: 0.72rem;
-  font-weight: 600;
+  position: absolute;
+  top: -9px;
+  right: 10px;
+  max-width: calc(100% - 20px);
+  box-sizing: border-box;
+  padding: 0 5px;
+  background: var(--chat-bg);
+  font-size: 11px;
+  font-weight: 700;
   line-height: 1.2;
-  margin: 0 6px 2px 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--team-accent, var(--muted, inherit));
-  opacity: 0.9;
+  user-select: none;
 }
 
 /* Assistant message: full width, no bubble — text on the page. */

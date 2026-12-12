@@ -57,3 +57,18 @@ describe('author on human messages', () => {
     expect(html).toContain('[from boss] ship it');
   });
 });
+
+describe('the author label sits on the bubble, not on a line of its own', () => {
+  it('is a child of the bubble it names', () => {
+    const html = render('ship it', { team: true, authors: new Map([['e1', 'bo']]) });
+    expect(html).toMatch(
+      /<div class="chat-bubble"[^>]*><div class="chat-author"[^>]*>bo<\/div>ship it<\/div>/,
+    );
+  });
+
+  it('carries the full name as a title, for when a long one is clipped', () => {
+    const long = 'Bartholomew Featherstonehaugh';
+    const html = render('ok', { team: true, authors: new Map([['e1', long]]) });
+    expect(html).toContain(`title="${long}"`);
+  });
+});

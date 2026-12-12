@@ -6499,14 +6499,14 @@ export const ChatPane = memo(function ChatPane({
             {optimisticUser && !isDeliveryText(optimisticUser) ? (
               <div className="chat-turn chat-turn-arrive chat-turn-user">
                 {/* Drawn as the row that replaces it will be: in a team chat a
-                  person's message carries its author ABOVE the bubble, and the
-                  server's `[from …]` tag is never words in it. */}
-                {echoAuthor && (
-                  <div className="chat-author" data-author={echoAuthor}>
-                    {echoAuthor}
-                  </div>
-                )}
+                  person's message carries its author ON the bubble's top edge,
+                  and the server's `[from …]` tag is never words in it. */}
                 <div className="chat-bubble" dir="auto">
+                  {echoAuthor && (
+                    <div className="chat-author" data-author={echoAuthor} title={echoAuthor}>
+                      {echoAuthor}
+                    </div>
+                  )}
                   {/* `QueuedText`, NOT `UserText`. This echo is the RAW outgoing
                     message, and a cron fire's raw text begins with its marker —
                     so a fire drained from the queue rendered a bubble full of
@@ -6760,12 +6760,16 @@ export const ChatPane = memo(function ChatPane({
                         ✕
                       </button>
                     </div>
-                    {queuedTag(q.text) ? (
-                      <div className="chat-author" data-author={queuedTag(q.text)?.name}>
-                        {queuedTag(q.text)?.name}
-                      </div>
-                    ) : null}
                     <div className="chat-bubble chat-bubble-queued" dir="auto">
+                      {queuedTag(q.text) ? (
+                        <div
+                          className="chat-author"
+                          data-author={queuedTag(q.text)?.name}
+                          title={queuedTag(q.text)?.name}
+                        >
+                          {queuedTag(q.text)?.name}
+                        </div>
+                      ) : null}
                       <QueuedText text={untaggedText(q.text, team)} onOpenImage={setOpenImage} />
                     </div>
                   </div>

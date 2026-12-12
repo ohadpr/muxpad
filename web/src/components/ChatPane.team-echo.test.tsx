@@ -115,12 +115,17 @@ async function send(text: string) {
   });
   await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Send"]')!.click());
 }
+/** A bubble's own words — the author label sits INSIDE it, on its top edge. */
+const bubbleText = (el: Element | null) => {
+  const label = el?.querySelector('.chat-author')?.textContent ?? '';
+  return (el?.textContent ?? '').slice(label.length);
+};
 /** Every right-aligned bubble as the reader sees it: author label, then text. */
 const userRows = () =>
   [...host.querySelectorAll('.chat-turn-user')].map((el) =>
     [
       el.querySelector('.chat-author')?.textContent ?? '',
-      el.querySelector('.chat-bubble')?.textContent ?? '',
+      bubbleText(el.querySelector('.chat-bubble')),
     ].join('|'),
   );
 
@@ -170,7 +175,7 @@ it('a queued message from a teammate shows its author, not a tag', async () => {
   );
   const row = host.querySelector('.chat-turn-queued')!;
   expect(row.querySelector('.chat-author')?.textContent).toBe('alice');
-  expect(row.querySelector('.chat-bubble')?.textContent).toBe('look at this');
+  expect(bubbleText(row.querySelector('.chat-bubble'))).toBe('look at this');
 });
 
 it('shows a teammate’s new turn even when its text repeats the last turn', async () => {
