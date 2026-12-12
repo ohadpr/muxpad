@@ -690,7 +690,11 @@
        system draws about 8px up from the edge) and takes 6px off the bar.
        Below about 6px the pill starts to cross the labels, which is the
        complaint this floor was added for in the first place. */
-    padding-bottom: max(8px, calc(var(--mcl-inset) - 20px));
+    /* 6px, down from 8. The note above fixes the floor at the point the pill
+       starts to cross the labels, which is about 6px — so this is the bottom
+       of the range, not a guess, and it takes another 2px off a bar he asked
+       to be shorter. Below this the complaint the floor exists for returns. */
+    padding-bottom: max(6px, calc(var(--mcl-inset) - 20px));
   }
 }
 /* THE LIST'S SECONDARY INK IS --fg-dim, NEVER --fg-faint. These four (the tab
@@ -718,7 +722,13 @@
      the tab's own box here and six out of that floor; the tab is still 47px
      tall, which clears the 44pt target without the bar carrying a band of
      empty ground under the labels. */
-  padding: 6px 0 4px;
+  /* SYMMETRIC, and tighter. 6/4 put more of the tab's own box above the icon
+     than below it, which on top of the home-indicator floor read as the
+     content being glued to the top of the bar with a band of ground beneath:
+     "bottom bar center content vertically right now glued to top and also
+     make a bit less tall overall". 4/4 centres the block in its own box and
+     takes 2px off the bar. */
+  padding: 4px 0;
   background: transparent;
   border: 0;
   color: var(--fg-dim);
