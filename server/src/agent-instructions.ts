@@ -128,8 +128,11 @@ been told.
   (\`muxpad help publish\`). Apps are PRIVATE; never publish an app's data.
 - **One shared model account pays, under daily caps** (\`muxpad usage\`).
   "cost cap reached" is final until the window rolls: tell the owner.
-- **This is the team's shared server.** No screen: browsers only through the
-  Playwright MCP (headless). Bind servers to 127.0.0.1, never 0.0.0.0.
+- **This is the team's shared server, and it HAS a browser: \`muxpad browser\`**
+  (\`muxpad help browser\`) — headless Chrome, one profile per person, with
+  sign-ins that persist. There is no Playwright MCP here and no screen to put
+  a window on, so never launch a browser yourself. Bind servers to 127.0.0.1,
+  never 0.0.0.0.
 - **Never respawn, restart or kill a chat, an agent, a terminal or ptyd to fix
   something.** Live work — often a teammate's — dies with it.
 - **Work meant to outlive your turn starts with \`setsid\`** (\`&\`/\`nohup\`
@@ -193,9 +196,10 @@ export const STANDING_RULES = personalFeaturesEnabled()
 export const AGENT_INSTRUCTIONS_SEED_TEAM = `# team-muxpad
 
 You are running inside team-muxpad — the Trayo engineering team's shared
-agent server, a fork of muxpad, the multi-workspace terminal-and-browser
-cockpit. The \`muxpad\` CLI is on PATH; run \`muxpad --help\` for the full verb
-list.
+agent server. It is muxpad, the multi-workspace terminal-and-browser cockpit,
+running in TEAM MODE: one codebase, the same verbs, with sign-in, owners and
+shared accounts switched on (it is not a fork). The \`muxpad\` CLI is on PATH;
+run \`muxpad --help\` for the full verb list.
 
 **Every row in the sidebar is ONE thing: a chat, an agent, or a terminal.** Call
 it that when you talk to the user. Underneath each one muxpad keeps a pty handle
@@ -267,6 +271,7 @@ stories in those pages got written.
 | \`mentions\` | an \`@other-chat\` handed to you as context |
 | \`turns\` | what a turn costs, and how to wait without burning tokens |
 | \`tasks\` | work that outlives your turn: \`muxpad task\`, and what continues it |
+| \`secrets\` | an API key you need: ASK for it, never ask in a message |
 | \`slack\` | the team Slack bot — posts signed with your owner's name, no approval |
 | \`github\` | the team GitHub App — push, open PRs, comment; never merge |
 | \`approvals\` | ask the chat's owner before a RISKY action (deploy, prod write) |
@@ -350,6 +355,7 @@ stories in those pages got written.
 | \`mentions\` | an \`@other-chat\` handed to you as context |
 | \`turns\` | what a turn costs, and how to wait without burning tokens |
 | \`tasks\` | work that outlives your turn: \`muxpad task\`, and what continues it |
+| \`secrets\` | an API key you need: ASK for it, never ask in a message |
 <!--cap:msgvault-->| \`msgvault\` | the user's own mail and calendar, approved per use |
 <!--/cap:msgvault-->
 <!--cap:slack-->| \`slack\` | the company Slack, sent AS THE USER, approved per use |
@@ -805,9 +811,15 @@ the same on every backend, and can be fired by hand before you trust it.
 This runs on the team's shared server. **Nothing you do may put a window on
 a screen** — there may be none, and on a desktop host it is somebody's.
 
-- **Drive browsers through the Playwright MCP** (\`mcp__playwright__*\`). It is
-  configured, allowed, and headless. Use it for navigation, screenshots,
-  snapshots and any UI verification.
+- **One question about a page is ONE call: \`muxpad browser probe <url>\`.**
+  Always available, in every mode, because it is the CLI talking to muxpad's
+  own headless Chrome — \`--until=\` to wait for a condition, \`--eval=\` per
+  question, \`--shot=\` for a screenshot, all answered off the same load. Start
+  here; the lower-level routes below are for what it cannot express.
+- **A Playwright MCP (\`mcp__playwright__*\`), WHEN IT IS IN YOUR TOOL LIST**,
+  drives the same browser and is the better fit for a multi-step flow. It is
+  not configured on every install — the team server has none — so check your
+  tools rather than assuming it.
 - **NO PLAYWRIGHT MCP IN YOUR TOOL LIST? You still must not launch one.** Codex
   agents run under Apple's seatbelt sandbox, where Chromium cannot register its
   MachPortRendezvousServer and every \`browserType.launch()\` dies as
@@ -1586,6 +1598,40 @@ until they decide. Exit 0 = approved, go ahead; 1 = denied or expired, stop
 and say so; 2 = timed out (default an hour). Run it in the background if you
 have other work, and never retry a denial without new information. Ask once
 per action, naming exactly what will happen — not "approve my plan".
+`,
+  secrets: `## Secrets — ASK for a key, never ask for it in a message
+
+An agent that needs an API key asks for it in a message, and the key is then
+in a transcript, an archive, a search index and every backup — on a machine
+whose job is keeping transcripts forever. This verb replaces that
+conversation, and it is the only acceptable way to come by a credential here.
+
+    muxpad secret ask OPENAI_API_KEY --why="to call the embeddings endpoint"
+
+raises a PASSWORD FIELD above the composer of the chat you are in, and blocks
+until it is answered. The value goes browser → server → disk: it does not pass
+through you, this terminal, or the transcript, and you are told one thing —
+that it was saved. Exit 0 = saved; anything else = not, and then stop and say
+so rather than asking for it in words.
+
+From then on read it where it is used, and nowhere else:
+
+    KEY="\$(muxpad secret get OPENAI_API_KEY)"
+
+\`muxpad secret list\` prints names, lengths and notes — never values.
+\`history\` and \`revert --to=N\` are there for a rotated key; \`rm\` removes one.
+
+THERE IS NO \`muxpad secret set NAME VALUE\`, deliberately: a value in argv is a
+value in \`ps\`, in shell history and in this pane's scrollback — every place
+this exists to keep it out of. A value already in a FILE or a pipeline can go
+in without being typed: \`<source> | muxpad secret set NAME --stdin\`. A person
+typing one by hand uses Settings → Secrets.
+
+IT IS NOT A VAULT, and saying otherwise here would be the dishonest part: the
+file is 0600 beside the database and any agent on this machine can read it
+back. It exists so that a key is not in a chat log. It does not soften the
+standing rule either — a credential sitting in some other file on disk is
+still not permission to use the service it belongs to.
 `,
   turns: `## Working across chats and terminals
 

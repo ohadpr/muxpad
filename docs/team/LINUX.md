@@ -47,9 +47,24 @@ sudo useradd --create-home --shell /bin/bash muxpad
 sudo loginctl enable-linger muxpad   # user units run without a login session
 ```
 
-`jq` is required by the `muxpad` CLI. Chromium for the headless browser is
-installed by Playwright on first use (`npx playwright install --with-deps
-chromium` as root if the system libraries are missing).
+`jq` is required by the `muxpad` CLI.
+
+**Chromium for the headless browser is NOT installed on first use.** Nothing
+downloads it automatically; this said otherwise, and the first team server ran
+for weeks with the whole browser stack present and no binary under it, so its
+agents reported having no browser at all. Install it explicitly, as part of
+setup:
+
+```sh
+sudo npx --yes playwright@1.64.1 install-deps chromium   # system libraries
+sudo -u muxpad bash -lc 'cd ~/muxpad && npx playwright install \
+  chromium chromium-headless-shell'
+```
+
+It lands in `~muxpad/.cache/ms-playwright`, which is where `findChrome` looks
+on Linux (`server/src/browser/findChrome.ts` — the root is per-platform, and
+being macOS-only is the other half of why this never worked here). Confirm
+with `muxpad browser probe https://example.com --eval=document.title`.
 
 ## Install / upgrade (as `muxpad`)
 

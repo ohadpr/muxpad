@@ -1,5 +1,5 @@
 import { constants, accessSync, readdirSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, platform as osPlatform } from 'node:os';
 import { join } from 'node:path';
 
 /**
@@ -25,8 +25,8 @@ import { join } from 'node:path';
  * a prompt on a rare path is still a prompt on somebody's screen.
  *
  * So this module does not auto-discover a browser at all. It takes an explicit
- * path, or it uses the Chromium that Playwright manages under
- * `~/Library/Caches/ms-playwright` — which muxpad's own tooling downloaded and
+ * path, or it uses the Chromium that Playwright manages under its own cache
+ * (`playwrightCaches`) — which muxpad's own tooling downloaded and
  * which is not a registered application — or it answers null and lets the caller
  * say so. Guessing at somebody's real Chrome is precisely what caused the bug,
  * and it was never even the browser we wanted: launching the user's actual
@@ -53,6 +53,8 @@ export interface FindChromeDeps {
   home?: string;
   /** Directory listing, injected for tests. Returns [] for a missing dir. */
   list?: (dir: string) => string[];
+  /** `process.platform`, injected for tests — it picks the cache root. */
+  platform?: NodeJS.Platform;
   /** Existence check. Only ever called on paths OUTSIDE any bundle. */
   exists?: (path: string) => boolean;
 }
@@ -199,23 +201,64 @@ export function findChrome(deps: FindChromeDeps = {}): FoundChrome | null {
   // 2. The builds Playwright manages for muxpad. Listing stops at the bundle.
   //    THE SHELL FIRST — see the note above. The full browser is the fallback
   //    for an install that has no shell downloaded, not the preference.
-  const cache = join(home, 'Library', 'Caches', 'ms-playwright');
-  const entries = list(cache);
-  for (const [prefix, source] of order) {
-    const newest = newestPlaywrightChromium(entries, prefix);
-    if (!newest) continue;
-    const revisionDir = join(cache, newest);
-    for (const platform of list(revisionDir)) {
-      if (!platform.startsWith('chrome-')) continue;
-      const platformDir = join(revisionDir, platform);
-      const executable = executableIn(platformDir, list(platformDir));
-      if (executable) return { path: executable, source };
+  //    The ROOT is per-platform (see playwrightCaches): the hard-coded macOS
+  //    path here is what made this answer null on every Linux install.
+  for (const cache of playwrightCaches(env, home, deps.platform ?? osPlatform())) {
+    const entries = list(cache);
+    for (const [prefix, source] of order) {
+      const newest = newestPlaywrightChromium(entries, prefix);
+      if (!newest) continue;
+      const revisionDir = join(cache, newest);
+      for (const platform of list(revisionDir)) {
+        if (!platform.startsWith('chrome-')) continue;
+        const platformDir = join(revisionDir, platform);
+        const executable = executableIn(platformDir, list(platformDir));
+        if (executable) return { path: executable, source };
+      }
     }
   }
 
   // 3. Nothing. Deliberately NOT falling through to /Applications — see the
   //    module comment. There is no third option that is worth a dialog.
   return null;
+}
+
+/**
+ * WHERE PLAYWRIGHT KEEPS ITS BROWSERS, PER PLATFORM.
+ *
+ * This was the single hard-coded macOS path, and that made the browser
+ * UNREACHABLE ON LINUX — which is every team server. The team install had the
+ * whole browser stack (the host, per-person profiles, the proxy allowlist) and
+ * `findChrome` answered null on it no matter what was downloaded, so its
+ * agents were told they had no browser and reached for a Playwright MCP that
+ * is not configured there either.
+ *
+ * The roots are Playwright's own, in its order: an explicit
+ * `PLAYWRIGHT_BROWSERS_PATH` first (that is the variable its installer obeys,
+ * so an install that moved the cache is already saying where), then the
+ * platform default. Trying all of them in turn is also what makes a
+ * cross-mounted home directory behave.
+ */
+export function playwrightCaches(
+  env: NodeJS.ProcessEnv,
+  home: string,
+  platform: NodeJS.Platform,
+): string[] {
+  const roots: string[] = [];
+  const pinned = env.PLAYWRIGHT_BROWSERS_PATH;
+  // `0` means "beside the package", not a path — and `node_modules` is not
+  // somewhere this can guess at, so it is simply not a root.
+  if (pinned && pinned !== '0') roots.push(pinned);
+  if (platform === 'darwin') roots.push(join(home, 'Library', 'Caches', 'ms-playwright'));
+  else if (platform === 'win32') {
+    const local = env.LOCALAPPDATA;
+    if (local) roots.push(join(local, 'ms-playwright'));
+  } else {
+    // Linux and the rest: XDG, which is where the installer writes.
+    const xdg = env.XDG_CACHE_HOME;
+    roots.push(xdg ? join(xdg, 'ms-playwright') : join(home, '.cache', 'ms-playwright'));
+  }
+  return roots;
 }
 
 /** Exported only so a caller can check a NON-bundle path when it wants to. */

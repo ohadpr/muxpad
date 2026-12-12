@@ -248,3 +248,104 @@ describe('the shell is preferred over the browser', () => {
     expect(found?.source).toBe('MUXPAD_CHROME_BIN');
   });
 });
+
+describe('the cache root is the PLATFORM’s, which is why Linux found nothing', () => {
+  // The team server is Linux and had the entire browser stack — the host,
+  // per-person profiles, the reviewed proxy allowlist — behind a `findChrome`
+  // that only ever listed `~/Library/Caches/ms-playwright`. It answered null
+  // on that machine whatever was installed, and its agents reported having no
+  // browser at all.
+  const linuxTree: Record<string, string[]> = {
+    '/home/.cache/ms-playwright': ['chromium_headless_shell-1200'],
+    '/home/.cache/ms-playwright/chromium_headless_shell-1200': ['chrome-linux'],
+    '/home/.cache/ms-playwright/chromium_headless_shell-1200/chrome-linux': [
+      'chrome-headless-shell',
+    ],
+  };
+
+  it('finds the shell in ~/.cache on linux', () => {
+    const found = findChrome({
+      env: {},
+      home: '/home',
+      platform: 'linux',
+      list: (dir) => linuxTree[dir] ?? [],
+    });
+    expect(found?.path).toBe(
+      '/home/.cache/ms-playwright/chromium_headless_shell-1200/chrome-linux/chrome-headless-shell',
+    );
+  });
+
+  it('does not look in the macOS cache on linux, nor the reverse', () => {
+    const asked: string[] = [];
+    findChrome({
+      env: {},
+      home: '/home',
+      platform: 'linux',
+      list: (dir) => {
+        asked.push(dir);
+        return [];
+      },
+    });
+    expect(asked).toEqual(['/home/.cache/ms-playwright']);
+    asked.length = 0;
+    findChrome({
+      env: {},
+      home: '/home',
+      platform: 'darwin',
+      list: (dir) => {
+        asked.push(dir);
+        return [];
+      },
+    });
+    expect(asked).toEqual(['/home/Library/Caches/ms-playwright']);
+  });
+
+  it('honours XDG_CACHE_HOME, which is where a packaged install puts it', () => {
+    const asked: string[] = [];
+    findChrome({
+      env: { XDG_CACHE_HOME: '/var/cache/muxpad' },
+      home: '/home',
+      platform: 'linux',
+      list: (dir) => {
+        asked.push(dir);
+        return [];
+      },
+    });
+    expect(asked).toEqual(['/var/cache/muxpad/ms-playwright']);
+  });
+
+  it('PLAYWRIGHT_BROWSERS_PATH is tried first, and its “0” is not a path', () => {
+    const asked: string[] = [];
+    const listing = (dir: string) => {
+      asked.push(dir);
+      return [];
+    };
+    findChrome({
+      env: { PLAYWRIGHT_BROWSERS_PATH: '/opt/pw' },
+      home: '/home',
+      platform: 'linux',
+      list: listing,
+    });
+    expect(asked).toEqual(['/opt/pw', '/home/.cache/ms-playwright']);
+    asked.length = 0;
+    findChrome({
+      env: { PLAYWRIGHT_BROWSERS_PATH: '0' },
+      home: '/home',
+      platform: 'linux',
+      list: listing,
+    });
+    expect(asked).toEqual(['/home/.cache/ms-playwright']);
+  });
+
+  it('still prefers an explicit MUXPAD_CHROME_BIN over any cache', () => {
+    const found = findChrome({
+      env: { [CHROME_BIN_ENV]: '/usr/bin/google-chrome' },
+      home: '/home',
+      platform: 'linux',
+      list: () => {
+        throw new Error('no listing should happen');
+      },
+    });
+    expect(found).toEqual({ path: '/usr/bin/google-chrome', source: CHROME_BIN_ENV });
+  });
+});
