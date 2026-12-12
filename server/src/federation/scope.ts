@@ -272,7 +272,19 @@ export function mountFederationReads(db: Database.Database, cache: PtydCache = n
           { error: { code: 'bad_request', message: 'scope is "mine" or "team"' } },
           400,
         );
-      return c.json({ scope, chats: listChatsFor(db, c.get('user'), scope) });
+      // IN THE TEAM APP'S RAIL ORDER, not by recency: workspaces as its
+      // sidebar lists them, then each workspace's chats in the server-owned
+      // order (orderedTabsForWorkspace → sortSidebarTabs). Read off railFor so
+      // the two can never disagree about which chat comes first.
+      const rail = railFor(db, cache, c.get('user'));
+      const rank = new Map<string, number>();
+      for (const w of rail.workspaces)
+        for (const t of rail.tabs[w.id] ?? []) rank.set(t.id, rank.size);
+      const chats = listChatsFor(db, c.get('user'), scope).sort(
+        (a, b) =>
+          (rank.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (rank.get(b.id) ?? Number.MAX_SAFE_INTEGER),
+      );
+      return c.json({ scope, chats });
     });
     app.get('/federation/v1/chats/:tabId/events', async (c) => {
       const tabId = c.req.param('tabId');

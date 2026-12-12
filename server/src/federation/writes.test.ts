@@ -8,6 +8,7 @@ import { EventBus } from '../events.js';
 import { PtydCache } from '../ptyd-cache.js';
 import type { PtydClient } from '../ptyd-client/PtydClient.js';
 import { peersRoutes } from '../routes/peers.js';
+import { tabsRoutes } from '../routes/tabs.js';
 import { AgentSessionStore } from '../store/AgentSessionStore.js';
 import { PaneStore } from '../store/PaneStore.js';
 import { TabStore } from '../store/TabStore.js';
@@ -112,6 +113,8 @@ function team(bridgeReply: ReturnType<AgentBridge['send']> = { ok: true, queued:
     ws,
     boWs,
     spawned,
+    ptyd,
+    cache,
     as: (l: string) => {
       caller = l;
     },
@@ -354,5 +357,37 @@ describe('the Mac relays the rail and a create; the peer decides', () => {
       { method: 'POST' },
     );
     expect(agent.status).toBe(403);
+  });
+});
+
+describe("ORDER: the rail and the chat list both come out in the team app's own sidebar order", () => {
+  it('matches GET /api/tabs?workspaceId= row for row, even where recency would say otherwise', async () => {
+    const { db, ws, ids, ptyd, cache, as, app } = team();
+    // Recency now says: install-chat, ana-team, bo-team (newest first)…
+    const now = Date.now();
+    db.prepare('UPDATE tabs SET last_activity_at = ? WHERE id = ?').run(now, ids.unowned);
+    db.prepare('UPDATE tabs SET last_activity_at = ? WHERE id = ?').run(now - 1000, ids.anaTeam);
+    db.prepare('UPDATE tabs SET last_activity_at = ? WHERE id = ?').run(now - 2000, ids.boTeam);
+    // …and the team app's own list, as an admin sees it (no list filter):
+    const teamApp = new Hono().route(
+      '/api/tabs',
+      tabsRoutes({ db, ptyd, cache, events: new EventBus() }),
+    );
+    const own = (await (await teamApp.request(`/api/tabs?workspaceId=${ws}`)).json()) as {
+      name: string;
+    }[];
+    as('boss@example.com');
+    const rail = (await (await app.request('/federation/v1/rail')).json()) as {
+      tabs: Record<string, { name: string }[]>;
+    };
+    const list = (await (await app.request('/federation/v1/chats?scope=team')).json()) as {
+      chats: { name: string }[];
+    };
+    const ownNames = own.map((t) => t.name);
+    expect(rail.tabs[ws]?.map((t) => t.name)).toEqual(ownNames);
+    // The chat list holds only chats (agents) the scope allows — but in that same order.
+    const listNames = list.chats.map((c) => c.name);
+    expect(listNames).toEqual(ownNames.filter((n) => listNames.includes(n)));
+    expect(listNames).not.toEqual(['install-chat', 'ana-team', 'bo-team']);
   });
 });
