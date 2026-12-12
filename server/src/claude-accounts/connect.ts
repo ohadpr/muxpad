@@ -180,7 +180,7 @@ const live = new Set<ChildProcessWithoutNullStreams>();
 let hooked = false;
 function reapOnExit(child: ChildProcessWithoutNullStreams): void {
   live.add(child);
-  child.once('exit', () => live.delete(child));
+  child.once('close', () => live.delete(child));
   if (hooked) return;
   hooked = true;
   process.once('exit', () => {
@@ -190,6 +190,7 @@ function reapOnExit(child: ChildProcessWithoutNullStreams): void {
 
 export class ClaudeConnector {
   private readonly sessions = new Map<string, Session>();
+  private readonly closing = new Set<Session>();
   constructor(
     private readonly opts: {
       dir?: string;
@@ -212,10 +213,13 @@ export class ClaudeConnector {
   }
 
   private end(s: Session): void {
+    if (!this.sessions.delete(s.id)) return;
     clearTimeout(s.timer);
-    this.sessions.delete(s.id);
-    live.delete(s.child);
-    if (!s.exited) s.child.kill('SIGTERM');
+    if (!s.exited) {
+      this.closing.add(s);
+      s.child.kill('SIGTERM');
+    }
+    for (const waiter of s.waiters) waiter();
   }
 
   cancel(ownerId: string): boolean {
@@ -236,9 +240,10 @@ export class ClaudeConnector {
     const bin = this.opts.bin === undefined ? findClaudeBin() : this.opts.bin;
     if (!bin) throw new Error('Claude Code is not installed on this server (no `claude` found)');
     const plan = withConfigLock(this.dir, () => {
-      const activeIds = [...this.sessions.values()].map((x) => x.accountId);
+      const active = [...this.sessions.values(), ...this.closing];
+      const activeIds = active.map((x) => x.accountId);
       const p = planOwnedAccount(this.dir, owner, accountId, activeIds);
-      if ([...this.sessions.values()].some((x) => x.configDir === p.configDir))
+      if (active.some((x) => x.configDir === p.configDir))
         throw new Error(`A sign-in for "${p.id}" is already in progress`);
       prepareOwnedProfile(this.dir, p.configDir, owner.id);
       return p;
@@ -284,8 +289,10 @@ export class ClaudeConnector {
       s.exited ??= { code: null };
       poke();
     });
-    child.on('exit', (code) => {
+    // 'close' waits for stdout to finish, including the success message.
+    child.on('close', (code) => {
       s.exited = { code };
+      this.closing.delete(s);
       poke();
     });
     this.sessions.set(id, s);
@@ -295,6 +302,7 @@ export class ClaudeConnector {
       () => authUrlFrom(s.stdout) ?? (s.exited ? false : null),
       this.opts.urlWaitMs ?? URL_WAIT_MS,
     );
+    if (!this.sessions.has(s.id)) throw new Error('This sign-in has ended. Start again.');
     if (!url) {
       const why = lastComplaint(s.stderr) || 'Claude Code did not offer a sign-in link';
       this.end(s);
@@ -340,9 +348,13 @@ export class ClaudeConnector {
             : null,
       this.opts.exchangeWaitMs ?? EXCHANGE_WAIT_MS,
     );
+    if (!this.sessions.has(s.id))
+      return { ok: false, error: 'This sign-in has ended. Start again.', retry: false };
     if (settled === 'complaint' && !s.exited) {
       // Give an exit that is already on its way a moment to land first.
       await this.until(s, () => (s.exited ? true : null), 1_500);
+      if (!this.sessions.has(s.id))
+        return { ok: false, error: 'This sign-in has ended. Start again.', retry: false };
     }
     // Re-read through a function: TypeScript narrowed `s.exited` to null at
     // the check above and cannot know the exit handler has since run.
@@ -402,6 +414,10 @@ export class ClaudeConnector {
   private until<T>(s: Session, test: () => T | null, ms: number): Promise<T | null> {
     return new Promise((resolve) => {
       const check = () => {
+        if (!this.sessions.has(s.id)) {
+          done(null);
+          return true;
+        }
         const v = test();
         if (v === null) return false;
         done(v);

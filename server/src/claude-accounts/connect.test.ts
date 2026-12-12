@@ -14,6 +14,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClaudeConnector, authUrlFrom, loginEnv } from './connect.js';
 import { PersonalProfileShared, SHARED, ensurePoolRoot, ownedAccountId } from './enroll.js';
@@ -186,6 +187,26 @@ describe('connecting a subscription with no terminal', () => {
     const s = await c.start(alice);
     expect(await c.submit(s.id, bob.id, GOOD)).toMatchObject({ ok: false, retry: false });
     expect(await c.submit(s.id, alice.id, GOOD)).toMatchObject({ ok: true });
+  });
+
+  it('does not enroll a sign-in canceled while the CLI is exchanging the code', async () => {
+    const child = Object.assign(new EventEmitter(), {
+      stdin: new PassThrough(),
+      stdout: new PassThrough(),
+      stderr: new PassThrough(),
+      kill: vi.fn(),
+    });
+    const c = connector({ spawn: () => child as unknown as ChildProcessWithoutNullStreams });
+    const started = c.start(alice);
+    child.stdout.write('https://claude.ai/oauth/authorize?abc123\n');
+    const session = await started;
+    const submitted = c.submit(session.id, alice.id, GOOD);
+    expect(c.cancel(alice.id)).toBe(true);
+    child.stdout.write('Login successful.\n');
+    child.emit('exit', 0);
+    child.emit('close', 0);
+    expect(await submitted).toMatchObject({ ok: false, retry: false });
+    expect(readAccountConfig(root)).toBeNull();
   });
 
   it('a CLI that offers no link is an error naming what it said', async () => {
@@ -376,3 +397,5 @@ describe('the pieces', () => {
     expect(env.PATH).toBe('/bin');
   });
 });
+import type { ChildProcessWithoutNullStreams } from 'node:child_process';
+import { EventEmitter } from 'node:events';
