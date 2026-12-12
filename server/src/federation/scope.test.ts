@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Hono } from 'hono';
@@ -72,14 +72,6 @@ function team() {
     anaRetired: make(ana, 'ana-retired', { ws: shared }),
   };
   db.prepare('UPDATE tabs SET retired_at = 1 WHERE id = ?').run(ids.anaRetired);
-
-  // Transcripts (codex: muxpad's own normalized log under the data dir).
-  const tdir = join(dataDir, 'agent-transcripts');
-  mkdirSync(tdir, { recursive: true });
-  const line = (text: string) => `${JSON.stringify({ kind: 'user', id: text, ts: 1, text })}\n`;
-  writeFileSync(join(tdir, 'sid-bo-team.jsonl'), line('hello from bo'));
-  writeFileSync(join(tdir, 'sid-bo-priv.jsonl'), line('bo secret'));
-  writeFileSync(join(tdir, 'sid-ana-team.jsonl'), line('hello from ana'));
 
   let caller = 'ana@example.com';
   const app = createFederationApp({
@@ -161,7 +153,7 @@ describe('the widen switch', () => {
 });
 
 describe('the personal side relays, it does not trim', () => {
-  it('/api/peers/:id/chats is exactly what the peer decided', async () => {
+  it('/api/peers/:id/rail is exactly what the peer decided', async () => {
     const { app } = team();
     const dataDir = mkdtempSync(join(tmpdir(), 'muxpad-mac-'));
     writeFileSync(
@@ -174,10 +166,9 @@ describe('the personal side relays, it does not trim', () => {
       return app.request(new URL(u).pathname + new URL(u).search);
     }) as unknown as typeof fetch;
     const mac = new Hono().route('/api/peers', peersRoutes({ dataDir, fetch: f }));
-    const viaMac = await (await mac.request('/api/peers/team/chats?scope=team')).json();
-    const direct = await (await app.request('/federation/v1/chats?scope=team')).json();
+    const viaMac = await (await mac.request('/api/peers/team/rail')).json();
+    const direct = await (await app.request('/federation/v1/rail')).json();
     expect(viaMac).toEqual(direct);
-    expect(urls).toEqual(['http://100.64.0.10:7830/federation/v1/chats?scope=team']);
-    expect((await mac.request('/api/peers/team/chats?scope=all')).status).toBe(400);
+    expect(urls).toEqual(['http://100.64.0.10:7830/federation/v1/rail']);
   });
 });

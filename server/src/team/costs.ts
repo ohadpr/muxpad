@@ -116,22 +116,6 @@ export function spentByUser(db: Database.Database, userId: string, now = Date.no
   );
 }
 
-export function spentByTab(db: Database.Database, tabId: string, now = Date.now()): number {
-  if (!hasUsage(db)) return 0;
-  return (
-    (
-      db
-        // A chat's spend includes what its CURRENT panes spent elsewhere: a
-        // pane moved into a fresh tab carries its history (review R1, A4).
-        .prepare(
-          `SELECT SUM(cost_usd) AS s FROM usage_events
-            WHERE (tab_id = ? OR pane_id IN (SELECT id FROM panes WHERE tab_id = ?)) AND at > ?`,
-        )
-        .get(tabId, tabId, now - WINDOW_MS) as { s: number | null }
-    ).s ?? 0
-  );
-}
-
 /**
  * Review R2 (B4): the chats in a tab's SPAWN TREE — up `spawned_by` to the
  * root, then every descendant. A sub-agent shares its spawner's agent budget,

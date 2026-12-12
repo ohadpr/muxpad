@@ -14,7 +14,7 @@ import { openDb } from '../store/db.js';
 import { attachWsServer } from '../ws.js';
 import { UserStore } from './UserStore.js';
 import { runAs } from './actor.js';
-import { capBreachForPane, recordUsage, spentByTab } from './costs.js';
+import { capBreachForPane, recordUsage, spentByTree } from './costs.js';
 
 /** Review R1 — caps hold through moves (A4), dispatch (A5), backends (A7), failures (A8). */
 afterEach(() => vi.unstubAllEnvs());
@@ -40,7 +40,7 @@ describe('A4: a chat’s cap follows its pane', () => {
     expect(capBreachForPane(db, pane.id)?.scope).toBe('agent');
     db.prepare('UPDATE panes SET tab_id = ? WHERE id = ?').run(empty.id, pane.id);
     expect(capBreachForPane(db, pane.id)?.scope).toBe('agent');
-    expect(spentByTab(db, empty.id)).toBe(6);
+    expect(spentByTree(db, empty.id)).toBe(6);
   });
 });
 

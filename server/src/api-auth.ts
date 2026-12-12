@@ -94,25 +94,6 @@ export function markBrowserIssued(): void {
   }
 }
 
-/** Replace the install key if a browser ever held it. Returns true if rotated. */
-export function rotateIfBrowserIssued(dataDir: string): boolean {
-  const marker = join(dataDir, BROWSER_ISSUED);
-  try {
-    readFileSync(marker);
-  } catch {
-    return false;
-  }
-  const fresh = randomBytes(32).toString('hex');
-  writeFileSync(join(dataDir, FILE), `${fresh}\n`, { mode: 0o600 });
-  secret = fresh;
-  try {
-    unlinkSync(marker);
-  } catch {
-    /* rotated either way */
-  }
-  return true;
-}
-
 /** Marker: this key was minted (or re-minted) by a team-mode boot. */
 const TEAM_ADOPTED = 'api-secret.team-adopted';
 

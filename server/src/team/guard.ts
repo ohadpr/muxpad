@@ -162,7 +162,6 @@ export const API_POLICY: Record<string, Rule> = {
   // the machine reads). Writing is an ordinary team act; the route itself
   // never hands a value to a browser, only to a pane that proved itself.
   secrets: 'team',
-  review: 'team',
   voice: 'team',
   'agent-launch': 'team',
   search: 'team', // per-hit filter, routes/search.ts

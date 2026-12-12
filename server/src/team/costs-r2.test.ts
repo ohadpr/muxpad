@@ -107,7 +107,7 @@ describe('D8: cap and dashboard queries seek by time, not scan the ledger', () =
 
   it('the per-chat cap query, the tree query and the dashboard', async () => {
     const { db, ana, chat } = world();
-    const { spentByTab, spentByTree, usageSummary } = await import('./costs.js');
+    const { spentByTree, spentByUser, usageSummary } = await import('./costs.js');
     const c = chat(ana);
     // Capture the SQL the real functions run, then ask SQLite how it runs it.
     const seen: string[] = [];
@@ -116,7 +116,7 @@ describe('D8: cap and dashboard queries seek by time, not scan the ledger', () =
       if (/usage_events/.test(sql)) seen.push(sql);
       return prepare(sql);
     };
-    spentByTab(db, c.tab.id);
+    spentByUser(db, ana.id);
     spentByTree(db, c.tab.id);
     usageSummary(db);
     (db as { prepare: unknown }).prepare = prepare;

@@ -1,10 +1,7 @@
-import type { ChatEvent, Tab, Workspace } from '@muxpad/shared';
+import type { Tab, Workspace } from '@muxpad/shared';
 import type Database from 'better-sqlite3';
 import type { Hono } from 'hono';
-import { parseTailEvents } from '../chat/last-message.js';
-import { readTranscriptForPane } from '../chat/transcript-access.js';
 import { PtydCache, decorateWorkspace } from '../ptyd-cache.js';
-import { AgentSessionStore } from '../store/AgentSessionStore.js';
 import { WorkspaceStore } from '../store/WorkspaceStore.js';
 import { clockSnapshot } from '../tab-clock.js';
 import { tabLifecycle } from '../tab-clock.js';
@@ -24,24 +21,10 @@ import type { FedEnv } from './listener.js';
  * a wider list to trim. Same principle as the archive's node-side scope
  * filter (team/archive-r3.test.ts): the side that owns the rows filters them.
  *
- * ── ADMIN IS A CAPABILITY, NOT A LENS ─────────────────────────────────────
- * The caller is judged as a MEMBER, whatever their role. An admin browsing
- * the team app sees everyone's private chats because admin rules say so
- * (access.ts seeOwned); the federated view does not inherit that. Private
- * stays private: another person's private chat — or a chat in another
- * person's private workspace — never crosses, under any scope, to anyone.
- *
- * ── TWO SCOPES ────────────────────────────────────────────────────────────
- *   mine  (default)  chats the caller OWNS, private ones included.
- *   team             mine + every chat a member may watch: team-visible chats
- *                    in team-visible workspaces (or in the caller's own
- *                    private workspace). This is the team app's member view.
- *
- * Why "mine" is the default and not the member view: team mode is
- * team-visible BY DEFAULT, so the member view is every colleague's chat — the
- * "i dont want to pull alona's views" the owner ruled out. There is no
- * per-person "shared with me" in team mode yet; when there is, it belongs in
- * `mine`. See docs/team/FEDERATION.md, "Visibility".
+ * ── TWO ENDPOINTS ─────────────────────────────────────────────────────────
+ *   /federation/v1/rail   the mirror of the team app's own sidebar for this
+ *                         caller, using their real role (docs/team/FEDERATION.md).
+ *   /federation/v1/chats  legacy summary list (member lens: `mine` or `team`).
  */
 
 export type FedScope = 'mine' | 'team';
@@ -163,9 +146,6 @@ export function listChatsFor(
     .filter((r) => canSeeTab(db, lens, r.id))
     .map((r) => toChat(r, user, tabLifecycle(db, r.id, now).done));
 }
-
-/** Most a single open ships: the recent tail, like the chat socket's first window. */
-const TAB_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 /**
  * THE RAIL, AS THE TEAM APP DRAWS IT FOR THIS PERSON — a mirror, not a summary.

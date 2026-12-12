@@ -20,7 +20,7 @@ import type { FedEnv } from './listener.js';
  * WHO: the whois-named caller, as resolved by the listener — the same
  * identity the reads use. No header, no second credential.
  */
-export const FED_CREATE_PATH = /^\/federation\/v1\/workspaces\/[A-Za-z0-9_-]{1,64}\/chats$/;
+const FED_CREATE_PATH = /^\/federation\/v1\/workspaces\/[A-Za-z0-9_-]{1,64}\/chats$/;
 /** The ONLY paths a non-GET may reach on the federation listener. */
 export const fedWriteAllowed = (method: string, path: string) =>
   method === 'POST' && FED_CREATE_PATH.test(path);

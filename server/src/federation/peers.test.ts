@@ -110,12 +110,12 @@ describe('/api/peers', () => {
       '/api/peers',
       peersRoutes({ dataDir: dir({ peers: [TEAM] }), fetch: f }),
     );
-    const res = await app.request('/api/peers/team/whoami');
+    const res = await app.request('/api/peers/team/rail');
     expect(res.status).toBe(502);
     expect(await res.json()).toMatchObject({
       error: { code: 'unidentified', peerStatus: 401 },
     });
-    expect((await app.request('/api/peers/nope/whoami')).status).toBe(404);
+    expect((await app.request('/api/peers/nope/rail')).status).toBe(404);
   });
 
   it('is not mounted on a team install', () => {

@@ -8,7 +8,7 @@ import {
   initApiAuth,
   markBrowserIssued,
   resetApiAuthForTest,
-  rotateIfBrowserIssued,
+  rotateForTeamMode,
 } from '../api-auth.js';
 import { __resetPaneKeys, initPaneKeys, paneKeyFor, verifyPaneKey } from '../pane-key.js';
 import { PaneStore } from '../store/PaneStore.js';
@@ -194,15 +194,14 @@ describe('I5: a key handed to a browser in solo mode dies with the switch to tea
     const d = mkdtempSync(join(tmpdir(), 'muxpad-r1-rot-'));
     initApiAuth(d);
     const before = apiCredential();
-    expect(rotateIfBrowserIssued(d)).toBe(false);
     markBrowserIssued();
     expect(existsSync(join(d, 'api-secret.browser-issued'))).toBe(true);
-    expect(rotateIfBrowserIssued(d)).toBe(true);
+    expect(rotateForTeamMode(d)).toBe(true);
     const after = apiCredential();
     expect(after).not.toBe(before);
     expect(readFileSync(join(d, 'api-secret'), 'utf8').trim()).toBe(after);
     expect(existsSync(join(d, 'api-secret.browser-issued'))).toBe(false);
-    expect(rotateIfBrowserIssued(d)).toBe(false);
+    expect(rotateForTeamMode(d)).toBe(false);
     initApiAuth(dir);
   });
 });

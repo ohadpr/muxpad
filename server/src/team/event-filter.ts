@@ -26,11 +26,6 @@ import { sessionAccessFilter } from './session-access.js';
  * a stale copy.
  */
 
-/** Kept for tests that used to reset the "anything private?" cache. The
- *  cache is gone (review R1, V14): it let a row that turned private within
- *  its 500ms window reach everyone unfiltered. */
-export function resetEventFilterCache(): void {}
-
 /**
  * What ONE subscriber has been shown (review R1, V14). Seeded with every row
  * visible to it when it subscribed, then kept current as events pass. Lets the

@@ -365,7 +365,7 @@ function setBrowserCredential(c: Context): void {
   const key = apiCredential();
   if (!key) return;
   // Remember that a browser holds it: switching this install to team sign-in
-  // later rotates the key (api-auth.ts rotateIfBrowserIssued).
+  // later rotates the key (api-auth.ts rotateForTeamMode).
   markBrowserIssued();
   const secure = new URL(c.req.url).protocol === 'https:' ? '; Secure' : '';
   c.header(

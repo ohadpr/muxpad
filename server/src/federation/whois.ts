@@ -26,7 +26,7 @@ export type WhoisAnswer = { ok: true; login: string } | { ok: false; why: string
 export type Whois = (addr: string) => Promise<WhoisAnswer>;
 
 /** tailscaled's LocalAPI socket on Linux (the team VM). */
-export const DEFAULT_TAILSCALED_SOCKET = '/var/run/tailscale/tailscaled.sock';
+const DEFAULT_TAILSCALED_SOCKET = '/var/run/tailscale/tailscaled.sock';
 
 /**
  * Turn tailscaled's whois JSON into a person, or a reason there is none.

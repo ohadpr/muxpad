@@ -306,5 +306,3 @@ export function runTeamMigrations(db: Database.Database): void {
     })();
   }
 }
-
-export { hasColumn };

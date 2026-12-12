@@ -19,7 +19,7 @@ import {
   capBreachForPane,
   onSpend,
   recordUsage,
-  spentByTab,
+  spentByTree,
   spentByUser,
 } from './costs.js';
 import { TEST_PROXY_SECRET, asPerson } from './test-support.js';
@@ -55,7 +55,7 @@ describe('recordUsage turns running totals into per-turn spend', () => {
     expect(rec(1.2)).toBe(0);
     expect(rec(0)).toBe(0); // a crash result
     expect(rec(0.3)).toBeCloseTo(0.3); // /clear reset the running total
-    expect(spentByTab(db, tab.id)).toBeCloseTo(1.5);
+    expect(spentByTree(db, tab.id)).toBeCloseTo(1.5);
     expect(spentByUser(db, ana.id)).toBeCloseTo(1.5);
   });
 

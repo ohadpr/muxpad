@@ -13,13 +13,12 @@ import { WorkspaceStore } from '../store/WorkspaceStore.js';
 import { openDb } from '../store/db.js';
 import { UserStore } from './UserStore.js';
 import { runAs } from './actor.js';
-import { filterEventFor, resetEventFilterCache } from './event-filter.js';
+import { filterEventFor } from './event-filter.js';
 import { pushRecipients, recordPushOwner } from './push-scope.js';
 import { TEST_PROXY_SECRET, asPerson } from './test-support.js';
 
 afterEach(() => {
   vi.unstubAllEnvs();
-  resetEventFilterCache();
 });
 
 /**

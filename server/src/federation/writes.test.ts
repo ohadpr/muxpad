@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Hono } from 'hono';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { AgentBridge } from '../agent-bridge.js';
 import { EventBus } from '../events.js';
 import { PtydCache } from '../ptyd-cache.js';
 import type { PtydClient } from '../ptyd-client/PtydClient.js';
@@ -24,7 +23,7 @@ import { mountFederationWrites } from './writes.js';
 afterEach(() => vi.unstubAllEnvs());
 
 /** ana and bo are members, boss is an admin; one chat of each kind. */
-function team(bridgeReply: ReturnType<AgentBridge['send']> = { ok: true, queued: false }) {
+function team() {
   vi.stubEnv('MUXPAD_AUTH_MODE', 'tailscale');
   vi.stubEnv('MUXPAD_HOST', '127.0.0.1');
   vi.stubEnv('MUXPAD_ADMINS', 'boss@example.com');
@@ -40,13 +39,11 @@ function team(bridgeReply: ReturnType<AgentBridge['send']> = { ok: true, queued:
   const ws = runAs({ kind: 'user', user: ana }, () =>
     new WorkspaceStore(db).create({ name: 'Shared' }),
   ).id;
-  const paneOf: Record<string, string> = {};
   const make = (who: typeof ana | null, name: string, opts: { priv?: boolean } = {}) => {
     const create = () => {
       const t = tabs.create({ name, layout: 'x' as never, workspace_id: ws });
       const p = panes.create({ tab_id: t.id, face: 'chat' });
       sessions.register({ pane_id: p.id, assistant: 'codex', session_id: null });
-      paneOf[t.id] = p.id;
       return t;
     };
     const t = who ? runAs({ kind: 'user', user: who }, create) : create();
@@ -59,13 +56,6 @@ function team(bridgeReply: ReturnType<AgentBridge['send']> = { ok: true, queued:
     boPriv: make(bo, 'bo-private', { priv: true }),
     unowned: make(null, 'install-chat'),
   };
-  const sent: { paneId: string; text: string }[] = [];
-  const bridge = {
-    send: (paneId: string, text: string) => {
-      sent.push({ paneId, text });
-      return bridgeReply;
-    },
-  } as unknown as AgentBridge;
   const spawned: string[] = [];
   const ptyd = {
     socketPath: '/tmp/muxpad-fed-writes.sock',
@@ -92,22 +82,10 @@ function team(bridgeReply: ReturnType<AgentBridge['send']> = { ok: true, queued:
       mountFederationWrites(db, { bootstrap: { db, ptyd, cache, events: new EventBus() } })(a);
     },
   });
-  const send = async (login: string, tabId: string, body: unknown = { text: 'hi there' }) => {
-    caller = login;
-    const res = await app.request(`/federation/v1/chats/${tabId}/messages`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-    return { status: res.status, body: (await res.json()) as Record<string, unknown> };
-  };
   return {
     db,
     app,
     ids,
-    sent,
-    send,
-    paneOf,
     ws,
     boWs,
     spawned,

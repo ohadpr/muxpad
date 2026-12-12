@@ -165,21 +165,6 @@ export function peersRoutes(deps: PeersRouteDeps) {
     }),
   );
 
-  app.get('/:id/whoami', async (c) => {
-    const peer = find(c.req.param('id'));
-    if (!peer) return missing(c, c.req.param('id'));
-    return relay(c, await peerGet(peer, '/federation/v1/whoami', opts));
-  });
-
-  app.get('/:id/chats', async (c) => {
-    const peer = find(c.req.param('id'));
-    if (!peer) return missing(c, c.req.param('id'));
-    const scope = c.req.query('scope') ?? 'mine';
-    if (scope !== 'mine' && scope !== 'team')
-      return c.json({ error: { code: 'bad_request', message: 'scope is "mine" or "team"' } }, 400);
-    return relay(c, await peerGet(peer, `/federation/v1/chats?scope=${scope}`, opts));
-  });
-
   // THE PEER'S RAIL, verbatim: its own workspace and tab lists for this person.
   app.get('/:id/rail', async (c) => {
     const peer = find(c.req.param('id'));
