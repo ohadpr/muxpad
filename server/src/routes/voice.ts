@@ -1,4 +1,7 @@
+import type Database from 'better-sqlite3';
 import { Hono } from 'hono';
+import { canActOnPane } from '../team/access.js';
+import { isAdmin, principalOf, principalUser, teamAuthConfig } from '../team/identity.js';
 import type { VoiceSessionManager } from '../voice/VoiceSessionManager.js';
 import { MAX_SDP_CHARS, VoiceError } from '../voice/live.js';
 
@@ -24,7 +27,10 @@ import { MAX_SDP_CHARS, VoiceError } from '../voice/live.js';
  * call: one live session, a per-session TTL, a persisted daily minute ceiling.
  * Nothing here trusts a field from the client except the SDP it is relaying.
  */
-export function voiceRoutes(deps: { voice?: VoiceSessionManager | undefined }): Hono {
+export function voiceRoutes(deps: {
+  voice?: VoiceSessionManager | undefined;
+  db?: Database.Database | undefined;
+}): Hono {
   const app = new Hono();
 
   const unconfigured = {
@@ -51,8 +57,27 @@ export function voiceRoutes(deps: { voice?: VoiceSessionManager | undefined }): 
     } catch {
       return c.json({ error: { code: 'bad_request', message: 'expected a JSON body' } }, 400);
     }
+    const principal = principalOf(c);
+    if (
+      deps.db &&
+      teamAuthConfig().mode !== 'off' &&
+      typeof body.paneId === 'string' &&
+      body.paneId.trim() &&
+      !canActOnPane(deps.db, principal, body.paneId.trim())
+    ) {
+      return c.json(
+        {
+          error: { code: 'forbidden', message: 'only the owner (or an admin) can drive this chat' },
+        },
+        403,
+      );
+    }
     try {
-      const started = await manager.start({ paneId: body.paneId, sdp: body.sdp });
+      const started = await manager.start({
+        paneId: body.paneId,
+        sdp: body.sdp,
+        starterUserId: principalUser(principal)?.id ?? null,
+      });
       return c.json(started, 200);
     } catch (err) {
       // VoiceError carries its own status, so the contract's code→status mapping
@@ -73,7 +98,24 @@ export function voiceRoutes(deps: { voice?: VoiceSessionManager | undefined }): 
   // caller wanted. Never 404 — that only teaches a client to stop retrying the
   // one call that stops the meter.
   app.delete('/session/:id', (c) => {
-    deps.voice?.stop(c.req.param('id'), 'client');
+    const id = c.req.param('id');
+    const manager = deps.voice;
+    if (manager && teamAuthConfig().mode !== 'off') {
+      const principal = principalOf(c);
+      const ownerId = manager.starterOf(id);
+      if (ownerId !== null && !isAdmin(principal) && principalUser(principal)?.id !== ownerId) {
+        return c.json(
+          {
+            error: {
+              code: 'forbidden',
+              message: 'only the caller (or an admin) can end this voice session',
+            },
+          },
+          403,
+        );
+      }
+    }
+    manager?.stop(id, 'client');
     return c.body(null, 204);
   });
 

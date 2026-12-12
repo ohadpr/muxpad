@@ -1,6 +1,9 @@
-import { Hono } from 'hono';
+import type Database from 'better-sqlite3';
+import { type Context, Hono } from 'hono';
 import { verifyPaneKey } from '../pane-key.js';
 import { SecretStore, validName } from '../secrets/SecretStore.js';
+import { canActOnPane, canSeePane } from '../team/access.js';
+import { principalOf, teamAuthConfig } from '../team/identity.js';
 
 /**
  * ── THE POINT OF ALL OF THIS IS THE ASK, NOT THE STORE ──────────────────
@@ -49,6 +52,7 @@ const err = (code: string, message: string) => ({ error: { code, message } });
 
 export function secretsRoutes(deps: {
   dataDir: string;
+  db?: Database.Database;
   now?: () => number;
 }): Hono {
   const app = new Hono();
@@ -65,10 +69,23 @@ export function secretsRoutes(deps: {
       } else if (r.state !== 'pending' && now() >= r.expires_at) pending.delete(id);
   };
 
-  /** A caller is a PANE that can prove it — the same proof Slack asks for. */
-  const callerPane = (c: {
-    req: { query: (k: string) => string | undefined; header: (k: string) => string | undefined };
-  }): string | null => {
+  const canSeeRequest = (c: Context, paneId: string): boolean => {
+    if (!deps.db || teamAuthConfig().mode === 'off') return true;
+    return canSeePane(deps.db, principalOf(c), paneId);
+  };
+  const canActRequest = (c: Context, paneId: string): boolean => {
+    if (!deps.db || teamAuthConfig().mode === 'off') return true;
+    return canActOnPane(deps.db, principalOf(c), paneId);
+  };
+
+  /** A caller is a PANE that can prove it — in team mode, trust only the
+   *  resolved principal (which also verifies the pane still exists and its
+   *  owner is not disabled). */
+  const callerPane = (c: Context): string | null => {
+    if (teamAuthConfig().mode !== 'off') {
+      const p = principalOf(c);
+      return p?.kind === 'pane' ? p.paneId : null;
+    }
     const pane = c.req.query('pane') ?? c.req.header('x-muxpad-pane');
     const key = c.req.query('key') ?? c.req.header('x-muxpad-pane-key');
     if (!pane || !key || !verifyPaneKey(pane, key)) return null;
@@ -190,7 +207,9 @@ export function secretsRoutes(deps: {
     c.header('Cache-Control', 'no-store');
     const pane = c.req.query('pane');
     prune();
-    const mine = [...pending.values()].filter((r) => !pane || r.pane === pane);
+    const mine = [...pending.values()].filter(
+      (r) => (!pane || r.pane === pane) && canSeeRequest(c, r.pane),
+    );
     return c.json({ requests: mine });
   });
 
@@ -199,7 +218,9 @@ export function secretsRoutes(deps: {
     c.header('Cache-Control', 'no-store');
     prune();
     const r = pending.get(c.req.param('id'));
-    return r ? c.json(r) : c.json({ id: c.req.param('id'), state: 'expired' });
+    return r && canSeeRequest(c, r.pane)
+      ? c.json(r)
+      : c.json({ id: c.req.param('id'), state: 'expired' });
   });
 
   /**
@@ -210,8 +231,10 @@ export function secretsRoutes(deps: {
   app.post('/requests/:id', async (c) => {
     prune();
     const r = pending.get(c.req.param('id'));
-    if (!r || r.state !== 'pending')
+    if (!r || r.state !== 'pending' || !canSeeRequest(c, r.pane))
       return c.json(err('gone', 'that request is no longer waiting'), 404);
+    if (!canActRequest(c, r.pane))
+      return c.json(err('forbidden', 'only the owner (or an admin) can answer this request'), 403);
     const body = (await c.req.json().catch(() => null)) as {
       value?: unknown;
       note?: unknown;

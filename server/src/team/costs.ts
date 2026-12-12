@@ -245,7 +245,7 @@ export function capBreachForPane(db: Database.Database, paneId: string): CapBrea
  * turn would read as free, so the cap would never stop them. Refused at
  * admission — "usage unavailable" is not zero spend.
  */
-const UNMETERED = /--backend (codex|cursor|antigravity)\b/;
+const UNMETERED = /--backend(?:\s+|=)(codex(?:-app)?|cursor|antigravity)\b/;
 function unmeteredBreach(
   db: Database.Database,
   paneId: string,

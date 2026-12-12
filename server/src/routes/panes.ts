@@ -634,6 +634,9 @@ export function panesScopedRoutes(deps: {
       );
     }
     const kindFlip = patch.kind !== undefined && patch.kind !== p.kind;
+    if (kindFlip && patch.kind === 'shell' && memberWithoutTerminal(principalOf(c))) {
+      return c.json({ error: { code: 'forbidden', message: NO_TERMINAL } }, 403);
+    }
     if (!kindFlip && patch.url !== undefined && p.kind !== 'url') {
       return c.json(
         { error: { code: 'bad_request', message: 'only a web view has a url of its own' } },
@@ -1700,7 +1703,7 @@ export function panesScopedRoutes(deps: {
       }
       panes.setTab(id, dest.id);
       const finalDest = createdNewTab
-        ? dest
+        ? (tabs.getById(dest.id) ?? dest)
         : tabs.update(dest.id, { layout: appendLeafToLayout(dest.layout, id) });
       let updatedSource: typeof sourceTab | null = null;
       if (sourceEmpty) {

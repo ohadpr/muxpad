@@ -162,6 +162,7 @@ export interface VoiceSessionManagerDeps {
 interface LiveSession {
   id: string;
   paneId: string;
+  starterUserId: string | null;
   startedAt: number;
   deadline: number;
   ttlTimer: ReturnType<typeof setTimeout>;
@@ -333,7 +334,11 @@ export class VoiceSessionManager {
    * reach this port can spend the user's money here; these four gates are the
    * entire mitigation and none of them may be delegated to the client.
    */
-  async start(req: { paneId: unknown; sdp: unknown }): Promise<VoiceSessionStarted> {
+  async start(req: {
+    paneId: unknown;
+    sdp: unknown;
+    starterUserId?: string | null;
+  }): Promise<VoiceSessionStarted> {
     if (!this.exchange) {
       throw new VoiceError(
         'voice_unconfigured',
@@ -416,7 +421,14 @@ export class VoiceSessionManager {
     const deadline = startedAt + ttlMs;
     const ttlTimer = setTimeout(() => this.expire(answer.sessionId), ttlMs);
     ttlTimer.unref?.();
-    this.session = { id: answer.sessionId, paneId, startedAt, deadline, ttlTimer };
+    this.session = {
+      id: answer.sessionId,
+      paneId,
+      starterUserId: req.starterUserId ?? null,
+      startedAt,
+      deadline,
+      ttlTimer,
+    };
     this.starting = false;
     this.cancelDisconnect(paneId);
 
@@ -430,6 +442,12 @@ export class VoiceSessionManager {
         answer.expiresAt !== null && answer.expiresAt < deadline ? answer.expiresAt : deadline,
       voice: this.voice,
     };
+  }
+
+  /** Who started `sessionId`, or null when no matching live session exists. */
+  starterOf(sessionId: string): string | null {
+    const s = this.session;
+    return s && s.id === sessionId ? s.starterUserId : null;
   }
 
   /**

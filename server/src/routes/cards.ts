@@ -12,6 +12,9 @@ import { agentPaneForTab } from '../browser/ResumeAfterHandback.js';
 import type { EventBus } from '../events.js';
 import { TabCardStore } from '../store/TabCardStore.js';
 import { TabStore } from '../store/TabStore.js';
+import { viewerCronFilter } from '../team/access.js';
+import { recordAuthor, stampSend } from '../team/authorship.js';
+import { type Principal, principalOf } from '../team/identity.js';
 
 const SetSchema = z.object({
   content: z.string(),
@@ -58,16 +61,24 @@ export function cardWriters(
     // pattern escapes them — without this, a card called `a_b` would claim the
     // schedules of `axb`.
     const like = `%${card.replace(/([\\%_])/g, '\\$1')}%`;
+    const seesCron = viewerCronFilter();
     return (
       db
         .prepare(
-          `SELECT name, enabled FROM crons
+          `SELECT name, enabled, owner_id, visibility FROM crons
              WHERE card = ?
                 OR prompt LIKE ? ESCAPE '\\'
              ORDER BY enabled DESC, name`,
         )
-        .all(card, like) as Array<{ name: string; enabled: number }>
-    ).map((r) => ({ name: r.name, enabled: r.enabled === 1 }));
+        .all(card, like) as Array<{
+        name: string;
+        enabled: number;
+        owner_id: string | null;
+        visibility: string;
+      }>
+    )
+      .filter((r) => seesCron(r))
+      .map((r) => ({ name: r.name, enabled: r.enabled === 1 }));
   } catch {
     // An older database with no `card` column must not break a deletion: the
     // card still goes, the chat just hears nothing about writers.
@@ -127,6 +138,7 @@ export type ToldResult = { ok: true; queued: boolean } | { ok: false; reason: st
  */
 function tellChat(
   deps: { db: Database.Database; agentBridge?: Pick<AgentBridge, 'send'> | undefined },
+  principal: Principal | null,
   retired: boolean,
   tabId: string,
   text: string,
@@ -135,7 +147,10 @@ function tellChat(
   const pane = agentPaneForTab(deps.db, tabId);
   if (!pane) return { ok: false, reason: 'that chat has no agent to tell' };
   if (!deps.agentBridge) return { ok: false, reason: 'agent relay unavailable' };
-  return deps.agentBridge.send(pane, text);
+  const stamped = stampSend(deps.db, principal, pane, text);
+  const res = deps.agentBridge.send(pane, stamped);
+  if (res.ok) recordAuthor(deps.db, principal, pane, stamped);
+  return res;
 }
 
 export function cardsRoutes(deps: {
@@ -247,6 +262,7 @@ export function cardsRoutes(deps: {
     const writers = cardWriters(deps.db, name);
     const told = tellChat(
       deps,
+      principalOf(c),
       isRetired(tabId),
       tabId,
       cardRemovalMessage(name, writers, 'cards-page'),
@@ -273,7 +289,13 @@ export function cardsRoutes(deps: {
       .safeParse(await c.req.json().catch(() => null));
     if (!parsed.success)
       return c.json(bad(`body must be {text}, 1–${CARD_REQUEST_MAX_CHARS} characters`), 400);
-    const told = tellChat(deps, isRetired(tabId), tabId, cardChangeMessage(name, parsed.data.text));
+    const told = tellChat(
+      deps,
+      principalOf(c),
+      isRetired(tabId),
+      tabId,
+      cardChangeMessage(name, parsed.data.text),
+    );
     return c.json({ told }, told.ok ? 202 : 409);
   });
 

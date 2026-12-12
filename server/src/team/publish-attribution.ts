@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3';
 import type { MiddlewareHandler } from 'hono';
 import { findExistingSlug, publicDirOf } from '../routes/publish.js';
-import { canActOnPane, canSeeTab } from './access.js';
+import { accessReader, canActOnPane, canSeeTab } from './access.js';
 import { currentPrincipal } from './actor.js';
 import { recordAudit } from './audit.js';
 import { type Principal, isAdmin, principalOf, principalUser, teamAuthConfig } from './identity.js';
@@ -208,7 +208,7 @@ export function publishAttribution(deps: {
           !p ||
           p.kind === 'system' ||
           isAdmin(p) ||
-          canSeeTab(deps.db, p, tab);
+          (accessReader(deps.db).tab(tab) !== null && canSeeTab(deps.db, p, tab));
         const publishes = (body.publishes as Array<{ slug: string; origin_tab?: unknown }>).map(
           (row) => ({
             ...row,

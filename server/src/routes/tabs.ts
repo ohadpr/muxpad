@@ -41,7 +41,7 @@ import {
 import { decorateSelectedTabs, liveCorpusTabs, orderedTabsForWorkspace } from '../tab-list.js';
 import { retireChat } from '../tab-retire.js';
 import { UserStore } from '../team/UserStore.js';
-import { viewerTabFilter, viewerWorkspaceFilter } from '../team/access.js';
+import { canActOnTab, viewerTabFilter, viewerWorkspaceFilter } from '../team/access.js';
 import { currentPrincipal, runAs } from '../team/actor.js';
 import { listAuthors } from '../team/authorship.js';
 import { principalOf } from '../team/identity.js';
@@ -921,6 +921,12 @@ export function tabsRoutes(deps: {
     if (newParent !== undefined && newParent !== null) {
       if (newParent === id)
         return c.json({ error: { code: 'conflict', message: 'a chat cannot adopt itself' } }, 409);
+      const p = principalOf(c);
+      if (p && !canActOnTab(deps.db, p, newParent))
+        return c.json(
+          { error: { code: 'forbidden', message: 'the destination chat is not yours' } },
+          403,
+        );
       if (!tabs.getById(newParent))
         return c.json({ error: { code: 'not_found', message: 'parent chat not found' } }, 404);
       if (tabs.wouldCycle(id, newParent))

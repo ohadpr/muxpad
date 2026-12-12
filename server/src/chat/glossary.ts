@@ -1,6 +1,7 @@
 import { readdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import type Database from 'better-sqlite3';
+import { teamAuthConfig } from '../team/identity.js';
 
 /**
  * The vocabulary a speech-to-text pass needs in order to stop mangling this
@@ -142,14 +143,21 @@ export function liveNames(db: Database.Database, dataDir: string): string[] {
     }
   };
 
+  const teamMode = teamAuthConfig().mode !== 'off';
   const workspaces = rows<{ name: string }>(
-    `SELECT name FROM workspaces ORDER BY updated_at DESC LIMIT ${PER_SOURCE_LIMIT}`,
+    teamMode
+      ? `SELECT name FROM workspaces WHERE COALESCE(visibility, 'team') != 'private' ORDER BY updated_at DESC LIMIT ${PER_SOURCE_LIMIT}`
+      : `SELECT name FROM workspaces ORDER BY updated_at DESC LIMIT ${PER_SOURCE_LIMIT}`,
   ).map((r) => r.name);
   const tabs = rows<{ name: string }>(
-    `SELECT name FROM tabs ORDER BY updated_at DESC LIMIT ${PER_SOURCE_LIMIT}`,
+    teamMode
+      ? `SELECT t.name FROM tabs t LEFT JOIN workspaces w ON w.id = t.workspace_id WHERE COALESCE(t.visibility, 'team') != 'private' AND COALESCE(w.visibility, 'team') != 'private' ORDER BY t.updated_at DESC LIMIT ${PER_SOURCE_LIMIT}`
+      : `SELECT name FROM tabs ORDER BY updated_at DESC LIMIT ${PER_SOURCE_LIMIT}`,
   ).map((r) => r.name);
   const panes = rows<{ name: string | null; cwd: string | null }>(
-    `SELECT name, cwd FROM panes ORDER BY created_at DESC LIMIT ${PER_SOURCE_LIMIT}`,
+    teamMode
+      ? `SELECT p.name, p.cwd FROM panes p LEFT JOIN tabs t ON t.id = p.tab_id LEFT JOIN workspaces w ON w.id = t.workspace_id WHERE COALESCE(t.visibility, 'team') != 'private' AND COALESCE(w.visibility, 'team') != 'private' ORDER BY p.created_at DESC LIMIT ${PER_SOURCE_LIMIT}`
+      : `SELECT name, cwd FROM panes ORDER BY created_at DESC LIMIT ${PER_SOURCE_LIMIT}`,
   );
   const apps = rows<{ slug: string; name: string; cwd: string | null }>(
     `SELECT slug, name, cwd FROM apps ORDER BY updated_at DESC LIMIT ${PER_SOURCE_LIMIT}`,

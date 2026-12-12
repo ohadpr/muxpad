@@ -31,7 +31,7 @@ import { findChrome } from '../browser/findChrome.js';
 import { canActOnTab } from '../team/access.js';
 import { browserAccess } from '../team/browser-access.js';
 import { type Principal, isAdmin, principalOf, teamAuthConfig } from '../team/identity.js';
-import { recheckLiveSockets } from '../team/live-access.js';
+import { freshPrincipal, recheckLiveSockets } from '../team/live-access.js';
 
 function canActOnTabIfTeam(db: Database.Database, p: Principal | null, tabId: string): boolean {
   if (teamAuthConfig().mode === 'off' || p?.kind === 'system' || isAdmin(p)) return true;
@@ -272,8 +272,15 @@ export function browserProxyRoutes(deps: {
         try {
           if (await deps.wake(parsed.profile)) {
             // Review R3 (F9): a wake takes seconds; decide access again
-            // before anything comes back.
-            if (browserAccess(deps.db, principalOf(c), parsed.profile, false) !== 'ok')
+            // with a fresh principal before anything comes back.
+            if (
+              browserAccess(
+                deps.db,
+                freshPrincipal(deps.db, principalOf(c)),
+                parsed.profile,
+                false,
+              ) !== 'ok'
+            )
               return c.text('no such browser', 404);
             const upstream = await pass();
             return new Response(upstream.body, {
@@ -719,7 +726,10 @@ export function browsersRoutes(deps: {
         status: 200,
         headers: {
           'content-type': 'image/jpeg',
-          'cache-control': 'public, max-age=31536000, immutable',
+          'cache-control':
+            teamAuthConfig().mode !== 'off'
+              ? 'private, no-cache'
+              : 'public, max-age=31536000, immutable',
         },
       });
     } catch {

@@ -523,7 +523,7 @@ export function createApp(deps: AppDeps): Hono {
   app.route('/api/open', openRoutes(resolved));
   // Voice mode's SDP relay + its cost controls. Always mounted (see
   // routes/voice.ts): "no API key" must be an answer, not a 404.
-  app.route('/api/voice', voiceRoutes({ voice: resolved.voice }));
+  app.route('/api/voice', voiceRoutes({ voice: resolved.voice, db: resolved.db }));
   // SSE mirror of /ws/events — curl-able subscription for scripts/agents.
   app.route('/api/events', eventsRoutes(resolved));
   app.route('/api/agent-sessions', agentSessionsRoutes(lifecycle));
@@ -536,7 +536,7 @@ export function createApp(deps: AppDeps): Hono {
   // one person's integration — it is somewhere for an API key to live that is
   // not a transcript. A team server needs that more than a laptop does.
   // See routes/secrets.ts for what it deliberately is not (a vault).
-  app.route('/api/secrets', secretsRoutes({ dataDir: resolved.dataDir }));
+  app.route('/api/secrets', secretsRoutes({ dataDir: resolved.dataDir, db: resolved.db }));
   // Settings → Installation: the hand-edited config files, with checks that
   // ask the real thing. Admin-only in team mode, enforced inside as well as by
   // the guard (routes/install.ts).

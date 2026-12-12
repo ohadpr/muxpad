@@ -33,7 +33,8 @@ import { AgentSessionStore } from '../store/AgentSessionStore.js';
 import { LOCAL_NODE_ID } from '../store/NodeStore.js';
 import { PaneStore } from '../store/PaneStore.js';
 import { TabStore } from '../store/TabStore.js';
-import { inheritVisibility } from '../team/ownership.js';
+import { currentPrincipal, runAs } from '../team/actor.js';
+import { inheritVisibility, readOwnerFields } from '../team/ownership.js';
 
 export interface SessionForkDeps {
   db: Database.Database;
@@ -133,19 +134,27 @@ export function sessionForkRoutes(deps: SessionForkDeps): Hono {
     }
 
     const cwd = isDir(forked.cwd) ? forked.cwd : (pane.cwd ?? undefined);
-    const created = await bootstrapTab(deps, {
-      workspace_id,
-      name: body.name?.trim() || `${tab.name} · fork`,
-      bootstrap: 'agent',
-      backend,
-      mode: (coerceAgentMode(pane.mode) as AgentMode | null) ?? undefined,
-      ...extractModelFlag(pane.startup_cmd),
-      ...(cwd ? { cwd } : {}),
-      exactCwd: true,
-      resume: forked.sid,
-      // The transcript copy was written on THIS disk (locality checked above).
-      node_id: LOCAL_NODE_ID,
-    }).catch((error) => {
+    // Mark private inside the creation transaction BEFORE tab.added/pane.added
+    // emit on the event bus, so teammates never briefly see a private fork.
+    const isPriv = readOwnerFields(deps.db, 'tabs', tab.id).visibility === 'private';
+    const created = await runAs(
+      currentPrincipal(),
+      () =>
+        bootstrapTab(deps, {
+          workspace_id,
+          name: body.name?.trim() || `${tab.name} · fork`,
+          bootstrap: 'agent',
+          backend,
+          mode: (coerceAgentMode(pane.mode) as AgentMode | null) ?? undefined,
+          ...extractModelFlag(pane.startup_cmd),
+          ...(cwd ? { cwd } : {}),
+          exactCwd: true,
+          resume: forked.sid,
+          // The transcript copy was written on THIS disk (locality checked above).
+          node_id: LOCAL_NODE_ID,
+        }),
+      { privateByDefault: isPriv },
+    ).catch((error) => {
       discardUnclaimedFork(deps.db, forked);
       throw error;
     });

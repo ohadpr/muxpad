@@ -153,8 +153,9 @@ export const API_POLICY: Record<string, Rule> = {
   health: 'team',
   boot: 'team', // list-filtered
   events: 'team', // per-subscriber filter (event-filter.ts)
-  cards: 'team', // list-filtered
-  prefs: 'team', // the shared theme; a whitelist of keys
+  cards: (m, rest) => (!isRead(m) && rest[0] === 'order' ? 'admin' : 'team'), // list-filtered; global order is admin-only
+  prefs: (m, rest) =>
+    !isRead(m) && (rest[0] === 'subagent_cap' || rest[0] === 'agent_cap') ? 'admin' : 'team', // theme is shared; fan-out caps are admin-only
   presence: 'team',
   say: 'team',
   // Everyone's keys, one store (the owner's rule: muxpad-owned, any agent on
@@ -259,9 +260,13 @@ async function bodyRefusal(
     const parentPane = str(b.spawned_by_pane);
     const parent =
       str(b.spawned_by) ?? (parentPane ? (accessParentTab(db, parentPane) ?? null) : null);
-    if (parent) return canActOnTab(db, p, parent) ? null : 'that parent chat is not yours';
+    if (parent && !canActOnTab(db, p, parent)) return 'that parent chat is not yours';
     const ws = str(b.workspace_id);
     return ws && !canSeeWorkspace(db, p, ws) ? 'no such workspace' : null;
+  }
+  if (method === 'PATCH' && parts[1] === 'tabs' && parts[2] && parts.length === 3) {
+    const parent = str((await body()).spawned_by);
+    return parent ? intoTab(parts[2], parent) : null;
   }
   if (method === 'POST' && parts[1] === 'tabs' && parts[3] === 'move' && parts[2]) {
     const ws = str((await body()).workspace_id);
@@ -362,7 +367,7 @@ export function teamGuard(deps: { db: Database.Database }): MiddlewareHandler {
     if (policy === 'admin' && !isAdmin(p)) {
       return c.json({ error: { code: 'forbidden', message: 'admins only' } }, 403);
     }
-    if ((method === 'POST' || method === 'DELETE') && !isAdmin(p)) {
+    if ((method === 'POST' || method === 'PATCH' || method === 'DELETE') && !isAdmin(p)) {
       const why = await bodyRefusal(deps.db, p, method, path, c.req);
       if (why) return c.json({ error: { code: 'forbidden', message: why } }, 403);
     }

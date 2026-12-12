@@ -2,6 +2,7 @@ import type { MuxpadEvent, Tab } from '@muxpad/shared';
 import type Database from 'better-sqlite3';
 import { type PtydCache, decoratePane, decorateTab, decorateWorkspace } from '../ptyd-cache.js';
 import {
+  canActOnPane,
   canActOnTab,
   canSeePane,
   canSeeTab,
@@ -230,8 +231,19 @@ function filterVisibility(
       return canSeeWorkspace(db, p, e.workspace_id) ? e : null;
     case 'external_url.open':
       // A toast that opens a link: for whoever may ACT on the chat, not for
-      // everyone watching it.
-      return !e.tab_id || canActOnTab(db, p, e.tab_id) ? e : null;
+      // everyone watching it. When only pane_id is carried (no tab_id), check
+      // pane act-permission rather than broadcasting to everyone.
+      return e.tab_id
+        ? canActOnTab(db, p, e.tab_id)
+          ? e
+          : null
+        : e.pane_id
+          ? canActOnPane(db, p, e.pane_id)
+            ? e
+            : null
+          : isAdmin(p)
+            ? e
+            : null;
     default:
       return e;
   }

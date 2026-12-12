@@ -1301,14 +1301,21 @@ export function decorateWorkspace(
     // A collapsed workspace has nothing mounted to observe its tabs, so the
     // children spawned under them are exactly the work it cannot otherwise
     // see — counted through the same filter, for the same reason.
-    agents += liveChildTabs(clocks.index, t.id, clocks.now, clocks.childrenOf).filter(
+    const visibleChildren = liveChildTabs(clocks.index, t.id, clocks.now, clocks.childrenOf).filter(
       viewerSees,
-    ).length;
+    );
+    agents += visibleChildren.length;
     // …AND UNRETURNED ONES MAKE IT BUSY, same rule as the tab row one
     // function up: a sub-chat that has not reported is outstanding work,
     // while a crashed/pinned/unarchived one that already returned must not
-    // pin the workspace to `working` forever.
-    if (unreturnedChildCount(clocks.index, t.id, clocks.now, clocks.childrenOf) > 0)
+    // pin the workspace to `working` forever. Filtered by viewerSees so a
+    // private sub-chat does not leak working status into a shared workspace.
+    if (
+      visibleChildren.some((id) => {
+        const row = clocks.index.get(id);
+        return row ? childAwaitingReturn(row) : false;
+      })
+    )
       statuses.push('working');
   }
   for (const p of paneRows) {

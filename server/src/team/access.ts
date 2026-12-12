@@ -76,7 +76,14 @@ function actOwned(p: Principal | null, row: Owned): boolean {
 export function canSeeTab(db: Database.Database, p: Principal | null, tabId: string): boolean {
   const t = accessReader(db).tab(tabId);
   if (!t) return true;
-  return seeOwned(p, t, t.ws_visibility === 'private' && !ownsWorkspace(db, p, t.workspace_id));
+  if (
+    t.ws_visibility === 'private' &&
+    p?.kind !== 'system' &&
+    !isAdmin(p) &&
+    !ownsWorkspace(db, p, t.workspace_id)
+  )
+    return false;
+  return seeOwned(p, t, false);
 }
 
 export function canActOnTab(db: Database.Database, p: Principal | null, tabId: string): boolean {
