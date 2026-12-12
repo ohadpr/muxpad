@@ -63,6 +63,11 @@ const css = (name: string) => readFileSync(join(import.meta.dirname, name), 'utf
 const NAV_CSS = css('NavTree.css');
 const STATE_CSS = css('StateChip.css');
 
+it('puts the sheet’s older-chats caret at the sheet leading edge', () => {
+  const body = ruleBody(NAV_CSS, '.navtree[data-variant="sheet"] .navtree-done-head');
+  expect(decl(body, 'padding-inline-start')).toBe('var(--nt-rail-lead)');
+});
+
 /** Collapse whitespace so nothing here depends on the formatter's wrapping. */
 const flat = (s: string) => s.replace(/\s+/g, ' ');
 

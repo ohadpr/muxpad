@@ -1292,32 +1292,6 @@ function SheetRail({
   );
 }
 
-/**
- * THE WORKSPACE PICKER — one list, two questions, both surfaces.
- *
- * It began as the sheet's: what the bar's `Name ⌄` button swaps the chat list
- * for, holding everything that used to be a workspace-level row IN the chat
- * list — switching, renaming (long-press), closing, "+ New workspace", and the
- * Hosted destination. Rows speak the rail's own language — 44px, full-bleed
- * selection, one trailing mark carrying the workspace's rolled-up state — so
- * the surface reads as the same list showing a different thing, not as a
- * second kind of navigator.
- *
- * ONE question now, and one only: show me THAT workspace's chats. It briefly
- * answered a second — "put the new chat THERE", for a top create button that had
- * no workspace on screen to create in — and that button is gone: creating is on
- * each workspace's own header row, where the destination is the thing you
- * clicked. A picker is the right shape for a question whose answer you have to
- * choose; it was always the wrong shape for one already on screen.
- *
- * Gone with it: the "Recent" row at the head, which was the mobile half of the
- * flat cross-workspace view. That view is removed entirely — see NavTree's
- * header.
- *
- * The one row both keep is "+ New workspace": "somewhere new" is a legitimate
- * answer to "where", and it already makes the workspace AND its house chat in
- * one go — which is precisely what picking an existing one does.
- */
 interface WorkspaceNodeProps {
   workspace: Workspace;
   isActive: boolean;
@@ -3653,11 +3627,6 @@ function RenameInput({
   );
 }
 
-/**
- * Pin glyph — a classic push-pin, outlined when the tab is unpinned (an
- * offer) and filled when pinned (a state). Same silhouette either way, so
- * toggling reads as one control changing rather than two different icons.
- */
 function SvgChevronRight() {
   return (
     <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">

@@ -3139,18 +3139,16 @@ body.sidenav-resizing iframe {
    the phone nothing ever left the list. Every finished agent and every expired
    chat stayed live on the one device this list is read on.
 
-   The header component is shared and already unscoped; these two rules only
-   move it onto the sheet's leading edge, so its caret lines up with the emoji
-   column instead of the desktop rail's narrower one. */
-.navtree[data-variant="sheet"] .navtree-done-head,
+   Align the shared header's caret with the sheet's emoji column. */
+.navtree[data-variant="sheet"] .navtree-done-head {
+  padding-inline-start: var(--nt-rail-lead);
+}
+
 /* A done chat is quieter, same as desktop. The shared rule cannot reach these
    rows: it is a SIBLING selector, and on this surface every row is wrapped in
    its own swipe shell — so the rows are not siblings of the header, the shells
    are. Matching the shell is the whole fix. */
-  .navtree[data-variant="sheet"]
-  .navtree-done-head
-  ~ .swiperow
-  .navtree-name-text,
+.navtree[data-variant="sheet"] .navtree-done-head ~ .swiperow .navtree-name-text,
 .navtree[data-variant="sheet"]
   .navtree-done-head
   ~ .swiperow
