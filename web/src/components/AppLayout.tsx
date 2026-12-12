@@ -8,6 +8,7 @@ import { CHAT_LIST_PATH, isChatListPath, rendersAppBody, usesChatList } from '..
 import { writeSection } from '../lib/mobile-section';
 import { openPeerChatTitle, subscribeOpenPeerChatTitle } from '../lib/peers';
 import { isListDestination, keepsShell } from '../lib/shell-routes';
+import { useSoftKeyboardOpen } from '../lib/use-soft-keyboard';
 import { SIDENAV_MIN_WIDTH, updateSettings, useSettings } from '../settings';
 import { useTabs } from '../tabs';
 import { useMediaQuery } from '../use-media-query';
@@ -180,6 +181,9 @@ export function AppLayout() {
   // The second level is every mobile page that is not the root.
   const onRoot = onChatList || pathname === '/';
   const backToList = useBackToList();
+  // See the tab bar below: it is the page's last 56px, and iOS pans that onto
+  // the keyboard rather than shrinking the page away from it.
+  const keyboardOpen = useSoftKeyboardOpen();
   // A peer chat is not in the tab store, so its view publishes its name.
   const peerTitle = useSyncExternalStore(subscribeOpenPeerChatTitle, openPeerChatTitle);
   // The pages hidden while a destination that is not a workspace is showing.
@@ -361,8 +365,24 @@ export function AppLayout() {
                 are kept alive per workspace and the bar belongs to the phone.
                 Hidden on the list itself, which renders its own; the section
                 travels through sessionStorage rather than props (see
-                MobileChatSectionBar). */}
-            {chatList && !onChatList && <MobileChatSectionBar onLeave={backToList} />}
+                MobileChatSectionBar).
+
+                AND HIDDEN WHILE THE KEYBOARD IS UP. The commit above measured
+                this bar with the keyboard DOWN ("bar at y=791-844, composer
+                ending at 790.5. No overlap") and that is the only state it is
+                correct in. iOS does not SHRINK the layout viewport when the
+                composer takes focus, it PANS it: the bottom of a 100lvh page
+                is dragged up onto the keyboard, and this bar — the page's last
+                56px — lands in the middle of the screen between the composer
+                and the keyboard's accessory bar. Reported as the bar and the
+                composer not behaving "like how it used to be", which is exact:
+                before that commit there was no bar inside a chat at all and
+                the composer sat directly on the keyboard. It does again while
+                you are typing, which is the only time the bar is both unusable
+                and in the way. */}
+            {chatList && !onChatList && !keyboardOpen && (
+              <MobileChatSectionBar onLeave={backToList} />
+            )}
           </div>
         </div>
       ) : (

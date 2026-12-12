@@ -938,9 +938,16 @@ describe('every theme’s tree reads, rail and phone', () => {
     // floor: the home-indicator pill the system draws sits about 8px up from
     // the edge, and below 6px the labels start crossing it. A browser tab
     // keeps 0 — there the page is under nothing.
+    // BOTH ARMS SUBTRACT THE SAME NUMBER, and that is the assertion. `- 20`
+    // was picked to yield 14px at a 34px inset and the floor was set to 14 to
+    // match; the floor was then trimmed 14 → 8 → 6 and the subtraction was
+    // left behind, so a phone reporting a real inset spent 14px where a phone
+    // that lies spent 6. 34 - 28 = 6 puts them back in step. If a future trim
+    // moves the floor, it moves this subtraction with it — which is what this
+    // pair of strings is here to force.
     expect(occurrences(MOBILE, '.mcl-tabs', 'padding-bottom')).toEqual([
-      'max(0px, calc(var(--mcl-inset) - 20px))',
-      'max(6px, calc(var(--mcl-inset) - 20px))',
+      'max(0px, calc(var(--mcl-inset) - 28px))',
+      'max(6px, calc(var(--mcl-inset) - 28px))',
     ]);
     // AND THE TAP TARGET SURVIVED THE TRIM. Apple's floor is 44pt and the
     // bar's height came out of the tab's own padding as well as the floor, so

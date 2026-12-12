@@ -376,3 +376,39 @@ export function trackKeyboardInset(pane: HTMLElement, deps: TrackKeyboardInsetDe
     pane.style.removeProperty('--chat-keyboard-inset');
   };
 }
+
+/**
+ * IS A SOFT KEYBOARD UP — as a React value, for layout that must get out of
+ * its way rather than merely measure it.
+ *
+ * ─── WHY ANYTHING NEEDS THIS ────────────────────────────────────────────
+ * The phone's tab bar is the LAST CHILD of the workspace column (AppLayout,
+ * `403d92ce` — "the phone keeps its ribbon inside a chat"), so at rest it sits
+ * at the bottom of a `100lvh` layout viewport, under the composer. That commit
+ * measured 390×844 with the keyboard DOWN — "bar at y=791-844, composer ending
+ * at 790.5. No overlap" — and keyboard-up geometry was never part of it.
+ *
+ * It is not: when the composer takes focus, iOS does not shrink the LAYOUT
+ * viewport, it PANS it, so the bottom of the page is dragged up to sit on top
+ * of the keyboard. The bar rides up with it and lands in the middle of the
+ * screen, wedged between the composer and the keyboard's own accessory bar —
+ * 56px of navigation nobody can use, in the one place it is most in the way.
+ *
+ * `raisesSoftKeyboard` is the same predicate the inset tracker already uses,
+ * so this cannot disagree with it about what counts as focus, and it carries
+ * the same invariant: nothing focused means no keyboard.
+ *
+ * FOCUS, NOT VIEWPORT HEIGHT. Measuring `visualViewport` would be the obvious
+ * alternative and it is worse here: it is a threshold on a number that also
+ * moves for a scroll-pan, a rotation and the iOS form-assistant pill, so it
+ * would flap during the keyboard's own slide. Focus is a state, it is exact,
+ * and it changes once.
+ *
+ * A HARDWARE KEYBOARD reports focus with nothing on screen, so this hides the
+ * bar for an iPad user who has one. That is the cheap side of the trade: the
+ * bar is one swipe back and the alternative — guessing from viewport deltas —
+ * is wrong in the common case to be right in the rare one.
+ */
+export function softKeyboardOpen(doc: Document = document): boolean {
+  return raisesSoftKeyboard(doc.activeElement);
+}

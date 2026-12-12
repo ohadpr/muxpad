@@ -664,7 +664,17 @@
      setting --mcl-inset on the bar — the formula under test is the shipped
      one. */
   --mcl-inset: env(safe-area-inset-bottom, 0px);
-  padding-bottom: max(0px, calc(var(--mcl-inset) - 20px));
+  /* ─── -28, NOT -20: THE TWO HALVES OF THIS FORMULA DRIFTED APART ───────
+     `- 20px` was chosen to yield 14px at the 34px inset it was tuned
+     against, and the standalone floor below was set to 14px to MATCH it, so
+     a phone that reports its inset and one that lies about it drew the same
+     bar. The floor was then trimmed 14 → 8 → 6 on his reports that the bar
+     was too tall, twice, and nobody moved this. So the two arms disagreed by
+     8px: a phone with a real 34px inset still spent 14px here while the
+     floor spent 6. Found by the diagnosis of the alignment complaint, not by
+     anyone looking at this line. 34 - 28 = 6 restores the parity the comment
+     below still claims. */
+  padding-bottom: max(0px, calc(var(--mcl-inset) - 28px));
 }
 /* ─── …AND WHEN THE INSET IS A LIE ────────────────────────────────────────
    The formula above is right and it assumed `env(safe-area-inset-bottom)`
@@ -676,9 +686,11 @@
    indicator still crosses, and the pill lands on the labels: "bottom bar still
    too clipped on mobile".
 
-   A floor, in standalone only. 14px is what the formula above produces at the
-   34px inset it was tuned against, so the bar looks the same on a phone that
-   reports its inset and on one that does not. A browser tab keeps 0 — there
+   A floor, in standalone only. It is whatever the formula above produces at
+   the 34px inset it was tuned against, so the bar looks the same on a phone
+   that reports its inset and on one that does not — 14px when that formula
+   subtracted 20, 6px now that it subtracts 28. Keep the two in step: they are
+   one number written twice. A browser tab keeps 0 — there
    the page is not under anything. A phone with no home indicator spends 14px
    of the bar's own ground, which is the cheap side of the trade. */
 @media (display-mode: standalone) {
@@ -694,7 +706,7 @@
        starts to cross the labels, which is about 6px — so this is the bottom
        of the range, not a guess, and it takes another 2px off a bar he asked
        to be shorter. Below this the complaint the floor exists for returns. */
-    padding-bottom: max(6px, calc(var(--mcl-inset) - 20px));
+    padding-bottom: max(6px, calc(var(--mcl-inset) - 28px));
   }
 }
 /* THE LIST'S SECONDARY INK IS --fg-dim, NEVER --fg-faint. These four (the tab
