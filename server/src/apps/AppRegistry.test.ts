@@ -214,6 +214,23 @@ describe('start / stop / remove', () => {
     expect(apps.getById(app.id)?.enabled).toBe(true);
   });
 
+  it('starts a fresh pane when start overlaps a pending stop', async () => {
+    const app = makeApp();
+    const first = (await registry.start(app.id))?.pane_id;
+    let finishKill!: () => void;
+    const killing = new Promise<void>((resolve) => {
+      finishKill = resolve;
+    });
+    vi.spyOn(ptyd, 'killPane').mockReturnValueOnce(killing);
+    const stopping = registry.stop(app.id);
+    const starting = registry.start(app.id);
+    finishKill();
+    const [, restarted] = await Promise.all([stopping, starting]);
+    expect(restarted?.pane_id).toBeTruthy();
+    expect(restarted?.pane_id).not.toBe(first);
+    expect(apps.getById(app.id)).toMatchObject({ enabled: true, pane_id: restarted?.pane_id });
+  });
+
   it('queues the kill for the reaper when ptyd is unreachable, and still tears down', async () => {
     const app = makeApp();
     await registry.start(app.id);

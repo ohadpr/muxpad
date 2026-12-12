@@ -144,7 +144,23 @@ export function createAppRegistry(deps: AppRegistryDeps): AppRegistry {
   const log = deps.log ?? ((m: string) => console.log(m));
   const defaultShell = deps.defaultShell ?? process.env.SHELL ?? '/bin/zsh';
   const lastMaterializeAt = new Map<string, number>();
+  const transitions = new Map<string, Promise<void>>();
   let reconciling = false;
+
+  // A start must wait for a preceding stop to delete the old pane. A
+  // concurrent repair must likewise observe the row after that transition.
+  const transition = <T>(id: string, run: () => Promise<T>): Promise<T> => {
+    const result = (transitions.get(id) ?? Promise.resolve()).then(run);
+    const done = result.then(
+      () => {},
+      () => {},
+    );
+    transitions.set(id, done);
+    void done.then(() => {
+      if (transitions.get(id) === done) transitions.delete(id);
+    });
+    return result;
+  };
 
   const containerId = (): string => {
     const saved = globals.get(APPS_WORKSPACE_KEY);
@@ -160,11 +176,12 @@ export function createAppRegistry(deps: AppRegistryDeps): AppRegistry {
   const materialize = async (appId: string): Promise<App | null> => {
     const app = apps.getById(appId);
     if (!app) return null;
+    if (!app.enabled) return app;
     // Already materialised — and the row is real, not a stale pointer.
     if (app.pane_id && panes.getById(app.pane_id)) return app;
     const t = now();
-    const last = lastMaterializeAt.get(app.id) ?? 0;
-    if (t - last < MATERIALIZE_COOLDOWN_MS) return app;
+    const last = lastMaterializeAt.get(app.id);
+    if (last !== undefined && t - last < MATERIALIZE_COOLDOWN_MS) return app;
     lastMaterializeAt.set(app.id, t);
 
     const workspaceId = containerId();
@@ -207,10 +224,9 @@ export function createAppRegistry(deps: AppRegistryDeps): AppRegistry {
         tab_id: created.tabId,
         workspace_id: workspaceId,
       });
-      // If stop() or remove() ran while ensurePane was in flight, kill the
-      // newly spawned pane so it doesn't linger holding the port as an orphan.
+      // Pane deletion outside the registry can still race the spawn.
       const after = apps.getById(app.id);
-      if (!after || !after.enabled || after.pane_id !== created.paneId) {
+      if (!after || after.pane_id !== created.paneId || !panes.getById(created.paneId)) {
         try {
           await deps.ptyd.killPane(created.paneId);
         } catch {
@@ -333,27 +349,30 @@ export function createAppRegistry(deps: AppRegistryDeps): AppRegistry {
     if (reconciling) return;
     reconciling = true;
     try {
-      for (const app of apps.list()) {
-        if (opts?.boot && app.enabled && !app.autostart) {
-          log(`[apps] ${app.slug}: autostart off — leaving it stopped`);
-          apps.update(app.id, { enabled: false });
-          await teardown(app);
-          continue;
-        }
-        if (!app.enabled) {
-          // Crash-safety: a process that died between `enabled = 0` and the
-          // teardown would otherwise leave a pane running for a stopped app.
-          if (app.pane_id) await teardown(app);
-          continue;
-        }
-        const pane = app.pane_id ? panes.getById(app.pane_id) : null;
-        // Has a live row — the serve supervisor owns its pty from here.
-        if (pane) continue;
-        if (app.pane_id) {
-          apps.setPane(app.id, null);
-          log(`[apps] ${app.slug}: pane row is gone — rebuilding`);
-        }
-        await materialize(app.id);
+      for (const { id } of apps.list()) {
+        await transition(id, async () => {
+          const app = apps.getById(id);
+          if (!app) return;
+          if (opts?.boot && app.enabled && !app.autostart) {
+            log(`[apps] ${app.slug}: autostart off — leaving it stopped`);
+            apps.update(app.id, { enabled: false });
+            await teardown(app);
+            return;
+          }
+          if (!app.enabled) {
+            // Reap a pane left behind if the server stopped during teardown.
+            if (app.pane_id) await teardown(app);
+            return;
+          }
+          const pane = app.pane_id ? panes.getById(app.pane_id) : null;
+          // Has a live row — the serve supervisor owns its pty from here.
+          if (pane) return;
+          if (app.pane_id) {
+            apps.setPane(app.id, null);
+            log(`[apps] ${app.slug}: pane row is gone — rebuilding`);
+          }
+          await materialize(app.id);
+        });
       }
       // Collect empty tabs in the container. `materialize` commits its tab and
       // its pane in ONE transaction, so a tab here with no panes is always
@@ -374,7 +393,14 @@ export function createAppRegistry(deps: AppRegistryDeps): AppRegistry {
     }
   };
 
-  return { containerId, materialize, start, stop, remove, reconcile };
+  return {
+    containerId,
+    materialize: (id) => transition(id, () => materialize(id)),
+    start: (id) => transition(id, () => start(id)),
+    stop: (id) => transition(id, () => stop(id)),
+    remove: (id) => transition(id, () => remove(id)),
+    reconcile,
+  };
 }
 
 /**
