@@ -70,6 +70,23 @@ export function expire(s: SendingState, now: number): SendingState {
   return changed ? { sending, unconfirmed } : s;
 }
 
+/** Keep only cards still listed in a fresh `session` snapshot, preserving
+ *  in-flight sending locks and unconfirmed warnings on cards still open. */
+export function pruneSending(s: SendingState, activeKeys: ReadonlySet<string>): SendingState {
+  let changed = false;
+  const sending: Record<string, Sending> = {};
+  for (const [k, v] of Object.entries(s.sending)) {
+    if (activeKeys.has(k)) sending[k] = v;
+    else changed = true;
+  }
+  const unconfirmed: Record<string, SendKind> = {};
+  for (const [k, v] of Object.entries(s.unconfirmed)) {
+    if (activeKeys.has(k)) unconfirmed[k] = v;
+    else changed = true;
+  }
+  return changed ? { sending, unconfirmed } : s;
+}
+
 /** What the card shows when its send went unconfirmed. */
 export function unconfirmedNote(kind: SendKind): string {
   return kind === 'dismiss'

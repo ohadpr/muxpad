@@ -113,10 +113,14 @@ export function splitAuthorTag(text: string): { name: string; rest: string } | n
  * `[from bob]` in their own muxpad sees exactly that.
  */
 export function untaggedText(text: string, team: boolean): string {
-  return (team && splitAuthorTag(text)?.rest) || text;
+  return team ? (splitAuthorTag(text)?.rest ?? text) : text;
 }
 
 /** Are these the same send — one as typed, one as the server stamped it? */
 export function sameSend(a: string, b: string, team: boolean): boolean {
-  return untaggedText(a, team).trim() === untaggedText(b, team).trim();
+  const ta = a.trim();
+  const tb = b.trim();
+  if (ta === tb) return true;
+  if (!team) return false;
+  return ta === untaggedText(b, true).trim() || untaggedText(a, true).trim() === tb;
 }

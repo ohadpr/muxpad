@@ -147,6 +147,7 @@ import {
   emptySending,
   expire,
   markSending,
+  pruneSending,
   settled,
 } from '../lib/question-sending';
 import {
@@ -774,13 +775,27 @@ function relabelEcho(
   set: Dispatch<SetStateAction<string | null>>,
   landed: MutableRefObject<string | null>,
   stamped: string,
+  events?: readonly ChatEvent[],
 ): void {
   const team = isTeamShell();
   const retired = landed.current;
   landed.current = null;
   set((prev) => {
     if (prev !== null) return sameSend(prev, stamped, team) ? prev : stamped;
-    return retired !== null && sameSend(retired, stamped, team) ? null : stamped;
+    if (retired !== null && sameSend(retired, stamped, team)) return null;
+    // If the transcript already delivered this user message before turn-start
+    // arrived (e.g. a teammate's send or post-reconnect), don't draw a
+    // duplicate echo that sits beside the real row until turn-done.
+    if (events) {
+      for (let i = events.length - 1; i >= 0; i--) {
+        const e = events[i];
+        if (e?.kind === 'user') {
+          if (sameSend(e.text, stamped, team)) return null;
+          break;
+        }
+      }
+    }
+    return stamped;
   });
 }
 
@@ -2515,6 +2530,11 @@ export const ChatPane = memo(function ChatPane({
     setSending(false);
     setNotice(null);
     setOptimisticUser(null);
+    ownEcho.current = null;
+    landedEcho.current = null;
+    echoAnchor.current = null;
+    echoedText.current = null;
+    echoIsMachine.current = false;
     setQuestion(null);
     setWorkerQuestions([]);
     setQSend(emptySending());
@@ -2571,6 +2591,13 @@ export const ChatPane = memo(function ChatPane({
           pagedIds.current.clear();
           setParkedInPaged(false);
           setEvents([]);
+          setOptimisticUser(null);
+          ownEcho.current = null;
+          landedEcho.current = null;
+          echoAnchor.current = null;
+          echoedText.current = null;
+          echoIsMachine.current = false;
+          setQuestion(null);
           streamBuffer.current = '';
           setStreamingText('');
           setHasMoreOlder(true);
@@ -2619,12 +2646,19 @@ export const ChatPane = memo(function ChatPane({
           // would be re-derived into view by the very next events frame.
           streamBuffer.current = '';
           setStreamingText('');
+          if (!pendingText.current) {
+            landedEcho.current = null;
+            setOptimisticUser(null);
+          }
         }
         setQuestion(msg.question ?? null);
         setWorkerQuestions(msg.workerQuestions ?? []);
-        // A fresh snapshot is the authority on what is still open: anything
-        // listed comes back with live controls, anything settled is gone.
-        setQSend(emptySending());
+        // Keep in-flight sending locks & unconfirmed notes for cards still
+        // listed in this snapshot; drop only keys that are no longer open.
+        const openKeys = new Set<string>();
+        if (msg.question) openKeys.add(cardKey(msg.question.qid));
+        for (const wq of msg.workerQuestions ?? []) openKeys.add(cardKey(wq.qid, wq.from.paneId));
+        setQSend((s) => pruneSending(s, openKeys));
         // Mirror the hello exactly: no status means no live runner status —
         // a stale chip would keep offering controls that go nowhere.
         setAgentStatus(msg.status ?? null);
@@ -2824,7 +2858,7 @@ export const ChatPane = memo(function ChatPane({
         // away: "then message disappeared". `relabelEcho` keeps the echo that
         // is already this message. A turn nobody started (a cron fire, a
         // wakeup) carries no text and sets nothing.
-        if (msg.text) relabelEcho(setOptimisticUser, landedEcho, msg.text);
+        if (msg.text) relabelEcho(setOptimisticUser, landedEcho, msg.text, ordered.current);
       } else if (msg.t === 'stream') {
         // Append to the BUFFER and re-derive, rather than appending to the
         // preview. The two only differ when the transcript and the buffer have
@@ -2842,7 +2876,10 @@ export const ChatPane = memo(function ChatPane({
         streamBuffer.current = '';
         setStreamingText('');
         setOptimisticUser(null);
-        setQuestion(null);
+        setQuestion((cur) => {
+          if (cur) setQSend((s) => settled(s, cardKey(cur.qid)));
+          return null;
+        });
         // BACKGROUND subagents outlive the turn — keep their progress; the
         // server keeps them rostered too, and each entry leaves on its own
         // finish notice. A failed/STOPPED turn is the exception: it kills
@@ -3250,7 +3287,7 @@ export const ChatPane = memo(function ChatPane({
   // the composer, inviting a duplicate send.
   const editQueued = (item: QueuedItem) => {
     if (!cancelQueued(item.id)) return;
-    const parts = splitMessageAttachments(item.text);
+    const parts = splitMessageAttachments(untaggedText(item.text, isTeamShell()));
     const prose = parts
       .filter((p): p is Extract<MessagePart, { kind: 'text' }> => p.kind === 'text')
       .map((p) => p.text)
@@ -3363,11 +3400,15 @@ export const ChatPane = memo(function ChatPane({
     // vanish until it ends (the tool description promises typed answers).
     if (question) {
       if (!text) return;
-      answerQuestion(
-        question.qid,
-        question.questions.map((q) => ({ question: q.question, answers: [text] })),
-      );
-      setInput('');
+      if (qSend.sending[cardKey(question.qid)]) return;
+      if (
+        answerQuestion(
+          question.qid,
+          question.questions.map((q) => ({ question: q.question, answers: [text] })),
+        )
+      ) {
+        setInput('');
+      }
       return;
     }
     // ── A MENTION IS CONTEXT, NEVER A ROUTE ────────────────────────────────
@@ -3403,10 +3444,28 @@ export const ChatPane = memo(function ChatPane({
     setInput('');
     clearChips();
   };
-  const stop = () => wsRef.current?.send(JSON.stringify({ t: 'stop' }));
+  const requireOpenSocket = (): WebSocket | null => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      setNotice({ text: 'Reconnecting — try again in a moment.', tone: 'info' });
+      reconnectNow.current();
+      return null;
+    }
+    return ws;
+  };
+  const stop = () => {
+    const ws = requireOpenSocket();
+    if (!ws) return;
+    ws.send(JSON.stringify({ t: 'stop' }));
+  };
 
-  const answerQuestion = (qid: string, answers: Array<{ question: string; answers: string[] }>) => {
-    wsRef.current?.send(JSON.stringify({ t: 'answer', qid, answers }));
+  const answerQuestion = (
+    qid: string,
+    answers: Array<{ question: string; answers: string[] }>,
+  ): boolean => {
+    const ws = requireOpenSocket();
+    if (!ws) return false;
+    ws.send(JSON.stringify({ t: 'answer', qid, answers }));
     // NOT optimistic — the same rule as dismiss (lib/question-sending). This
     // used to drop the card on click, so an answer lost to a socket blip, or
     // one that followed an unconfirmed dismiss to a runner that ignored it,
@@ -3414,6 +3473,7 @@ export const ChatPane = memo(function ChatPane({
     // card goes on the server's question-done, which also clears it on every
     // other device.
     setQSend((s) => markSending(s, cardKey(qid), 'answer', Date.now()));
+    return true;
   };
   /**
    * Close a question WITHOUT answering. The agent is told, explicitly, that
@@ -3425,21 +3485,25 @@ export const ChatPane = memo(function ChatPane({
   // NOT OPTIMISTIC. The card is marked sending and stays until the server's
   // done frame: a runner on an older build ignores `dismiss`, and removing the
   // card on click would have hidden a question the worker is still blocked on.
-  const dismissQuestion = (qid: string, pane?: string) => {
-    wsRef.current?.send(JSON.stringify({ t: 'dismiss', qid, ...(pane ? { pane } : {}) }));
+  const dismissQuestion = (qid: string, pane?: string): boolean => {
+    const ws = requireOpenSocket();
+    if (!ws) return false;
+    ws.send(JSON.stringify({ t: 'dismiss', qid, ...(pane ? { pane } : {}) }));
     setQSend((s) => markSending(s, cardKey(qid, pane), 'dismiss', Date.now()));
+    return true;
   };
   const answerWorkerQuestion = (
     wq: WorkerQuestion,
     answers: Array<{ question: string; answers: string[] }>,
-  ) => {
-    wsRef.current?.send(
-      JSON.stringify({ t: 'answer', qid: wq.qid, answers, pane: wq.from.paneId }),
-    );
+  ): boolean => {
+    const ws = requireOpenSocket();
+    if (!ws) return false;
+    ws.send(JSON.stringify({ t: 'answer', qid: wq.qid, answers, pane: wq.from.paneId }));
     // Same rule as dismiss: the root is relaying to a runner it cannot see,
     // and the server drops an answer it cannot route. Only its done frame
     // proves the worker got it.
     setQSend((s) => markSending(s, cardKey(wq.qid, wq.from.paneId), 'answer', Date.now()));
+    return true;
   };
 
   // File picker → upload via the same attachments endpoint the TUI composer
@@ -4710,7 +4774,12 @@ export const ChatPane = memo(function ChatPane({
     // `setOptimisticUser` call site having to remember to stamp one.
     if (optimisticUser !== echoedText.current) {
       echoedText.current = optimisticUser;
-      echoIsMachine.current = optimisticUser ? isMachineMessage(optimisticUser) : false;
+      // In team mode a human send (ownEcho) is always wrapped by stampSend
+      // with `[from …]` before delivery, so it never lands as a machine line.
+      echoIsMachine.current =
+        optimisticUser && !(team && optimisticUser === ownEcho.current)
+          ? isMachineMessage(optimisticUser)
+          : false;
       echoAnchor.current = optimisticUser ? newestUserEventId(events, echoIsMachine.current) : null;
       // A fresh echo cannot already have landed: the line it is standing in
       // for has not been written yet.
@@ -4720,7 +4789,7 @@ export const ChatPane = memo(function ChatPane({
       landedEcho.current = optimisticUser;
       setOptimisticUser(null);
     }
-  }, [events, optimisticUser]);
+  }, [events, optimisticUser, team]);
 
   // ── SPOKEN voice (GPT-Live) ────────────────────────────────────────────────
   //
@@ -5075,6 +5144,12 @@ export const ChatPane = memo(function ChatPane({
       setStartError(null);
     }
   }, [session?.current_sid]);
+  useEffect(() => {
+    if (provisionError && startBusy) {
+      window.clearTimeout(startStall.current);
+      setStartBusy(false);
+    }
+  }, [provisionError, startBusy]);
   useEffect(
     () => () => {
       window.clearTimeout(startStall.current);
@@ -5091,10 +5166,12 @@ export const ChatPane = memo(function ChatPane({
   // a send it made itself — and never the tag as text.
   const teamMe = useTeamMe();
   const myName = team && teamMe?.user ? displayName(teamMe.user) : '';
-  const echoTag = team && optimisticUser ? splitAuthorTag(optimisticUser) : null;
+  // Never strip `[from …]` off the user's own untagged draft (`ownEcho`): if
+  // they literally typed `[from bob] hi`, it must show under THEIR own name.
+  const isOwnEcho = Boolean(optimisticUser && optimisticUser === ownEcho.current);
+  const echoTag = team && optimisticUser && !isOwnEcho ? splitAuthorTag(optimisticUser) : null;
   const echoText = echoTag?.rest;
-  const echoAuthor =
-    echoTag?.name ?? (team && optimisticUser && optimisticUser === ownEcho.current ? myName : '');
+  const echoAuthor = echoTag?.name ?? (team && isOwnEcho ? myName : '');
   const queuedTag = (text: string) => (team ? splitAuthorTag(text) : null);
 
   const emptyBody = useMemo(() => {

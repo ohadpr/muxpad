@@ -1162,7 +1162,13 @@ export function attachWsServer(deps: {
     });
   };
   deps.events.subscribe((e) => {
-    if (e.type === 'tab.updated' || e.type === 'tab.removed') reconcileQuestionRoutes();
+    if (
+      e.type === 'tab.updated' ||
+      e.type === 'tab.removed' ||
+      e.type === 'pane.added' ||
+      e.type === 'pane.removed'
+    )
+      reconcileQuestionRoutes();
   });
   /**
    * TURN ENDS WAITING TO SEE WHETHER THE RUNNER COMES BACK.
@@ -2016,19 +2022,19 @@ export function attachWsServer(deps: {
     }[];
     for (const { pane_id } of ids) purgeRefusedCronWork(pane_id);
   };
-  const drainQueue = (paneId: string) => {
+  const drainQueue = (paneId: string): string | null => {
     const conn = agentRunners.get(paneId);
-    if (!conn || conn.turnActive) return; // no runner, or busy → wait
+    if (!conn || conn.turnActive) return null; // no runner, or busy → wait
     purgeRefusedCronWork(paneId);
     const next = queue.peek(paneId);
-    if (!next) return;
+    if (!next) return null;
     // team-muxpad (review R1, A5): the cap is checked at DISPATCH, not only at
     // admission — a turn that crossed it must not let queued work start. The
     // work stays queued (its owner can cancel it) until the window rolls.
-    if (capBreachForPane(deps.db, paneId) || paneOwnerDisabled(deps.db, paneId)) return;
+    if (capBreachForPane(deps.db, paneId) || paneOwnerDisabled(deps.db, paneId)) return null;
     // Review R2 (B4): and only so many of one person's turns run at once —
     // this stays queued until one of theirs finishes (drainOthers).
-    if (turnLimitBreach(deps.db, paneId, runningTurns())) return;
+    if (turnLimitBreach(deps.db, paneId, runningTurns())) return null;
     if (sendToRunner(paneId, { t: 'send', text: next.text })) {
       // Claim busy immediately: the runner's turn-start reaffirms it, but a
       // second drain must not fire before it echoes back.
@@ -2046,6 +2052,7 @@ export function attachWsServer(deps: {
       emitOptimisticTurnStart(paneId, next.id);
       queue.remove(next.id, paneId);
       broadcastQueue(paneId, { id: next.id, text: next.text });
+      return next.id;
     }
     // ─── A RELAY THAT FAILS MUST RELEASE THE PANE ───────────────────────────
     // "Leave it queued; hello/turn-done retry" is true only if one of those
@@ -2076,6 +2083,7 @@ export function attachWsServer(deps: {
       }
       void sweepDeadRunners();
     }
+    return null;
   };
   /**
    * A HUMAN SPOKE IN THIS CHAT — what that does to its open task.
@@ -2233,9 +2241,12 @@ export function attachWsServer(deps: {
     noteHumanForTasks(pane.tab_id, t);
     broadcastQueue(paneId);
     // Nudge delivery: if the runner is idle we lost a relay race (drain now);
-    // if it's absent, a sweep is the best "is it back yet?" probe.
-    if (conn) drainQueue(paneId);
-    else void sweepDeadRunners();
+    // if it's absent, a sweep is the best "is it back yet?" probe. If drain
+    // immediately dispatched THIS row, report 'sent' so the caller does not
+    // emit a stale `queued` frame that clears the running turn's echo.
+    if (conn) {
+      if (drainQueue(paneId) === row.id) return { status: 'sent' };
+    } else void sweepDeadRunners();
     return { status: 'queued', id: row.id };
   };
 
@@ -3675,9 +3686,12 @@ export function attachWsServer(deps: {
           deps.cache.setRunnerOwned(paneId, false);
           deps.cache.setAgentBusy(paneId, false);
           deps.cache.setBlocked(paneId, false);
-          // A dead runner's questions cannot be answered: take their cards out
-          // of the root chat. A reconnecting runner re-emits what it is really
-          // still holding (onConnected), which re-presents them.
+          // A dead runner's questions cannot be answered: clear them on both
+          // the pane's own chat and any root chat they were routed to. A
+          // reconnecting runner re-emits what it is really still holding.
+          for (const qid of conn.pendingQuestions.keys())
+            bcastToPane(paneId, { t: 'question-done', qid });
+          conn.pendingQuestions.clear();
           withdrawRouted(paneId);
           // The runner's death is the ONE thing besides a finish notice that
           // retires roster entries: its subagents die with the process, and
@@ -4364,7 +4378,17 @@ export function attachWsServer(deps: {
             // question, accepted only if it was routed here — and the frame
             // goes to the WORKER's runner, which is blocked on that qid.
             const action = resolveQuestionAction(chatPaneId, msg, questionRoutes);
-            if (action) sendToRunner(action.target, action.frame);
+            if (!action) {
+              const qid = typeof msg.qid === 'string' ? msg.qid : '';
+              const pane = typeof msg.pane === 'string' && msg.pane ? msg.pane : undefined;
+              if (qid) {
+                if (pane) send(workerQuestionDoneFrame(pane, qid));
+                else if (!agentRunners.get(chatPaneId)?.pendingQuestions.has(qid))
+                  send({ t: 'question-done', qid });
+              }
+            } else if (!sendToRunner(action.target, action.frame)) {
+              send({ t: 'notice', message: 'agent is reconnecting — try again in a moment' });
+            }
             return;
           }
           if (msg.t === 'queue-cancel') {

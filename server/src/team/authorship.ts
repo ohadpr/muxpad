@@ -53,8 +53,13 @@ export function personName(u: Pick<UserRow, 'email' | 'name'>): string {
 }
 
 export function authorTag(name: string): string {
-  // `]` and newlines would end or break the tag; a name never needs them.
-  return `[from ${name.replace(/[\]\n\r]/g, ' ').trim()}]`;
+  // `]` and newlines would end or break the tag; cap at 80 chars to match the
+  // client's TAG regex ({1,80}) so long names/agent titles never render raw.
+  return `[from ${name
+    .replace(/[\]\n\r]/g, ' ')
+    .trim()
+    .slice(0, 80)
+    .trim()}]`;
 }
 
 function tabOf(
