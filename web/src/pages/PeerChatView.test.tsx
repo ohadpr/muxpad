@@ -154,4 +154,27 @@ describe('a peer chat is the PEER’S OWN chat, framed', () => {
     );
     root.unmount();
   });
+
+  it('finishes a pending settings refresh when navigating to a cached chat', async () => {
+    const { PeerChatView } = await import('./PeerChatView');
+    const { announcePeersChanged } = await import('../lib/peers');
+    const root = await mount(<PeerChatView />);
+    const oldPeers = PEERS;
+    PEERS = [{ id: 'team', label: 'Trayo', webUrl: 'https://new.example.ts.net' }];
+    let finishRefresh!: (res: Response) => void;
+    vi.mocked(fetch).mockReturnValueOnce(
+      new Promise<Response>((resolve) => {
+        finishRefresh = resolve;
+      }),
+    );
+    await act(async () => announcePeersChanged());
+    PARAMS = { peerId: 'team', tabId: 't-2' };
+    await act(async () => root.render(<PeerChatView />));
+    await settle();
+    await act(async () => finishRefresh(Response.json({ peers: oldPeers })));
+    expect(frame()?.getAttribute('src')).toMatch(
+      /^https:\/\/new\.example\.ts\.net\/w\/.+\/t\/aaa\?/,
+    );
+    await act(async () => root.unmount());
+  });
 });

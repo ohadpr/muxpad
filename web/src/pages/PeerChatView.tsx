@@ -119,8 +119,8 @@ export function PeerChatView() {
     if (!peerChanged && !genChanged && rail !== null && railHasTab(rail, tabId)) return;
     const seq = ++reqIdRef.current;
     loadedPeerRef.current = peerId;
-    loadedGenRef.current = reloadGen;
     if (peerChanged) {
+      loadedGenRef.current = -1;
       setPeer(null);
       setPeersLoaded(false);
       setRail(null);
@@ -146,7 +146,10 @@ export function PeerChatView() {
       }
       if (rRes.ok) {
         setRail(rRes.rail);
-        if (pRes.ok) setFailure(null);
+        if (pRes.ok) {
+          loadedGenRef.current = reloadGen;
+          setFailure(null);
+        }
       } else {
         setRail(null);
         setFailure(rRes.error);
